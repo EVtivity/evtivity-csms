@@ -14,10 +14,15 @@ const { apiMock, perms } = vi.hoisted(() => ({
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
 }));
-vi.mock('@/lib/auth', () => ({
-  useHasPermission: (p: string) => perms.has(p),
-  useHasAllSiteAccess: () => true,
-}));
+vi.mock('@/lib/auth', async () => {
+  const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
+  const mocked = {
+    useHasPermission: (p: string) => perms.has(p),
+    useHasAllSiteAccess: () => true,
+    useHasCompanyWidePermission: (p: string) => perms.has(p),
+  };
+  return { ...mocked, useAuth: mockUseAuth(mocked) };
+});
 vi.mock('@/lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/api')>();
   return { ...actual, api: apiMock };
@@ -37,7 +42,8 @@ const SETTINGS = {
   'driverAi.feedbackTimeoutHours': 24,
   'ai.budget.driverDailyTokens': 40000,
   'ai.rateLimit.driverPerMinute': 2,
-  'ai.anthropic.apiKeyEnc': 'k',
+  'ai.anthropic.apiKeyEnc': null,
+  'ai.anthropic.apiKeyConfigured': true,
 };
 
 function wrap(settings: Record<string, unknown> = SETTINGS): void {
@@ -58,6 +64,8 @@ function change(label: string, value: string): void {
 beforeEach(() => {
   perms.clear();
   perms.add('settings.ai:write');
+  // The settings save through PUT /v1/settings/:key (settings.system:write).
+  perms.add('settings.system:write');
   apiMock.put.mockResolvedValue({});
   apiMock.get.mockResolvedValue({
     chatbot: { prompt: '', fixedRules: '' },
@@ -150,9 +158,14 @@ describe('Settings > AI > Driver support (TC-AI-DR-UI-08)', () => {
     expect((saves[1] as HTMLButtonElement).disabled).toBe(true);
   });
 
-  it('warns when the chosen provider has no key', () => {
-    wrap({ ...SETTINGS, 'ai.anthropic.apiKeyEnc': '' });
+  it('warns when the chosen provider has no key, from the Configured flag (case 759)', () => {
+    wrap({ ...SETTINGS, 'ai.anthropic.apiKeyConfigured': false });
     expect(screen.getByText('settings.aiProviderNoKey')).toBeTruthy();
+  });
+
+  it('does not warn while the chosen provider has a stored key', () => {
+    wrap();
+    expect(screen.queryByText('settings.aiProviderNoKey')).toBeNull();
   });
 
   it('is read-only without settings.ai:write', () => {

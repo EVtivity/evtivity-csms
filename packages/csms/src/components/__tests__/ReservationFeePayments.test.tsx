@@ -18,9 +18,11 @@ vi.mock('@/lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/api')>();
   return { ...actual, api: { get: getMock, post: postMock } };
 });
-vi.mock('@/lib/auth', () => ({
-  useHasPermission: (permission: string) => permissions.has(permission),
-}));
+vi.mock('@/lib/auth', async () => {
+  const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
+  const mocked = { useHasPermission: (permission: string) => permissions.has(permission) };
+  return { ...mocked, useAuth: mockUseAuth(mocked) };
+});
 vi.mock('@/components/ui/toast', () => ({ useToast: () => ({ toast: vi.fn() }) }));
 
 import { ReservationFeePayments } from '../reservation/ReservationFeePayments';

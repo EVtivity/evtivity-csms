@@ -2,7 +2,12 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect } from 'vitest';
-import { isHiddenSecret, secretChange } from '../settings/stored-secret';
+import {
+  isHiddenSecret,
+  secretChange,
+  secretField,
+  settingSecret,
+} from '../settings/stored-secret';
 
 const SHOWN = { value: 'stored', configured: true };
 const HIDDEN = { value: null, configured: true };
@@ -39,5 +44,33 @@ describe('secretChange', () => {
   it('sends a value typed for an unset secret', () => {
     expect(secretChange('', UNSET, false, '')).toBeUndefined();
     expect(secretChange('new', UNSET, false, '')).toBe('new');
+  });
+});
+
+// Security case 759: the settings GET returns `<key>Enc: null` and `<key>Configured`.
+describe('settingSecret', () => {
+  it('reads the Configured flag of an *Enc key, never its value', () => {
+    expect(
+      settingSecret(
+        { 'smtp.passwordEnc': 'leaked', 'smtp.passwordConfigured': true },
+        'smtp.passwordEnc',
+      ),
+    ).toEqual({ value: null, configured: true });
+    expect(settingSecret({ 'smtp.passwordEnc': 'leaked' }, 'smtp.passwordEnc')).toEqual({
+      value: null,
+      configured: false,
+    });
+    expect(settingSecret(undefined, 'ftp.passwordEnc')).toEqual({
+      value: null,
+      configured: false,
+    });
+  });
+});
+
+describe('secretField', () => {
+  it('adds the field only when there is a value to send', () => {
+    expect(secretField('password', 'new')).toEqual({ password: 'new' });
+    expect(secretField('password', '')).toEqual({ password: '' });
+    expect(secretField('password', undefined)).toEqual({});
   });
 });

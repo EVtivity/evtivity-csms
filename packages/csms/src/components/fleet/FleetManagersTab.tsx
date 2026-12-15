@@ -58,6 +58,7 @@ export function FleetManagersTab({ fleetId }: { fleetId: string }): React.JSX.El
         actions={
           canWriteUsers ? (
             <CreateButton
+              access="users:write"
               label={t('fleets.managers.add')}
               testId="fleet-manager-add"
               onClick={() => {

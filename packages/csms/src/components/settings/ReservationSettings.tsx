@@ -16,6 +16,7 @@ import { SavedMessage } from '@/components/saved-message';
 import { centsToMajorInput, parseMajorInputToCents } from '@evtivity/lib/currency';
 import { SaveError } from '@/components/ui/field-error';
 import { FormField } from '@/components/ui/form-field';
+import { useHasCompanyWidePermission } from '@/lib/auth';
 
 interface Props {
   settings: Record<string, unknown> | undefined;
@@ -23,6 +24,7 @@ interface Props {
 
 export function ReservationSettings({ settings }: Props): React.JSX.Element {
   const { t } = useTranslation();
+  const canWriteSystem = useHasCompanyWidePermission('settings.system:write');
   const queryClient = useQueryClient();
 
   const { currency } = useCompanyCurrency();
@@ -210,7 +212,7 @@ export function ReservationSettings({ settings }: Props): React.JSX.Element {
             </FormField>
           </div>
 
-          <SaveButton isPending={isPending} />
+          <SaveButton access={canWriteSystem} isPending={isPending} />
 
           {isSuccess && <SavedMessage>{t('settings.reservationSettingsSaved')}</SavedMessage>}
           {isError && <SaveError>{t('settings.reservationSettingsSaveFailed')}</SaveError>}

@@ -1,7 +1,7 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
@@ -22,9 +22,13 @@ vi.mock('@/lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/api')>();
   return { ...actual, api: apiMock };
 });
-vi.mock('@/lib/auth', () => ({
-  useHasPermission: (permission: string) => permissions.has(permission),
-}));
+vi.mock('@/lib/auth', async () => {
+  const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
+  const mocked = {
+    useHasPermission: (permission: string) => permissions.has(permission),
+  };
+  return { ...mocked, useAuth: mockUseAuth(mocked) };
+});
 
 import { EnergyAssetForm } from '../EnergyAssetForm';
 import type { EnergyAssetItem } from '../load-management-types';
@@ -106,6 +110,11 @@ function renderForm(asset: EnergyAssetItem | undefined = SOLAR): void {
 function rowSelect(): HTMLSelectElement | null {
   return document.getElementById('asset-solar-row') as HTMLSelectElement | null;
 }
+
+// The asset form is shown only to viewers who may save it.
+beforeEach(() => {
+  permissions.add('loadManagement:write');
+});
 
 afterEach(() => {
   cleanup();

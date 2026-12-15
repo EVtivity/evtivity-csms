@@ -162,6 +162,7 @@ export function DepartureImportDialog({
             <CancelButton onClick={close} label={result != null ? t('common.close') : undefined} />
             {result == null && (
               <ImportButton
+                access="fleets:write"
                 label={t('fleets.departures.importCsv')}
                 onClick={submit}
                 disabled={mutation.isPending}

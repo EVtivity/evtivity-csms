@@ -7,6 +7,12 @@ import { cleanup, render, screen, within } from '@testing-library/react';
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
+// The write buttons read the viewer's permissions: this viewer holds them all.
+vi.mock('@/lib/auth', async () => {
+  const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
+  const mocked = { useHasPermission: () => true };
+  return { ...mocked, useAuth: mockUseAuth(mocked) };
+});
 vi.mock('@/lib/config', () => ({
   API_BASE_URL: 'https://api.example.com',
   PORTAL_BASE_URL: 'https://portal.example.com',

@@ -9,6 +9,8 @@ import { CreateButton } from '@/components/create-button';
 import { CancelButton } from '@/components/cancel-button';
 import { Select } from '@/components/ui/select';
 import { getErrorMessage } from '@/lib/error-message';
+import { useHasPermission } from '@/lib/auth';
+import { useRoleCeilingAllows } from '@/lib/permission-ceiling';
 import type { CardSetupProps, SetupStepResult } from '../types';
 import { challengeMethodId, readTestCards, refusedMessage, testCardLabel } from './cards';
 import { SimulatedChallenge, type ChallengeOutcome } from './SimulatedChallenge';
@@ -28,6 +30,9 @@ export function SimulatedCardSetup({
 }: CardSetupProps): React.JSX.Element {
   const { t } = useTranslation();
   const cards = readTestCards(session);
+  // authorizeDriverAccounts('payments:write'): the role ceiling must also reach drivers:write.
+  const canWritePayments = useHasPermission('payments:write');
+  const ceilingReachesDrivers = useRoleCeilingAllows('drivers:write');
   const [testCard, setTestCard] = useState(cards[0]?.number ?? '');
   const [challenge, setChallenge] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -117,6 +122,7 @@ export function SimulatedCardSetup({
       <div className="flex justify-end gap-2">
         {challenge == null && (
           <CreateButton
+            access={canWritePayments && ceilingReachesDrivers}
             type="submit"
             disabled={loading}
             label={t('payments.addCard')}

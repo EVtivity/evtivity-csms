@@ -104,7 +104,11 @@ export function UserPermissionsTab({
       description={t('users.writeImpliesRead')}
       actions={
         canEdit && !editingPermissions ? (
-          <EditButton label={t('common.edit')} onClick={startEditPermissions} />
+          <EditButton
+            access="users:write"
+            label={t('common.edit')}
+            onClick={startEditPermissions}
+          />
         ) : undefined
       }
       isLoading={isLoading}
@@ -143,7 +147,11 @@ export function UserPermissionsTab({
                   setEditingPermissions(false);
                 }}
               />
-              <SaveButton isPending={permissionsMutation.isPending} onClick={save} />
+              <SaveButton
+                access="users:write"
+                isPending={permissionsMutation.isPending}
+                onClick={save}
+              />
             </div>
           )}
         </div>

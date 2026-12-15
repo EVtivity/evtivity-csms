@@ -9,6 +9,7 @@ import { useToast } from '@/components/ui/toast';
 import { api } from '@/lib/api';
 import { getErrorMessage } from '@/lib/error-message';
 import { SettingToggleRow } from '@/components/ui/setting-toggle-row';
+import { useHasCompanyWidePermission } from '@/lib/auth';
 
 const KEY = 'autocharge.enabled';
 
@@ -23,6 +24,7 @@ interface Props {
 export function AutochargeSettings({ settings }: Props): React.JSX.Element {
   const { t } = useTranslation();
   const { toast } = useToast();
+  const canWriteSystem = useHasCompanyWidePermission('settings.system:write');
   const queryClient = useQueryClient();
   const [enabled, setEnabled] = useState(false);
 
@@ -52,11 +54,15 @@ export function AutochargeSettings({ settings }: Props): React.JSX.Element {
           label={t('settings.autochargeEnabled')}
           description={t('settings.autochargeEnabledDesc')}
           checked={enabled}
-          disabled={mutation.isPending}
-          onCheckedChange={(checked) => {
-            setEnabled(checked);
-            mutation.mutate(checked);
-          }}
+          disabled={!canWriteSystem || mutation.isPending}
+          onCheckedChange={
+            canWriteSystem
+              ? (checked) => {
+                  setEnabled(checked);
+                  mutation.mutate(checked);
+                }
+              : undefined
+          }
         />
       </CardContent>
     </Card>

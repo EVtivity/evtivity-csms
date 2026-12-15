@@ -80,12 +80,13 @@ describe('GET /pnc/settings secret read', () => {
     expect(res.body).not.toContain('hubject-secret');
   });
 
-  it('returns the decrypted secret with settings.system:read (control)', async () => {
+  it('never returns the secret, also with settings.system:read (case 759)', async () => {
     setMockPermissions(['settings.integrations:read', 'settings.system:read']);
     const res = await get();
     expect(res.json()).toMatchObject({
-      'pnc.hubject.clientSecretEnc': 'hubject-secret',
+      'pnc.hubject.clientSecretEnc': null,
       'pnc.hubject.clientSecretConfigured': true,
     });
+    expect(res.body).not.toContain('hubject-secret');
   });
 });

@@ -22,6 +22,18 @@ vi.mock('@/lib/api', async (importOriginal) => ({
 import { ApiError } from '@/lib/api';
 import { InvoiceSettings } from '../settings/InvoiceSettings';
 
+// The viewer holds the write permissions of the controls under test, at every site.
+vi.mock('@/lib/auth', async () => {
+  const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
+  const granted = new Set<string>(['settings.system:write']);
+  const mocked = {
+    useHasPermission: (perm: string) => granted.has(perm),
+    useHasAllSiteAccess: () => true,
+    useHasCompanyWidePermission: (perm: string) => granted.has(perm),
+  };
+  return { ...mocked, useAuth: mockUseAuth(mocked) };
+});
+
 function renderSettings(settings: Record<string, unknown> | undefined, readOnly = false): void {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(

@@ -73,6 +73,7 @@ export function ColumnFormatFields({
               : String(column.width)}
           </span>
           <AddIconButton
+            access="local"
             title={t('invoiceTemplates.columnFormat.wider')}
             disabled={
               disabled || (column.width !== 'auto' && column.width >= INVOICE_COLUMN_MAX_WEIGHT)

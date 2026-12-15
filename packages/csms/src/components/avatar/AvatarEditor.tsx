@@ -16,6 +16,7 @@ import { AccountAvatar, type AvatarData } from '@/components/AccountAvatar';
 import { getErrorMessage } from '@/lib/error-message';
 import type { AvatarChoice } from '@/lib/avatar';
 import { cn } from '@/lib/utils';
+import { useWriteAllowed, type WriteAccess } from '@/lib/write-access';
 import { LoadingState } from '@/components/ui/content-state';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { Label } from '@/components/ui/label';
@@ -56,6 +57,8 @@ export interface AvatarEditorProps {
   onSave: (choice: AvatarChoice) => Promise<void>;
   /** Called after a save, a removal or a cancel. */
   onDone: () => void;
+  /** Who may store the avatar (see `AvatarField`): gates Save, Remove and the upload. */
+  access: WriteAccess;
 }
 
 /**
@@ -70,8 +73,10 @@ export function AvatarEditor({
   lastName,
   onSave,
   onDone,
+  access,
 }: AvatarEditorProps): React.JSX.Element {
   const { t } = useTranslation();
+  const canStore = useWriteAllowed(access);
   const lib = useAvatarLib();
   const [mode, setMode] = useState<'create' | 'upload'>('create');
   const [draft, setDraft] = useState<Generated | null>(null);
@@ -218,17 +223,19 @@ export function AvatarEditor({
       ) : (
         <div className="space-y-3">
           <p className="text-sm text-muted-foreground">{t('avatar.uploadHint')}</p>
-          <FileUploadButton
-            accept={lib.AVATAR_MIME_TYPES.join(',')}
-            disabled={busy}
-            guard={storage.guard}
-            onFiles={(files) => {
-              upload(files[0]);
-            }}
-            data-testid="avatar-file"
-          >
-            {t('avatar.chooseImage')}
-          </FileUploadButton>
+          {canStore && (
+            <FileUploadButton
+              accept={lib.AVATAR_MIME_TYPES.join(',')}
+              disabled={busy}
+              guard={storage.guard}
+              onFiles={(files) => {
+                upload(files[0]);
+              }}
+              data-testid="avatar-file"
+            >
+              {t('avatar.chooseImage')}
+            </FileUploadButton>
+          )}
         </div>
       )}
 
@@ -244,6 +251,7 @@ export function AvatarEditor({
         {avatar != null && (
           <div className="flex flex-col sm:mr-auto">
             <RemoveButton
+              access={access}
               label={t('avatar.remove')}
               disabled={busy}
               onClick={() => {
@@ -271,6 +279,7 @@ export function AvatarEditor({
             </Button>
             <div className="flex flex-col sm:order-3">
               <SaveButton
+                access={access}
                 type="button"
                 isPending={busy}
                 onClick={() => {

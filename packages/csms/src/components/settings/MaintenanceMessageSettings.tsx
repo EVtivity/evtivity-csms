@@ -12,6 +12,7 @@ import { api } from '@/lib/api';
 import { useLoadedValues, useSavedBaseline } from '@/hooks/use-loaded-values';
 import { SaveError } from '@/components/ui/field-error';
 import { FormField } from '@/components/ui/form-field';
+import { useHasCompanyWidePermission } from '@/lib/auth';
 
 const KEY = 'maintenance.defaultMessageTemplate';
 /** The longest template the API stores, the length of a maintenance event's own message. */
@@ -32,6 +33,7 @@ interface Props {
  */
 export function MaintenanceMessageSettings({ settings }: Props): React.JSX.Element {
   const { t } = useTranslation();
+  const canWriteSystem = useHasCompanyWidePermission('settings.system:write');
   const queryClient = useQueryClient();
   const [hasSubmitted, setHasSubmitted] = useState(false);
   const stored = settings?.[KEY];
@@ -93,7 +95,11 @@ export function MaintenanceMessageSettings({ settings }: Props): React.JSX.Eleme
             />
           </FormField>
           <div className="flex items-center gap-3">
-            <SaveButton isPending={mutation.isPending} disabled={!hasUnsavedChanges} />
+            <SaveButton
+              access={canWriteSystem}
+              isPending={mutation.isPending}
+              disabled={!hasUnsavedChanges}
+            />
             {hasUnsavedChanges && (
               <p className="text-sm text-muted-foreground">{t('settings.unsavedChanges')}</p>
             )}

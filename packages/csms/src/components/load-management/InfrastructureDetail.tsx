@@ -194,6 +194,7 @@ export function InfrastructureDetail({
     if (canWrite) {
       actions = (
         <RemoveButton
+          access={canWrite}
           label={t('loadManagement.removeStation')}
           onClick={() => {
             removeStation.reset();
@@ -213,12 +214,14 @@ export function InfrastructureDetail({
       actions = (
         <>
           <EditButton
+            access={canWrite}
             label={t('common.edit')}
             onClick={() => {
               setTransformerEditOpen(true);
             }}
           />
           <RemoveButton
+            access={canWrite}
             label={t('common.delete')}
             onClick={() => {
               transformerDelete.reset();
@@ -238,12 +241,14 @@ export function InfrastructureDetail({
       actions = (
         <>
           <EditButton
+            access={canWrite}
             label={t('common.edit')}
             onClick={() => {
               setPanelEditOpen(true);
             }}
           />
           <CreateButton
+            access={canWrite}
             label={t('loadManagement.addCircuit')}
             variant="outline"
             onClick={() => {
@@ -251,6 +256,7 @@ export function InfrastructureDetail({
             }}
           />
           <CreateButton
+            access={canWrite}
             label={t('loadManagement.addSubPanel')}
             variant="outline"
             onClick={() => {
@@ -258,6 +264,7 @@ export function InfrastructureDetail({
             }}
           />
           <CreateButton
+            access={canWrite}
             label={t('loadManagement.addUnmanagedLoad')}
             variant="outline"
             onClick={() => {
@@ -265,6 +272,7 @@ export function InfrastructureDetail({
             }}
           />
           <RemoveButton
+            access={canWrite}
             label={t('common.delete')}
             onClick={() => {
               setPanelDeleteOpen(true);
@@ -286,12 +294,14 @@ export function InfrastructureDetail({
       actions = (
         <>
           <EditButton
+            access={canWrite}
             label={t('common.edit')}
             onClick={() => {
               setCircuitEditOpen(true);
             }}
           />
           <CreateButton
+            access={canWrite}
             label={t('loadManagement.addStation')}
             variant="outline"
             onClick={() => {
@@ -299,6 +309,7 @@ export function InfrastructureDetail({
             }}
           />
           <CreateButton
+            access={canWrite}
             label={t('loadManagement.addUnmanagedLoad')}
             variant="outline"
             onClick={() => {
@@ -306,6 +317,7 @@ export function InfrastructureDetail({
             }}
           />
           <RemoveButton
+            access={canWrite}
             label={t('common.delete')}
             onClick={() => {
               setCircuitDeleteOpen(true);
@@ -344,12 +356,14 @@ export function InfrastructureDetail({
       actions = (
         <>
           <EditButton
+            access={canWrite}
             label={t('common.edit')}
             onClick={() => {
               setUnmanagedEditLoad(load);
             }}
           />
           <RemoveButton
+            access={canWrite}
             label={t('common.delete')}
             onClick={() => {
               setUnmanagedDeleteLoad(load);

@@ -14,6 +14,12 @@ vi.mock('react-i18next', () => ({
       opts?.name != null ? `${key}:${opts.name}` : key,
   }),
 }));
+// The write buttons read the viewer's permissions: this viewer holds them all.
+vi.mock('@/lib/auth', async () => {
+  const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
+  const mocked = { useHasPermission: () => true };
+  return { ...mocked, useAuth: mockUseAuth(mocked) };
+});
 
 import { SortableZone } from '../SortableZone';
 import { SortableWidget } from '../SortableWidget';

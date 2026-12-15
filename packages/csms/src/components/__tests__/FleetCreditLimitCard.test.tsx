@@ -34,10 +34,14 @@ vi.mock('@/lib/api', () => {
 });
 
 // canWrite: fleets:write; canWritePayments: payments:write (both needed to edit).
-vi.mock('@/lib/auth', () => ({
-  useHasPermission: (p: string) =>
-    p === 'payments:write' ? permission.canWritePayments : permission.canWrite,
-}));
+vi.mock('@/lib/auth', async () => {
+  const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
+  const mocked = {
+    useHasPermission: (p: string) =>
+      p === 'payments:write' ? permission.canWritePayments : permission.canWrite,
+  };
+  return { ...mocked, useAuth: mockUseAuth(mocked) };
+});
 vi.mock('@/components/ui/toast', () => ({ useToast: () => ({ toast: toastMock }) }));
 
 import { FleetCreditLimitCard } from '../fleet/FleetCreditLimitCard';

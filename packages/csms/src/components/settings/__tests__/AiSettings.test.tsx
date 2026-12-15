@@ -17,15 +17,44 @@ vi.mock('@/components/ai/alerts/AiAlertsBanner', () => ({ AiAlertsBanner: () => 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'de' } }),
 }));
-vi.mock('@/lib/auth', () => ({
-  useHasPermission: () => permissions.write,
-  // The usage dashboard (all-site users only) has its own test (AiOpsSettings.test.tsx).
-  useHasAllSiteAccess: () => false,
-}));
+vi.mock('@/lib/auth', async () => {
+  const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
+  const mocked = {
+    useHasPermission: () => permissions.write,
+    // The usage dashboard (all-site users only) has its own test (AiOpsSettings.test.tsx).
+    useHasAllSiteAccess: () => false,
+    useHasCompanyWidePermission: () => permissions.write,
+  };
+  return { ...mocked, useAuth: mockUseAuth(mocked) };
+});
 vi.mock('@/lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/api')>();
   return { ...actual, api: { put: putMock, get: getMock } };
 });
+
+// The proof field has its own tests: this stand-in reports a password proof on click.
+vi.mock('@/components/FactorProofField', () => ({
+  proofRejection: () => ({ code: null }),
+  FactorProofField: ({
+    onChange,
+    showMissing,
+  }: {
+    onChange: (proof: { kind: string; password: string } | null) => void;
+    showMissing?: boolean;
+  }) => (
+    <div>
+      <button
+        type="button"
+        onClick={() => {
+          onChange({ kind: 'password', password: 'Secret1!' });
+        }}
+      >
+        prove
+      </button>
+      {showMissing === true && <p>proof-missing</p>}
+    </div>
+  ),
+}));
 
 // The tabs measure themselves; jsdom has no ResizeObserver.
 vi.stubGlobal(
@@ -76,7 +105,9 @@ const SETTINGS: Record<string, unknown> = {
   'supportAi.provider': '',
   'supportAi.effort': 'low',
   'supportAi.tone': 'friendly',
-  'ai.deepseek.apiKeyEnc': 'sk-test',
+  // No GET returns a stored key (security case 759): null plus a Configured flag.
+  'ai.deepseek.apiKeyEnc': null,
+  'ai.deepseek.apiKeyConfigured': true,
   'ai.deepseek.baseUrl': '',
   'ai.rateLimit.userPerMinute': 10,
 };
@@ -435,7 +466,89 @@ describe('AiSettings cards save from their tab (TC-UI-LY-10)', () => {
       openAdvanced(screen.getByTestId(`ai-${p}-advanced`));
       expect(document.getElementById(`ai-${p}-base-url`)).toBeTruthy();
     }
-    expect((document.getElementById('ai-deepseek-key') as HTMLInputElement).value).toBe('sk-test');
+    const stored = document.getElementById('ai-deepseek-key') as HTMLInputElement;
+    expect(stored.value).toBe('');
+    expect(stored.placeholder).toBe('settings.secretStoredPlaceholder');
+    expect((document.getElementById('ai-openai-key') as HTMLInputElement).placeholder).toBe('');
+  });
+
+  it('never shows a key value, even if one came back, and keeps an untouched stored key', async () => {
+    putMock.mockResolvedValue({});
+    renderSettings({ 'ai.deepseek.apiKeyEnc': 'sk-leaked' });
+    expect((document.getElementById('ai-deepseek-key') as HTMLInputElement).value).toBe('');
+    openAdvanced(screen.getByTestId('ai-deepseek-advanced'));
+    fireEvent.change(document.getElementById('ai-deepseek-base-url') as HTMLElement, {
+      target: { value: 'https://proxy.example.com/v1' },
+    });
+    fireEvent.click(saveButton());
+    await waitFor(() => {
+      expect(putMock).toHaveBeenCalledTimes(1);
+    });
+    expect(putMock).toHaveBeenCalledWith('/v1/settings/ai.deepseek.baseUrl', {
+      value: 'https://proxy.example.com/v1',
+    });
+  });
+
+  // Security case 760: a base URL change clears the stored key and needs a proof.
+  it('warns that a base URL change clears the stored key, asks for the proof, and saves the URL before a typed key', async () => {
+    putMock.mockResolvedValue({});
+    getMock.mockImplementation((url: string) =>
+      Promise.resolve(
+        url === '/v1/users/me/mfa' ? { factorProofKinds: ['password'], mfaMethod: null } : DEFAULTS,
+      ),
+    );
+    renderSettings();
+    openAdvanced(screen.getByTestId('ai-deepseek-advanced'));
+    fireEvent.change(document.getElementById('ai-deepseek-base-url') as HTMLElement, {
+      target: { value: 'https://proxy.example.com/v1' },
+    });
+    expect(screen.getByText('settings.aiBaseUrlKeyCleared')).toBeTruthy();
+    await screen.findByRole('button', { name: 'prove' });
+    fireEvent.click(saveButton());
+    expect(await screen.findByText('proof-missing')).toBeTruthy();
+    expect(putMock).not.toHaveBeenCalled();
+
+    fireEvent.change(document.getElementById('ai-deepseek-key') as HTMLElement, {
+      target: { value: 'sk-again' },
+    });
+    expect(screen.getByText('settings.aiBaseUrlPersonalKeysCleared')).toBeTruthy();
+    fireEvent.click(await screen.findByRole('button', { name: 'prove' }));
+    fireEvent.click(saveButton());
+    await waitFor(() => {
+      expect(putMock).toHaveBeenCalledTimes(2);
+    });
+    expect(putMock.mock.calls[0]).toEqual([
+      '/v1/settings/ai.deepseek.baseUrl',
+      { value: 'https://proxy.example.com/v1', proof: { kind: 'password', password: 'Secret1!' } },
+    ]);
+    expect(putMock.mock.calls[1]).toEqual([
+      '/v1/settings/ai.deepseek.apiKeyEnc',
+      { value: 'sk-again' },
+    ]);
+  });
+
+  it('replaces a stored key with a typed one and clears it only on Remove', async () => {
+    putMock.mockResolvedValue({});
+    renderSettings();
+    fireEvent.change(document.getElementById('ai-deepseek-key') as HTMLElement, {
+      target: { value: 'sk-new' },
+    });
+    fireEvent.click(saveButton());
+    await waitFor(() => {
+      expect(putMock).toHaveBeenCalledWith('/v1/settings/ai.deepseek.apiKeyEnc', {
+        value: 'sk-new',
+      });
+    });
+    await waitFor(() => {
+      expect((document.getElementById('ai-deepseek-key') as HTMLInputElement).value).toBe('');
+    });
+    putMock.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: 'settings.secretRemove' }));
+    fireEvent.click(saveButton());
+    await waitFor(() => {
+      expect(putMock).toHaveBeenCalledWith('/v1/settings/ai.deepseek.apiKeyEnc', { value: '' });
+    });
+    expect(putMock).toHaveBeenCalledTimes(1);
   });
 
   it('shows a stored base URL in the closed disclosure', () => {

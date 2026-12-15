@@ -627,7 +627,7 @@ export function LoadManagement({ siteId }: LoadManagementProps): React.JSX.Eleme
             />
             <Label htmlFor="lm-enabled">{t('loadManagement.enableLoadManagement')}</Label>
           </div>
-          <SaveButton isPending={saveMutation.isPending} />
+          <SaveButton access="loadManagement:write" isPending={saveMutation.isPending} />
           {saveMutation.isSuccess && <SavedMessage />}
           {saveMutation.isError && (
             <SaveError>
@@ -653,6 +653,7 @@ export function LoadManagement({ siteId }: LoadManagementProps): React.JSX.Eleme
               canWrite ? (
                 <div className="flex flex-wrap gap-2">
                   <CreateButton
+                    access={canWrite}
                     label={t('loadManagement.addTransformer')}
                     variant="outline"
                     onClick={() => {
@@ -660,6 +661,7 @@ export function LoadManagement({ siteId }: LoadManagementProps): React.JSX.Eleme
                     }}
                   />
                   <CreateButton
+                    access={canWrite}
                     label={t('loadManagement.addPanel')}
                     onClick={() => {
                       setAddPanelOpen(true);

@@ -483,7 +483,7 @@ const updateSiteBody = z.object({
     .nullable()
     .optional()
     .describe(
-      'Monthly AI token budget of this site. Null follows the ai.budget.siteMonthlyTokens setting, 0 means no limit. Users with access to every site only',
+      'Monthly AI token budget of this site. Null follows the ai.budget.siteMonthlyTokens setting, 0 means no limit. Users with access to every site and settings.ai:write only (else 404 or 403 INSUFFICIENT_PERMISSIONS)',
     ),
   dataPlan: z
     .enum(DATA_PLANS)
@@ -792,6 +792,12 @@ const siteDetailItem = siteItem
       .optional()
       .describe(
         "The site's transformers, batteries and solar arrays with their names and ratings. Present only with loadManagement:read",
+      ),
+    platformFeePercent: z
+      .number()
+      .optional()
+      .describe(
+        'The platform fee percent of charges at the site (the site value, else the company default; read only). Present only with payments:read',
       ),
   })
   .loose();
@@ -1860,10 +1866,13 @@ export function siteRoutes(app: FastifyInstance): void {
       // The equipment names and ratings need the equipment routes' permission
       // (security review AZ50-I1): without loadManagement:read they are left out.
       const canReadEquipment = await requestHasPermission(request, 'loadManagement:read');
+      // The fee decides whether a site user may turn on free vend; it is money, so payments:read.
+      const canReadPayments = await requestHasPermission(request, 'payments:read');
       return {
         ...row,
         aiInsightsScope: await siteAiInsightsScopeStatus(row.id),
         ...(canReadEquipment ? { powerEquipment: await readLayoutPowerEquipment(row.id) } : {}),
+        ...(canReadPayments ? { platformFeePercent: await getPlatformFeePercent(row.id) } : {}),
       };
     },
   );
@@ -2174,7 +2183,7 @@ export function siteRoutes(app: FastifyInstance): void {
         rejectUnknownBodyKeys(updateSiteBody, {
           freeVendEnabled: 'free vend is set with POST /v1/sites/:id/free-vend',
           aiInsightsEnabled:
-            'the AI insights scope is set with PUT /v1/settings/ai/insights-scope (settings.system:write)',
+            'the AI insights scope is set with PUT /v1/settings/ai/insights-scope (settings.system:write and settings.ai:write)',
         }),
       ],
       schema: {
@@ -2209,6 +2218,17 @@ export function siteRoutes(app: FastifyInstance): void {
       // A restricted operator cannot change company-wide AI controls of its own site.
       if (ALL_SITE_FIELDS.some((field) => body[field] !== undefined) && siteIds !== null) {
         await reply.status(404).send({ error: 'Site not found', code: 'SITE_NOT_FOUND' });
+        return;
+      }
+      // The site's AI token budget overrides ai.budget.siteMonthlyTokens (0 lifts the
+      // limit), so it is an AI setting: it needs settings.ai:write like that key.
+      if (
+        body.aiMonthlyTokenBudget !== undefined &&
+        !(await requestHasPermission(request, 'settings.ai:write'))
+      ) {
+        await reply
+          .status(403)
+          .send({ error: 'Insufficient permissions', code: 'INSUFFICIENT_PERMISSIONS' });
         return;
       }
       const [before] = await db.select().from(sites).where(eq(sites.id, id));

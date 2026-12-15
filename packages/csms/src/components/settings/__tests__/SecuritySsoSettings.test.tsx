@@ -39,12 +39,26 @@ vi.mock('@/components/FactorProofField', () => ({
 
 import { SecuritySsoSettings } from '../SecuritySsoSettings';
 
+// The viewer holds the write permissions of the controls under test, at every site.
+vi.mock('@/lib/auth', async () => {
+  const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
+  const granted = new Set<string>(['settings.security:write']);
+  const mocked = {
+    useHasPermission: (perm: string) => granted.has(perm),
+    useHasAllSiteAccess: () => true,
+    useHasCompanyWidePermission: (perm: string) => granted.has(perm),
+  };
+  return { ...mocked, useAuth: mockUseAuth(mocked) };
+});
+
 const STORED = {
   'sso.enabled': true,
   'sso.provider': 'okta',
   'sso.entryPoint': 'https://idp.example.com/sso',
   'sso.issuer': 'evtivity-csms',
-  'sso.certEnc': 'CERT-ONE',
+  // No GET returns the certificate (security case 759): null plus a flag.
+  'sso.certEnc': null,
+  'sso.certConfigured': true,
   'sso.autoProvision': false,
   'sso.defaultRoleId': '',
   'sso.attributeMapping': '{"email":"email","firstName":"firstName","lastName":"lastName"}',
@@ -107,6 +121,31 @@ describe('SecuritySsoSettings', () => {
     const body = api.put.mock.calls[0]?.[1] as Record<string, unknown>;
     expect(body['entryPoint']).toBe('https://idp2.example.com/sso');
     expect(body['proof']).toEqual({ kind: 'password', password: 'secret' });
+  });
+});
+
+describe('SecuritySsoSettings stored certificate (case 759)', () => {
+  it('shows a stored certificate as configured, never its value, and sends only a typed one', async () => {
+    stored = { ...STORED, 'sso.certEnc': 'CERT-LEAKED' };
+    renderForm();
+    await screen.findByDisplayValue('https://idp.example.com/sso');
+    const cert = document.getElementById('sso-cert') as HTMLTextAreaElement;
+    expect(cert.value).toBe('');
+    expect(screen.getByText('settings.ssoCertSet')).toBeTruthy();
+    fireEvent.change(cert, { target: { value: 'CERT-TWO' } });
+    fireEvent.click(screen.getByText('give-proof'));
+    fireEvent.click(screen.getByRole('button', { name: /save/i }));
+    await waitFor(() => {
+      expect(api.put).toHaveBeenCalled();
+    });
+    expect((api.put.mock.calls[0]?.[1] as Record<string, unknown>)['cert']).toBe('CERT-TWO');
+  });
+
+  it('says no certificate is stored when the flag is false', async () => {
+    stored = { ...STORED, 'sso.certConfigured': false };
+    renderForm();
+    await screen.findByDisplayValue('https://idp.example.com/sso');
+    expect(screen.queryByText('settings.ssoCertSet')).toBeNull();
   });
 });
 

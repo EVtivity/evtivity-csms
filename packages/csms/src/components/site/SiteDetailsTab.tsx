@@ -231,9 +231,12 @@ export function SiteDetailsTab({
         title={t('common.details')}
         actions={
           <div className="flex flex-wrap gap-2 *:grow sm:*:grow-0">
-            {canWrite && !editing && <EditButton label={t('common.edit')} onClick={startEdit} />}
+            {canWrite && !editing && (
+              <EditButton access="sites:write" label={t('common.edit')} onClick={startEdit} />
+            )}
             {canWrite && (
               <RemoveButton
+                access="sites:write"
                 label={t('common.delete')}
                 onClick={() => {
                   setDeleteOpen(true);
@@ -418,7 +421,7 @@ export function SiteDetailsTab({
                   setHasSubmitted(false);
                 }}
               />
-              <SaveButton isPending={updateMutation.isPending} />
+              <SaveButton access="sites:write" isPending={updateMutation.isPending} />
             </div>
           </form>
         ) : (

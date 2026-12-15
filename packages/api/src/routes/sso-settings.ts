@@ -16,7 +16,7 @@ import {
 } from '@evtivity/database';
 import { encryptString, permissionCatalog } from '@evtivity/lib';
 import { FINANCE_ROLE_NAME, FLEET_MANAGER_ROLE_NAME } from '@evtivity/lib/user-access-scope';
-import { decryptForRead } from '../lib/settings-crypto.js';
+import { decryptForRead, readSettingsWithSecretFlags } from '../lib/settings-crypto.js';
 import { zodSchema } from '../lib/zod-schema.js';
 import { successResponse, itemResponse, errorWith } from '../lib/response-schemas.js';
 import { ERROR_CODES } from '../lib/error-codes.generated.js';
@@ -165,6 +165,8 @@ export function ssoSettingsRoutes(app: FastifyInstance): void {
       schema: {
         tags: ['Settings'],
         summary: 'Get SSO (SAML 2.0) settings',
+        description:
+          'Returns the stored sso.* settings. The IdP certificate is never returned: sso.certEnc is null and sso.certConfigured says whether one is stored.',
         operationId: 'getSsoSettings',
         security: [{ bearerAuth: [] }],
         response: {
@@ -176,12 +178,9 @@ export function ssoSettingsRoutes(app: FastifyInstance): void {
     async (request, reply) => {
       if (!(await requireAllSiteAccess(request, reply, ALL_SITES_SETTING_NOT_FOUND))) return;
       const rows = await db.select().from(settings).where(like(settings.key, 'sso.%'));
-      const result: Record<string, unknown> = {};
-      for (const row of rows) {
-        if (!SSO_KEYS.includes(row.key)) continue;
-        result[row.key] = decryptForRead(row.key, row.value);
-      }
-      return result;
+      // The certificate (`sso.certEnc`) is never returned (case 759): null, and
+      // sso.certConfigured says whether one is stored.
+      return readSettingsWithSecretFlags(rows.filter((row) => SSO_KEYS.includes(row.key)));
     },
   );
 

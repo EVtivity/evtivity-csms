@@ -466,7 +466,11 @@ export function TemplateEditor({ template, canWrite }: Props): React.JSX.Element
       )}
       {!disabled && (
         <div className="flex flex-wrap items-center gap-3">
-          <SaveButton isPending={save.isPending} disabled={!dirty || save.isPending} />
+          <SaveButton
+            access="settings.invoiceTemplates:write"
+            isPending={save.isPending}
+            disabled={!dirty || save.isPending}
+          />
           {dirty && <p className="text-sm text-muted-foreground">{t('settings.unsavedChanges')}</p>}
           {save.isSuccess && !dirty && <SavedMessage />}
         </div>

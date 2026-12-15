@@ -51,7 +51,7 @@ export interface SecuritySettingsResponse extends Record<string, unknown> {
 interface Props {
   settings: SecuritySettingsResponse | undefined;
   /** Without `settings.system:write` the switches are read-only and there is no Save. */
-  canWrite?: boolean;
+  canWrite: boolean;
   loadFailed?: boolean;
   onRetry?: () => void;
 }
@@ -116,7 +116,7 @@ function ToggleRow({
 
 export function SecurityMfaSettings({
   settings,
-  canWrite = true,
+  canWrite,
   loadFailed = false,
   onRetry,
 }: Props): React.JSX.Element {
@@ -387,6 +387,7 @@ export function SecurityMfaSettings({
                 <p className="text-sm text-muted-foreground">{t('settings.unsavedChanges')}</p>
               )}
               <SaveButton
+                access={canWrite}
                 isPending={mutation.isPending}
                 disabled={mutation.isPending || settings == null || !hasUnsavedChanges}
               />

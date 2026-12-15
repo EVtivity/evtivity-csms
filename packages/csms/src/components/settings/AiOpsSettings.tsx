@@ -50,6 +50,7 @@ import { CardSection } from '@/components/ui/card-section';
 import { InfoNote } from '@/components/ui/info-note';
 import { FieldHint, SaveError } from '@/components/ui/field-error';
 import { FormField } from '@/components/ui/form-field';
+import { providerKeyConfigured } from './ai-settings-save';
 
 /**
  * Settings > AI panels: the system-initiated surface (`opsAi.*`), automatic insights (`aiInsights.*`),
@@ -322,6 +323,7 @@ function AiKeysCard({
               <p className="text-sm text-muted-foreground">{t('settings.unsavedChanges')}</p>
             )}
             <SaveButton
+              access={canWrite}
               isPending={save.isPending}
               disabled={!dirty}
               onClick={() => {
@@ -543,10 +545,7 @@ function AiOpsSurfaceCard({
     },
   });
   const provider = values[OPS_AI_SETTING_KEYS.provider] ?? '';
-  const providerHasKey =
-    provider === '' ||
-    (typeof settings?.[`ai.${provider}.apiKeyEnc`] === 'string' &&
-      settings[`ai.${provider}.apiKeyEnc`] !== '');
+  const providerHasKey = provider === '' || providerKeyConfigured(settings, provider);
   const dirty = OPS_KEYS.some((k) => opsValue(k, values[k] ?? '') !== opsValue(k, loaded[k] ?? ''));
 
   return (
@@ -562,10 +561,14 @@ function AiOpsSurfaceCard({
           offDescription={t('settings.aiSurface.ops.offConfirm')}
           checked={enabled}
           disabled={!canWrite || toggle.isPending}
-          onCheckedChange={(checked) => {
-            setEnabled(checked);
-            toggle.mutate(checked);
-          }}
+          onCheckedChange={
+            canWrite
+              ? (checked) => {
+                  setEnabled(checked);
+                  toggle.mutate(checked);
+                }
+              : undefined
+          }
         />
         {toggle.isError && (
           <SaveError>{getErrorMessage(toggle.error, t, 'settings.aiSaveFailed')}</SaveError>
@@ -633,6 +636,7 @@ function AiOpsSurfaceCard({
           <div className="flex items-center justify-end gap-4">
             {save.isSuccess && !dirty && <SavedMessage>{t('settings.aiSaved')}</SavedMessage>}
             <SaveButton
+              access={canWrite}
               isPending={save.isPending}
               disabled={!dirty}
               onClick={() => {

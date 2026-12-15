@@ -770,7 +770,7 @@ function findTargetPeriodInvoice(
 function periodExistsError(target: AccountInvoiceTarget, existing: FleetPeriodInvoice): AppError {
   const holder = target.kind === 'fleet' ? 'The fleet' : 'The driver';
   return new AppError(
-    `${holder} already has invoice ${existing.invoiceNumber} for this period; credit it to bill the period again`,
+    `${holder} already has invoice ${existing.invoiceNumber} for this month`,
     409,
     'FLEET_INVOICE_PERIOD_EXISTS',
   );

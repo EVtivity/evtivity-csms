@@ -111,6 +111,7 @@ export function PartnerRolesCard({
         {canWrite && (
           <div className="flex justify-end">
             <SaveButton
+              access={canWrite}
               type="button"
               isPending={saveMutation.isPending}
               disabled={!changed || saveMutation.isPending}

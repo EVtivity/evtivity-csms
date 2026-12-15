@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
-import { useParams, useNavigate } from 'react-router';
+import { Navigate, useParams, useNavigate } from 'react-router';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { DetailPage } from '@/components/ui/detail-page';
@@ -10,6 +10,8 @@ import { Card, CardContent } from '@/components/ui/card';
 import { CreateButton } from '@/components/create-button';
 import { EntityCombobox } from '@/components/entity-combobox';
 import { EntityPickForm } from '@/components/entity-pick-form';
+import { LoadingLogo } from '@/components/loading-logo';
+import { useFleetMemberAddAccess } from '@/components/fleet/use-fleet-member-add';
 import { api } from '@/lib/api';
 import { getErrorMessage } from '@/lib/error-message';
 
@@ -32,6 +34,8 @@ export function FleetAddVehicle(): React.JSX.Element {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { t } = useTranslation();
+  // Reached by URL too: the same check as the fleet tab's add button.
+  const addAccess = useFleetMemberAddAccess(id);
   const [vehicle, setVehicle] = useState<SearchableVehicle | null>(null);
 
   // Adding a vehicle adds its driver to the fleet, with every vehicle of that driver.
@@ -43,6 +47,9 @@ export function FleetAddVehicle(): React.JSX.Element {
       void navigate(`/fleets/${id ?? ''}?tab=vehicles`);
     },
   });
+
+  if (addAccess.isLoading) return <LoadingLogo />;
+  if (!addAccess.canAdd) return <Navigate to={`/fleets/${id ?? ''}?tab=vehicles`} replace />;
 
   return (
     <DetailPage backTo={`/fleets/${id ?? ''}?tab=vehicles`} title={t('fleets.addVehicle')}>
@@ -59,6 +66,7 @@ export function FleetAddVehicle(): React.JSX.Element {
               <CreateButton
                 type="submit"
                 label={t('fleets.addVehicle')}
+                access={addAccess.canAdd}
                 pending={addDriverMutation.isPending}
               />
             }

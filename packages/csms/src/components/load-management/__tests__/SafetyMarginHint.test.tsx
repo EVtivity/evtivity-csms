@@ -27,6 +27,12 @@ import { PanelForm } from '../PanelForm';
 import { TransformerForm } from '../TransformerForm';
 import type { TransformerItem } from '../load-management-types';
 
+// The viewer may use the write controls these tests drive.
+vi.mock('@/lib/auth', () => ({
+  useAuth: (select: (s: Record<string, unknown>) => unknown) =>
+    select({ permissions: ['loadManagement:write'] }),
+}));
+
 const PANEL = {
   type: 'panel' as const,
   id: 'pnl_main',

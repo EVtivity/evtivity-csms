@@ -15,6 +15,7 @@ import { FleetDetailsTab } from '@/components/fleet/FleetDetailsTab';
 import { FleetSessionsTab } from '@/components/fleet/FleetSessionsTab';
 import { FleetStationsTab } from '@/components/fleet/FleetStationsTab';
 import { FleetVehiclesTab } from '@/components/fleet/FleetVehiclesTab';
+import { fleetMembersManageable } from '@/components/fleet/use-fleet-member-add';
 import { FleetDeparturesTab } from '@/components/fleet/FleetDeparturesTab';
 import { FleetDriversTab } from '@/components/fleet/FleetDriversTab';
 import { FleetPricingTab } from '@/components/fleet/FleetPricingTab';
@@ -90,9 +91,7 @@ export function FleetDetail(): React.JSX.Element {
   const fleetId = id ?? '';
   // A site-restricted user changes the members only of a fleet with no
   // pricing group and no account billing (the API answers 404 otherwise).
-  const canManageMembers =
-    !isFleetUser &&
-    (hasAllSiteAccess || (fleet.accountBillingEnabled !== true && fleet.hasPricingGroup !== true));
+  const canManageMembers = fleetMembersManageable(fleet, { isFleetUser, hasAllSiteAccess });
   const showOperatorTabs = !isFleetUser;
   const showBilling = isFleetUser ? canReadPayments || canReadProfile : hasAllSiteAccess;
   // A fleet user reads the account billing, credit limit and invoices only with payments:read.
@@ -121,8 +120,8 @@ export function FleetDetail(): React.JSX.Element {
           <TabsTrigger value="drivers">{t('fleets.drivers')}</TabsTrigger>
           {showManagers && <TabsTrigger value="managers">{t('fleets.managers.title')}</TabsTrigger>}
           {showOperatorTabs && <TabsTrigger value="pricing">{t('fleets.pricing')}</TabsTrigger>}
-          {showBilling && <TabsTrigger value="billing">{t('fleets.billingTab')}</TabsTrigger>}
           {canReadCards && <TabsTrigger value="cards">{t('fleets.cards.title')}</TabsTrigger>}
+          {showBilling && <TabsTrigger value="billing">{t('fleets.billingTab')}</TabsTrigger>}
           {showOperatorTabs && canReadReservations && (
             <TabsTrigger value="reservations">{t('fleets.bulkReservations')}</TabsTrigger>
           )}
@@ -146,7 +145,11 @@ export function FleetDetail(): React.JSX.Element {
         )}
 
         <TabsContent value="vehicles">
-          <FleetVehiclesTab fleetId={fleetId} canManageMembers={canManageMembers} />
+          <FleetVehiclesTab
+            fleetId={fleetId}
+            canManageMembers={canManageMembers}
+            accountBillingEnabled={fleet.accountBillingEnabled === true}
+          />
         </TabsContent>
 
         {showOperatorTabs && (
@@ -166,6 +169,12 @@ export function FleetDetail(): React.JSX.Element {
         {showOperatorTabs && (
           <TabsContent value="pricing">
             <FleetPricingTab fleetId={fleetId} />
+          </TabsContent>
+        )}
+
+        {canReadCards && (
+          <TabsContent value="cards">
+            <FleetCardsTab fleetId={fleetId} />
           </TabsContent>
         )}
 
@@ -206,12 +215,6 @@ export function FleetDetail(): React.JSX.Element {
                 <FleetUsageLimitsCard fleetId={fleetId} />
               </TabsContent>
             </Tabs>
-          </TabsContent>
-        )}
-
-        {canReadCards && (
-          <TabsContent value="cards">
-            <FleetCardsTab fleetId={fleetId} />
           </TabsContent>
         )}
 

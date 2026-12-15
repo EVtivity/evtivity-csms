@@ -8,7 +8,6 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   AI_DRIVER_NUMBER_SETTINGS,
   DEFAULT_DRIVER_AI_EFFORT,
-  aiProviderApiKeySettingKey,
   isAiProviderId,
   parseAiLimitValue,
 } from '@evtivity/lib/ai-config';
@@ -24,11 +23,11 @@ import { AiSystemPromptField } from '@/components/ai/AiSystemPromptField';
 import { AI_STATUS_KEY } from '@/components/ai/use-ai-status';
 import { isCustomModel, isDefaultPrompt, useAiDefaults } from '@/components/ai/use-ai-defaults';
 import { api } from '@/lib/api';
-import { useHasPermission } from '@/lib/auth';
+import { useHasCompanyWidePermission, useHasPermission } from '@/lib/auth';
 import { getErrorMessage } from '@/lib/error-message';
 import { formatNumber } from '@/lib/formatting';
 import { AiAdvancedOptions, AiPromptSummary } from '../AiAdvancedOptions';
-import { useSaveKeys } from '../ai-settings-save';
+import { providerKeyConfigured, useSaveKeys } from '../ai-settings-save';
 import { SavedMessage } from '@/components/saved-message';
 import type { Values } from '../ai-settings-save';
 import { SettingToggleRow } from '@/components/ui/setting-toggle-row';
@@ -83,7 +82,11 @@ interface DriverAiSettingsProps {
 export function DriverAiSettings({ settings }: DriverAiSettingsProps): React.JSX.Element {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
-  const canWrite = useHasPermission('settings.ai:write');
+  // The driver AI settings save through PUT /v1/settings/:key, which checks
+  // settings.system:write and access to every site.
+  const canWriteAi = useHasPermission('settings.ai:write');
+  const canWriteSystem = useHasCompanyWidePermission('settings.system:write');
+  const canWrite = canWriteAi && canWriteSystem;
   const aiDefaults = useAiDefaults('settings');
   const loaded = useMemo(() => loadDriverAiValues(settings), [settings]);
   // A refetch (the switch, another card's save, window focus) keeps edits in progress.
@@ -123,9 +126,7 @@ export function DriverAiSettings({ settings }: DriverAiSettingsProps): React.JSX
 
   const provider = values[K.provider] ?? '';
   const providerHasKey =
-    provider === '' ||
-    !isAiProviderId(provider) ||
-    asString(settings?.[aiProviderApiKeySettingKey(provider)]) !== '';
+    provider === '' || !isAiProviderId(provider) || providerKeyConfigured(settings, provider);
   const invalidLimits = LIMIT_KEYS.filter((k) => parseAiLimitValue(k, values[k]) == null);
 
   function status(m: { isSuccess: boolean; isError: boolean; error: unknown }): React.ReactNode {
@@ -151,10 +152,14 @@ export function DriverAiSettings({ settings }: DriverAiSettingsProps): React.JSX
             label={t('settings.aiSurface.driver.enabled')}
             checked={enabled}
             disabled={!canWrite || toggle.isPending}
-            onCheckedChange={(checked) => {
-              setEnabled(checked);
-              toggle.mutate(checked);
-            }}
+            onCheckedChange={
+              canWrite
+                ? (checked) => {
+                    setEnabled(checked);
+                    toggle.mutate(checked);
+                  }
+                : undefined
+            }
           />
           {toggle.isError && (
             <SaveError>{getErrorMessage(toggle.error, t, 'settings.aiSaveFailed')}</SaveError>
@@ -226,6 +231,7 @@ export function DriverAiSettings({ settings }: DriverAiSettingsProps): React.JSX
             <div className="flex items-center justify-end gap-4">
               {status(saveSurface)}
               <SaveButton
+                access={canWrite}
                 isPending={saveSurface.isPending}
                 onClick={() => {
                   saveSurface.mutate(values);
@@ -286,6 +292,7 @@ export function DriverAiSettings({ settings }: DriverAiSettingsProps): React.JSX
             <div className="flex items-center justify-end gap-4">
               {status(saveLimits)}
               <SaveButton
+                access={canWrite}
                 isPending={saveLimits.isPending}
                 disabled={invalidLimits.length > 0}
                 onClick={() => {

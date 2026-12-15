@@ -374,6 +374,7 @@ export function StationCardBoard({
       </div>
       <div className="absolute right-2 top-2 flex gap-1">
         <AddIconButton
+          access="local"
           title={t('sites.layoutView.board2d.zoomIn')}
           size="sm"
           testId="site-layout-2d-zoom-in"

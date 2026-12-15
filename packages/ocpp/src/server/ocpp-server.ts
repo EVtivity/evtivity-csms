@@ -649,6 +649,9 @@ export class OcppServer {
         stationId: session.stationId,
         stationDbId: session.stationDbId,
         ocppProtocol: session.ocppProtocol,
+        // The station booted (it may have lost its display messages), not a
+        // reconnect without a reboot.
+        afterBoot: bootAccepted,
       },
     });
   }

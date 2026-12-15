@@ -70,6 +70,7 @@ export function UnitCard({
           canWrite &&
           unit.chargingKind !== 'mixed' && (
             <EditButton
+              access={canWrite}
               label={t('common.edit')}
               onClick={() => {
                 setEditOpen(true);

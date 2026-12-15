@@ -23,6 +23,7 @@ import { useLoadedValues } from '@/hooks/use-loaded-values';
 import { SectionHeading } from '@/components/ui/section-heading';
 import { SaveError } from '@/components/ui/field-error';
 import { FormField } from '@/components/ui/form-field';
+import { useHasCompanyWidePermission } from '@/lib/auth';
 
 type PlanField = keyof DataPlanSettingKeys;
 
@@ -75,6 +76,7 @@ interface PlanTabProps {
 
 function DataPlanTab({ plan, settings }: PlanTabProps): React.JSX.Element {
   const { t } = useTranslation();
+  const canWriteSystem = useHasCompanyWidePermission('settings.system:write');
   const queryClient = useQueryClient();
   const keys = dataPlanSettingKeys(plan);
   const [hasSubmitted, setHasSubmitted] = useState(false);
@@ -230,6 +232,7 @@ function DataPlanTab({ plan, settings }: PlanTabProps): React.JSX.Element {
 
       <div className="flex flex-wrap items-center gap-3">
         <SaveButton
+          access={canWriteSystem}
           isPending={saveMutation.isPending}
           type="button"
           onClick={() => {

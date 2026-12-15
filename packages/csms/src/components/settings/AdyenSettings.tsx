@@ -42,8 +42,8 @@ const LIVE_URL_PREFIX = /^[a-z0-9]+-[A-Za-z0-9]+$/;
 const HEX = /^[0-9A-Fa-f]+$/;
 
 /**
- * `GET /v1/settings/adyen`: secrets are returned decrypted only to users who
- * also hold `settings.system:read`; everyone gets the `*Configured` flags.
+ * `GET /v1/settings/adyen`: secrets are never returned (null, security case
+ * 759); the `*Configured` flags say whether each is stored.
  */
 export interface AdyenSettingsResponse {
   merchantAccount: string | null;
@@ -567,6 +567,7 @@ export function AdyenSettings(): React.JSX.Element {
                   <p className="text-sm text-muted-foreground">{t('settings.unsavedChanges')}</p>
                 )}
                 <SaveButton
+                  access={canWrite}
                   isPending={saveMutation.isPending}
                   disabled={!dirty || saveMutation.isPending}
                 />

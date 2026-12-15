@@ -22,6 +22,18 @@ import {
 import simulatedModule from '../simulated';
 import { providerLabel } from '../provider-label';
 
+// The viewer holds the write permissions of the controls under test, at every site.
+vi.mock('@/lib/auth', async () => {
+  const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
+  const granted = new Set<string>(['payments:write']);
+  const mocked = {
+    useHasPermission: (perm: string) => granted.has(perm),
+    useHasAllSiteAccess: () => true,
+    useHasCompanyWidePermission: (perm: string) => granted.has(perm),
+  };
+  return { ...mocked, useAuth: mockUseAuth(mocked) };
+});
+
 const testCards = [
   { number: '4242424242424242', label: 'Approve (Visa)', scenario: 'approve' },
   { number: '5555555555554444', label: 'Approve (Mastercard)', scenario: 'approve' },

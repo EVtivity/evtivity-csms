@@ -72,6 +72,8 @@ export function getQueryKeysForEvent(event: CsmsEvent): string[][] {
       keys.push(['dashboard', 'peak-usage']);
       keys.push(['dashboard', 'financial-stats']);
       keys.push(['dashboard', 'revenue-history']);
+      // The Finance Manager's session revenue cards.
+      keys.push(['finance', 'session-revenue']);
       keys.push(['sessions']);
       keys.push(['transactions']);
       if (stationId != null) {
@@ -126,6 +128,7 @@ export function getQueryKeysForEvent(event: CsmsEvent): string[][] {
       keys.push(['dashboard', 'stats']);
       keys.push(['dashboard', 'financial-stats']);
       keys.push(['dashboard', 'payment-breakdown']);
+      keys.push(['finance', 'session-revenue']);
       keys.push(['transactions']);
       // A reservation fee refund confirmed by webhook (no session).
       keys.push(['reservation-fee-payments']);

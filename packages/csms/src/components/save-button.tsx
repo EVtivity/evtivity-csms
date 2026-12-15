@@ -6,8 +6,10 @@ import { useTranslation } from 'react-i18next';
 import { Save } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
+import { useWriteAllowed, type WriteAccess } from '@/lib/write-access';
 
 interface SaveButtonProps {
+  access: WriteAccess;
   isPending: boolean;
   type?: 'button' | 'submit';
   onClick?: () => void;
@@ -18,13 +20,15 @@ interface SaveButtonProps {
 }
 
 export function SaveButton({
+  access,
   isPending,
   type = 'submit',
   onClick,
   disabled,
   label,
   variant = 'default',
-}: SaveButtonProps): React.JSX.Element {
+}: SaveButtonProps): React.JSX.Element | null {
+  const allowed = useWriteAllowed(access);
   const { t } = useTranslation();
   const [showSpinner, setShowSpinner] = useState(false);
 
@@ -46,6 +50,7 @@ export function SaveButton({
 
   const spinning = isPending || showSpinner;
 
+  if (!allowed) return null;
   return (
     <Button
       type={type}

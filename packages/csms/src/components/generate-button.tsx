@@ -6,8 +6,10 @@ import { Button } from '@/components/ui/button';
 import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
 import { PHONE_COMPACT_BUTTON_LABEL } from '@/components/compact-button-label';
 import { cn } from '@/lib/utils';
+import { useWriteAllowed, type WriteAccess } from '@/lib/write-access';
 
 interface GenerateButtonProps {
+  access: WriteAccess;
   label: string;
   onClick?: () => void;
   disabled?: boolean;
@@ -24,6 +26,7 @@ interface GenerateButtonProps {
 }
 
 export function GenerateButton({
+  access,
   label,
   onClick,
   disabled,
@@ -31,7 +34,9 @@ export function GenerateButton({
   type = 'button',
   phoneCompact = false,
   className,
-}: GenerateButtonProps): React.JSX.Element {
+}: GenerateButtonProps): React.JSX.Element | null {
+  const allowed = useWriteAllowed(access);
+  if (!allowed) return null;
   return (
     <Button
       className={cn('relative gap-1.5', className)}

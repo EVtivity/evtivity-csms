@@ -169,7 +169,7 @@ const METHOD_VERBS: Record<string, string> = {
   DELETE: 'delete',
 };
 
-const SKIP_ACTION_LOG = new Set(['/v1/access-logs', '/v1/auth/login']);
+const SKIP_ACTION_LOG = new Set(['/v1/access-logs', '/v1/access-logs/me', '/v1/auth/login']);
 
 function deriveAction(method: string, path: string): string | null {
   if (SKIP_ACTION_LOG.has(path)) return null;

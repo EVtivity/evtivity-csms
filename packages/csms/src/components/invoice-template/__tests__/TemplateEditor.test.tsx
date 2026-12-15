@@ -39,7 +39,11 @@ vi.mock('@/lib/api', () => {
     getApiErrorCode: () => null,
   };
 });
-vi.mock('@/lib/auth', () => ({ useHasPermission: () => true }));
+vi.mock('@/lib/auth', async () => {
+  const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
+  const mocked = { useHasPermission: () => true };
+  return { ...mocked, useAuth: mockUseAuth(mocked) };
+});
 vi.mock('@/hooks/use-company-currency', () => ({
   useCompanyCurrency: () => ({ currency: 'EUR', isLoading: false, refetch: vi.fn() }),
 }));

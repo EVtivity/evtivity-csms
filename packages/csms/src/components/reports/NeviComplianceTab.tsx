@@ -53,6 +53,18 @@ import { SectionHeading } from '@/components/ui/section-heading';
 import { FieldError, SaveError } from '@/components/ui/field-error';
 import { FormField } from '@/components/ui/form-field';
 import { useCanPickStations } from '@/components/picker-lookups';
+import { useHasPermission } from '@/lib/auth';
+import { useRoleCeilingAllows } from '@/lib/permission-ceiling';
+
+/**
+ * The NEVI station data and excluded downtime writes: `reports:write` within a
+ * role ceiling that reaches station writes (the API's `authorizeStationWrite`).
+ */
+function useCanWriteNevi(): boolean {
+  const canWriteReports = useHasPermission('reports:write');
+  const ceilingAllows = useRoleCeilingAllows('stations:write');
+  return canWriteReports && ceilingAllows;
+}
 
 // -- Types --
 
@@ -219,6 +231,7 @@ function EvChartExportSection(): React.JSX.Element {
             />
           </FormField>
           <GenerateButton
+            access="reports:write"
             label={t('nevi.generateChart')}
             pending={generateMutation.isPending}
             onClick={handleGenerate}
@@ -261,6 +274,7 @@ const STATION_PAGE_SIZE = 10;
 
 function StationDataSection(): React.JSX.Element {
   const { t } = useTranslation();
+  const canWriteNevi = useCanWriteNevi();
   const savedToast = useSavedToast();
   const queryClient = useQueryClient();
   const [editStation, setEditStation] = useState<NeviStation | null>(null);
@@ -405,15 +419,17 @@ function StationDataSection(): React.JSX.Element {
                       {sd?.maintenanceCostAnnual != null ? String(sd.maintenanceCostAnnual) : '-'}
                     </TableCell>
                     <TableCell>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => {
-                          openEdit(station);
-                        }}
-                      >
-                        {t('nevi.editStationData')}
-                      </Button>
+                      {canWriteNevi && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => {
+                            openEdit(station);
+                          }}
+                        >
+                          {t('nevi.editStationData')}
+                        </Button>
+                      )}
                     </TableCell>
                   </TableRow>
                 );
@@ -593,7 +609,7 @@ function StationDataSection(): React.JSX.Element {
                     setEditStation(null);
                   }}
                 />
-                <SaveButton isPending={saveMutation.isPending} />
+                <SaveButton access={canWriteNevi} isPending={saveMutation.isPending} />
               </DialogFooter>
             </form>
           </DialogContent>
@@ -606,6 +622,7 @@ function StationDataSection(): React.JSX.Element {
 function ExcludedDowntimeSection(): React.JSX.Element {
   const { t } = useTranslation();
   const canPickStations = useCanPickStations();
+  const canWriteNevi = useCanWriteNevi();
   const savedToast = useSavedToast();
   const timezone = useUserTimezone();
   const queryClient = useQueryClient();
@@ -739,8 +756,12 @@ function ExcludedDowntimeSection(): React.JSX.Element {
         variant="actions"
         title={t('nevi.excludedDowntime')}
         actions={
-          canPickStations ? (
-            <CreateButton label={t('nevi.createDowntime')} onClick={openCreate} />
+          canPickStations && canWriteNevi ? (
+            <CreateButton
+              access={canWriteNevi}
+              label={t('nevi.createDowntime')}
+              onClick={openCreate}
+            />
           ) : undefined
         }
       />
@@ -822,12 +843,14 @@ function ExcludedDowntimeSection(): React.JSX.Element {
                   <TableCell>
                     <div className="flex flex-wrap gap-2 *:grow sm:*:grow-0">
                       <EditButton
+                        access={canWriteNevi}
                         label={t('nevi.editDowntime')}
                         onClick={() => {
                           openEdit(record);
                         }}
                       />
                       <RemoveButton
+                        access={canWriteNevi}
                         label={t('nevi.deleteDowntime')}
                         onClick={() => {
                           setDeleteId(record.id);
@@ -948,7 +971,7 @@ function ExcludedDowntimeSection(): React.JSX.Element {
                     setForm(EMPTY_DOWNTIME_FORM);
                   }}
                 />
-                <SaveButton isPending={activeMutation.isPending} />
+                <SaveButton access={canWriteNevi} isPending={activeMutation.isPending} />
               </DialogFooter>
             </form>
           </DialogContent>

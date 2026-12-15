@@ -13,10 +13,14 @@ const { getMock, patchMock, perms } = vi.hoisted(() => ({
 
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock('@/lib/api', () => ({ api: { get: getMock, patch: patchMock } }));
-vi.mock('@/lib/auth', () => ({
-  useHasPermission: () => perms.read,
-  useHasCompanyWidePermission: () => perms.write,
-}));
+vi.mock('@/lib/auth', async () => {
+  const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
+  const mocked = {
+    useHasPermission: () => perms.read,
+    useHasCompanyWidePermission: () => perms.write,
+  };
+  return { ...mocked, useAuth: mockUseAuth(mocked) };
+});
 
 import { DriverInvoiceTemplateCard } from '../driver/DriverInvoiceTemplateCard';
 

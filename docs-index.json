@@ -117,7 +117,7 @@
   {
     "path": "/docs/csms/display-messages",
     "title": "Display Messages",
-    "description": "Push pricing info and custom text to station screens via OCPP 2.1."
+    "description": "Push pricing info and custom text to station screens via OCPP 2.x."
   },
   {
     "path": "/docs/csms/drivers",
@@ -437,7 +437,7 @@
   {
     "path": "/docs/guides/station-display-messages",
     "title": "Station Display Messages",
-    "description": "How EV chargers display messages today, what the OCPP 2.1 spec defines, and how EVtivity drives the on-charger screen."
+    "description": "How EV chargers display messages today, what the OCPP 2.x spec defines, and how EVtivity drives the on-charger screen."
   },
   {
     "path": "/docs/guides/station-lifecycle",

@@ -13,7 +13,7 @@ import { SaveButton } from '@/components/save-button';
 import { SavedMessage } from '@/components/saved-message';
 import { TabPanel } from '@/components/ui/tab-panel';
 import { api } from '@/lib/api';
-import { useHasCompanyWidePermission } from '@/lib/auth';
+import { useHasCompanyWidePermission, useHasPermission } from '@/lib/auth';
 import { getErrorMessage } from '@/lib/error-message';
 import { SaveError } from '@/components/ui/field-error';
 
@@ -29,7 +29,9 @@ export function DriverInvoiceTemplateCard({ driver }: Props): React.JSX.Element 
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const { canAssign, templates } = useTemplateOptions();
-  const canWrite = useHasCompanyWidePermission('payments:write') && driver.erasedAt == null;
+  const canPay = useHasCompanyWidePermission('payments:write');
+  const canWriteDriver = useHasPermission('drivers:write');
+  const canWrite = canPay && canWriteDriver && driver.erasedAt == null;
   const stored = driver.invoiceTemplateId ?? '';
   const [value, setValue] = useState(stored);
 
@@ -70,7 +72,11 @@ export function DriverInvoiceTemplateCard({ driver }: Props): React.JSX.Element 
             }}
           />
           <div className="flex flex-wrap items-center gap-3">
-            <SaveButton isPending={save.isPending} disabled={!dirty || save.isPending} />
+            <SaveButton
+              access={canWrite}
+              isPending={save.isPending}
+              disabled={!dirty || save.isPending}
+            />
             {save.isSuccess && !dirty && <SavedMessage />}
           </div>
           {save.isError && (

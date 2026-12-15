@@ -750,7 +750,7 @@
     "FLEET_BILLING_OLD_PODS_CONNECTED": "Todavía hay conectado un proceso de una versión anterior. Termine la actualización y después cambie la facturación de la flota.",
     "FLEET_BILLING_VERSION_CHECK_STALE": "La comprobación de versiones del worker no se ha ejecutado recientemente, por lo que no se puede confirmar la actualización. Compruebe que el worker está en ejecución y después cambie la facturación de la flota.",
     "FLEET_BILLING_CONTACT_REQUIRED": "La flota necesita al menos un contacto de facturación para la facturación automática y el envío de facturas por correo.",
-    "FLEET_INVOICE_PERIOD_EXISTS": "La flota ya tiene una factura para este periodo. Emita una nota de crédito para volver a facturarlo.",
+    "FLEET_INVOICE_PERIOD_EXISTS": "Este mes ya tiene una factura.",
     "FLEET_INVOICE_NOTHING_TO_BILL": "La flota no tiene sesiones sin facturar con importe para este periodo.",
     "FLEET_HAS_OPEN_BILLING": "La flota tiene sesiones facturadas a su cuenta y no se puede eliminar. Desactive la facturación a cuenta en su lugar.",
     "FLEET_HAS_RESERVATIONS": "La flota tiene reservas de flota y no se puede eliminar. Las reservas se conservan como historial.",

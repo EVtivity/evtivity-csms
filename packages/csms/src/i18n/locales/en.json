@@ -782,6 +782,22 @@
         "received": "Received",
         "payer": "Payer",
         "unassigned": "Unassigned"
+      },
+      "sessionRevenue": {
+        "revenue": "Revenue (incl. tax)",
+        "revenueInfo": "Revenue from charging sessions and reservation fees in the period, less refunds, tax included.",
+        "revenuePerSession": "Revenue/Session",
+        "revenuePerSessionInfo": "Average revenue of a completed charging session in the period, tax included.",
+        "transactions": "Transactions",
+        "transactionsInfo": "Billed charging sessions and reservation fee charges in the period.",
+        "netRevenue": "Revenue (excl. tax)",
+        "netRevenueInfo": "Revenue of the period without tax. Each session's charged amount is split at its tariff tax rate.",
+        "tax": "Tax Collected",
+        "taxInfo": "Tax included in the revenue of the period. It is owed to the tax authority and is not profit.",
+        "electricityCost": "Electricity Cost",
+        "electricityCostInfo": "Wholesale electricity cost of the sessions started in the period, from the configured site rates.",
+        "profit": "Profit",
+        "profitInfo": "Revenue of the period without tax minus its electricity cost. Sessions without an electricity cost, and unpaid account sessions until their invoice is paid, are left out."
       }
     }
   },
@@ -1224,7 +1240,8 @@
     "picker": {
       "noSitesPicked": "No site added yet. Search for a site below to add it.",
       "removeSite": "Remove {{name}}"
-    }
+    },
+    "freeVendPlatformFeeAllSites": "Only a user with access to every site can turn on Free Vend here, because this site charges a platform fee."
   },
   "stations": {
     "title": "Stations",
@@ -2624,6 +2641,7 @@
     "ssoLinkDescription": "SSO signs in an existing password account only after the link is allowed. The first SSO sign-in then binds the account to its identity provider user.",
     "ssoLinked": "Linked: this account signs in with its identity provider user.",
     "ssoLinkPending": "Allowed: the next SSO sign-in links this account.",
+    "ssoLinkNotAllowed": "Not allowed: single sign-on cannot sign in as this account.",
     "ssoLinkAllow": "Allow SSO Sign-In",
     "ssoLinkWithdraw": "Withdraw",
     "ssoLinkProofHint": "Confirm it is you to let single sign-on sign in as this account.",
@@ -2917,7 +2935,7 @@
     },
     "invoices": {
       "unbilledTitle": "Unbilled Sessions",
-      "unbilledDescription": "Sessions billed to this fleet on account that no invoice billed yet and that ended before the end of the month. Sessions that end later roll into the next invoice.",
+      "unbilledDescription": "Sessions on this fleet's account that are not on an invoice yet.",
       "period": "Month",
       "sessions": "Sessions",
       "energy": "Energy",
@@ -2933,7 +2951,9 @@
         "zero_cost": "No cost",
         "uncosted": "No final cost"
       },
-      "existingInvoice": "An invoice already bills this month. Credit it to bill the month again:",
+      "monthInvoiced": "{{month}} is invoiced: <invoice>{{number}}</invoice>. Sessions listed below are not on it and go on the next invoice.",
+      "monthNotInvoiced": "{{month}} is not invoiced yet.",
+      "nothingToInvoice": "Nothing to invoice for {{month}}.",
       "generate": "Generate Invoice",
       "generateTitle": "Generate Fleet Invoice",
       "generateConfirm": "Issue the invoice for {{period}} over {{total}} and email it with its PDF to the billing contacts? An issued invoice can only be corrected with a credit note.",
@@ -3406,7 +3426,8 @@
     "deactivationReason": "Deactivation Reason",
     "fleet": "Fleet",
     "noFleet": "No fleet",
-    "fleetHint": "The fleet that owns this RFID card. A card no member holds charges on the fleet account, and a member of the fleet can be given the card."
+    "fleetHint": "The fleet that owns this RFID card. A card no member holds charges on the fleet account, and a member of the fleet can be given the card.",
+    "driverNeedsDriversWrite": "Only users who may edit drivers can link an RFID card to a driver."
   },
   "commands": {
     "advancedCommand": "Advanced Command",
@@ -3772,6 +3793,7 @@
     "webhookSigningSecretFailed": "The signing secret was not changed.",
     "smtpSaveFailed": "Failed to save SMTP settings.",
     "smtpProofHint": "The host and port decide where the SMTP password and every email are sent, so changing them needs a fresh confirmation.",
+    "smtpPasswordClearedOnMove": "Changing the host or port removes the stored password. Enter the password again to keep sending email.",
     "twilio": "Twilio SMS",
     "twilioDescription": "Configure Twilio for sending SMS notifications.",
     "twilioAccountSid": "Account SID",
@@ -4378,8 +4400,8 @@
     "adyenWebhookNoEndpoints": "No EVtivity webhook at this URL on this merchant account.",
     "adyenWebhookNotConfigured": "Save the API key and merchant account to create or list the webhook.",
     "adyenWebhookLoadFailed": "Could not read the webhook from Adyen.",
-    "secretStoredPlaceholder": "Stored value hidden",
-    "secretStoredHint": "A value is stored. Viewing it requires the Settings - System read permission. Leave the field empty to keep it, or enter a new value to replace it.",
+    "secretStoredPlaceholder": "Configured",
+    "secretStoredHint": "A value is stored. Leave the field empty to keep it, or enter a new value to replace it.",
     "secretRemove": "Remove stored value",
     "secretRemovePending": "The stored value is removed when you save.",
     "secretRemoveUndo": "Keep it",
@@ -4391,6 +4413,9 @@
     "aiApiKey": "API key",
     "aiBaseUrl": "Base URL (optional)",
     "aiBaseUrlHint": "Leave blank for the official endpoint. It must be an https URL on a public host.",
+    "aiBaseUrlKeyCleared": "Changing the base URL removes the stored API key of this provider and the personal keys users saved for it. Enter the key again in this form to keep this provider working.",
+    "aiBaseUrlPersonalKeysCleared": "Changing the base URL removes the personal API keys users saved for this provider. A key you enter here is saved after the new base URL.",
+    "aiBaseUrlProofHint": "The base URL decides where the API key is sent, so changing it needs a fresh confirmation.",
     "aiProvider": "Provider",
     "aiProviderNone": "Not set",
     "aiProviderNoKey": "This provider has no API key yet.",
@@ -5270,7 +5295,7 @@
     "FLEET_BILLING_OLD_PODS_CONNECTED": "A process of an older release is still connected. Finish the upgrade, then change the fleet billing.",
     "FLEET_BILLING_VERSION_CHECK_STALE": "The worker's version check has not run recently, so the upgrade cannot be confirmed. Check that the worker is running, then change the fleet billing.",
     "FLEET_BILLING_CONTACT_REQUIRED": "The fleet needs at least one billing contact for automatic invoicing and invoice emails.",
-    "FLEET_INVOICE_PERIOD_EXISTS": "The fleet already has an invoice for this period. Credit it to bill the period again.",
+    "FLEET_INVOICE_PERIOD_EXISTS": "This month already has an invoice.",
     "FLEET_INVOICE_NOTHING_TO_BILL": "The fleet has no unbilled sessions with a cost to invoice for this period.",
     "FLEET_HAS_OPEN_BILLING": "The fleet has sessions billed to its account and cannot be deleted. Turn off account billing instead.",
     "FLEET_HAS_RESERVATIONS": "The fleet has fleet reservations and cannot be deleted. Reservations are kept as history.",
@@ -6045,7 +6070,6 @@
     "createVehicle": "Create Vehicle",
     "vehicleDetails": "Vehicle Details",
     "confirmDeleteDesc": "This vehicle will be permanently deleted.",
-    "editVehicle": "Edit Vehicle",
     "deleteVehicle": "Delete Vehicle",
     "noVehicles": "No vehicles",
     "make": "Make",
@@ -7201,13 +7225,13 @@
     "saveFailed": "Failed to save template.",
     "resetSuccess": "Template reset to default.",
     "enabled": "Enable Station Messages",
-    "enabledDesc": "Master toggle for pushing display content to OCPP 2.1 stations across all states.",
+    "enabledDesc": "Turns on display messages for OCPP 2.x stations in every station state.",
     "pricingFormat": "Pricing Format",
     "pricingFormatDesc": "Format used for the pricingDisplay variable in the Available template.",
     "refreshSeconds": "Charging Refresh Interval (seconds)",
     "refreshSecondsDesc": "How often the Charging-state message refreshes during a session. Lower values increase OCPP traffic.",
     "eventMessageTtlSeconds": "Event message TTL (seconds)",
-    "eventMessageTtlSecondsDesc": "How long event-driven one-shot messages (payment failure, authorization required) stay on the station screen before auto-clearing. Used as the OCPP 2.1 endDateTime and as an in-process fallback clear for OCPP 1.6.",
+    "eventMessageTtlSecondsDesc": "How long event-driven one-shot messages (payment failure, authorization required) stay on the station screen before auto-clearing. Used as the OCPP 2.x endDateTime and as an in-process fallback clear for OCPP 1.6.",
     "brandLine": "Brand Line",
     "brandLineDesc": "Optional text used by the brandLine variable. Empty falls back to Company Name.",
     "displayLanguage": "Display Language",
@@ -9778,7 +9802,7 @@
     },
     "payments": {
       "title": "Payments",
-      "subtitle": "Every payment: recorded payments, credit card payments of sessions and reservations, and refunds. A credit card payment that paid an invoice also shows as a recorded payment of method Payment Provider; filter by Source to see one of them.",
+      "subtitle": "Every payment and refund. Filter by Source to narrow the list.",
       "search": "Search",
       "searchPlaceholder": "Payer or reference",
       "recordPayment": "Record Payment",

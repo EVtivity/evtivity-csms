@@ -20,7 +20,7 @@ vi.mock('@/lib/auth', () => ({
   useHasAllSiteAccess: () => siteAccess.all,
   useAuth: (select: (s: Record<string, unknown>) => unknown) =>
     select({
-      permissions: ['sites:read', 'fleets:read'],
+      permissions: ['sites:read', 'fleets:read', 'users:write'],
       hasAllSiteAccess: true,
       accessScope: 'sites',
       fleetIds: [],

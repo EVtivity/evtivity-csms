@@ -50,18 +50,22 @@ vi.mock('@/lib/api', () => {
 });
 
 vi.mock('@/lib/config', () => ({ API_BASE_URL: 'https://api.example.com' }));
-vi.mock('@/lib/auth', () => ({
-  // canWrite: payments:write (site configs) and settings.system:*. canWriteProvider:
-  // settings.payment:write (Stripe, Adyen and the provider selection).
-  // canReadSystem: settings.system:read.
-  useHasPermission: (perm: string) =>
-    perm === 'settings.payment:write'
-      ? permission.canWriteProvider
-      : perm === 'settings.system:read'
-        ? permission.canReadSystem
-        : permission.canWrite,
-  useHasAllSiteAccess: () => permission.hasAllSiteAccess,
-}));
+vi.mock('@/lib/auth', async () => {
+  const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
+  const mocked = {
+    // canWrite: payments:write (site configs) and settings.system:*. canWriteProvider:
+    // settings.payment:write (Stripe, Adyen and the provider selection).
+    // canReadSystem: settings.system:read.
+    useHasPermission: (perm: string) =>
+      perm === 'settings.payment:write'
+        ? permission.canWriteProvider
+        : perm === 'settings.system:read'
+          ? permission.canReadSystem
+          : permission.canWrite,
+    useHasAllSiteAccess: () => permission.hasAllSiteAccess,
+  };
+  return { ...mocked, useAuth: mockUseAuth(mocked) };
+});
 vi.mock('@/components/ui/toast', () => ({ useToast: () => ({ toast: toastMock }) }));
 vi.mock('@/hooks/use-company-currency', () => ({
   useCompanyCurrency: () => ({ currency: 'USD', isError: false, refetch: vi.fn() }),

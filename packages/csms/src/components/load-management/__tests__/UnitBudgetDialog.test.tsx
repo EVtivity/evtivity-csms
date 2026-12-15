@@ -24,7 +24,13 @@ vi.mock('@/lib/api', async (importOriginal) => {
 
 import { ApiError } from '@/lib/api';
 import { UnitBudgetDialog } from '../UnitBudgetDialog';
-import type { UnitBudgetUnit } from '../StationUnitBudgetRows';
+import type { UnitBudgetUnit } from '../unit-budget-types';
+
+// The viewer may use the write controls these tests drive.
+vi.mock('@/lib/auth', () => ({
+  useAuth: (select: (s: Record<string, unknown>) => unknown) =>
+    select({ permissions: ['loadManagement:write'] }),
+}));
 
 const URL = '/v1/sites/sit_u/stations/sta_u/units/unt_1/load-budget';
 

@@ -193,6 +193,7 @@ function PasswordPolicyCard({ settings, canWrite }: CardProps): React.JSX.Elemen
                 <p className="text-sm text-muted-foreground">{t('settings.unsavedChanges')}</p>
               )}
               <SaveButton
+                access={canWrite}
                 isPending={mutation.isPending}
                 disabled={mutation.isPending || settings == null || !hasUnsavedChanges}
               />
@@ -301,6 +302,7 @@ function SessionLifetimesCard({ settings, canWrite }: CardProps): React.JSX.Elem
                 <p className="text-sm text-muted-foreground">{t('settings.unsavedChanges')}</p>
               )}
               <SaveButton
+                access={canWrite}
                 isPending={mutation.isPending}
                 disabled={mutation.isPending || settings == null || !hasUnsavedChanges}
               />

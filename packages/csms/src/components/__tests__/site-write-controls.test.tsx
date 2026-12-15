@@ -6,11 +6,12 @@ import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/re
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router';
 
-const { getMock, postMock, putMock, permissions } = vi.hoisted(() => ({
+const { getMock, postMock, putMock, permissions, allSites } = vi.hoisted(() => ({
   getMock: vi.fn(),
   postMock: vi.fn(),
   putMock: vi.fn(),
   permissions: new Set<string>(),
+  allSites: { value: true },
 }));
 
 vi.mock('react-i18next', () => ({
@@ -35,6 +36,7 @@ vi.mock('@/lib/auth', async () => {
   const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
   const mocked = {
     useHasPermission: (permission: string) => permissions.has(permission),
+    useHasAllSiteAccess: () => allSites.value,
   };
   return { ...mocked, useAuth: mockUseAuth(mocked) };
 });
@@ -79,6 +81,7 @@ function renderFreeVend(site = FREE_VEND_SITE): void {
 
 beforeEach(() => {
   permissions.clear();
+  allSites.value = true;
   getMock.mockResolvedValue([]);
   postMock.mockResolvedValue({ success: true });
 });
@@ -115,6 +118,30 @@ describe('SiteFreeVendTab', () => {
     await waitFor(() => {
       expect(postMock).toHaveBeenCalledWith('/v1/sites/sit_1/free-vend', { enabled: true });
     });
+  });
+
+  it('locks turning it on for a site user at a site with a platform fee', () => {
+    permissions.add('sites:write');
+    permissions.add('payments:write');
+    allSites.value = false;
+    renderFreeVend({ ...FREE_VEND_SITE, platformFeePercent: 5 } as typeof FREE_VEND_SITE);
+    expect(screen.getByLabelText('sites.freeVend')).toHaveProperty('disabled', true);
+    expect(screen.getByText('sites.freeVendPlatformFeeAllSites')).toBeDefined();
+  });
+
+  it('lets a site user turn it on at a site without a platform fee, and off at any site', () => {
+    permissions.add('sites:write');
+    permissions.add('payments:write');
+    allSites.value = false;
+    renderFreeVend({ ...FREE_VEND_SITE, platformFeePercent: 0 } as typeof FREE_VEND_SITE);
+    expect(screen.getByLabelText('sites.freeVend')).toHaveProperty('disabled', false);
+    cleanup();
+    renderFreeVend({
+      ...FREE_VEND_SITE,
+      freeVendEnabled: true,
+      platformFeePercent: 5,
+    } as typeof FREE_VEND_SITE);
+    expect(screen.getByLabelText('sites.freeVend')).toHaveProperty('disabled', false);
   });
 
   it('asks before turning free vend off', () => {

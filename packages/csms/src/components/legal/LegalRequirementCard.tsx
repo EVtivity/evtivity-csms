@@ -113,7 +113,7 @@ export function LegalRequirementCard({
           </FormField>
           {canWrite && (
             <div className="flex flex-wrap items-center gap-3">
-              <SaveButton isPending={mutation.isPending} disabled={!changed} />
+              <SaveButton access={canWrite} isPending={mutation.isPending} disabled={!changed} />
               {mutation.isSuccess && !changed && <SavedMessage />}
               {changed && (
                 <p className="text-sm text-muted-foreground">{t('settings.unsavedChanges')}</p>

@@ -82,6 +82,7 @@ export function InsightActionDecision({
       {/* Always shown; disabled once the action is decided or past its deadline. */}
       <div className="flex flex-wrap justify-end gap-2" data-testid="ai-action-buttons">
         <RejectButton
+          access="aiInsights:write"
           label={t('aiInsights.action.reject')}
           size="sm"
           disabled={!open || decide.isPending}
@@ -92,6 +93,7 @@ export function InsightActionDecision({
           }}
         />
         <ConfirmButton
+          access="aiInsights:write"
           label={t('aiInsights.action.confirm')}
           size="sm"
           disabled={!open || decide.isPending}

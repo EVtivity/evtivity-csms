@@ -7,7 +7,7 @@ import type { FastifyInstance } from 'fastify';
 
 const { state, rec, mocks } = vi.hoisted(() => ({
   state: { results: [] as unknown[][], index: 0 },
-  rec: { values: [] as unknown[], deletes: 0 },
+  rec: { values: [] as unknown[], deletes: 0, updates: [] as unknown[] },
   mocks: {
     publish: vi.fn(),
     writeAudit: vi.fn(),
@@ -165,18 +165,28 @@ vi.mock('@evtivity/database', () => ({
   db: {
     select: vi.fn(() => makeChain()),
     insert: vi.fn(() => makeChain()),
-    update: vi.fn(() => makeChain()),
+    update: vi.fn((table: unknown) => {
+      rec.updates.push(table);
+      return makeChain();
+    }),
     delete: vi.fn(() => {
       rec.deletes++;
       return makeChain();
     }),
+    transaction: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => {
+      const { db } = await import('@evtivity/database');
+      return fn(db);
+    }),
   },
+  chatbotAiConfigs: { name: 'chatbot_ai_configs' },
   settings: { key: 'settings.key' },
   writeAudit: mocks.writeAudit,
   settingAuditLog: {},
 }));
 
 vi.mock('drizzle-orm', () => ({
+  and: vi.fn(),
+  ne: vi.fn(),
   eq: vi.fn(),
   like: vi.fn(),
   or: vi.fn(),
@@ -233,6 +243,7 @@ vi.mock('../lib/session-proof.js', () => ({
 }));
 
 vi.mock('../middleware/rbac.js', () => ({
+  requestHasPermission: vi.fn(() => Promise.resolve(true)),
   authorize:
     () =>
     async (
@@ -304,6 +315,8 @@ describe('settings routes (cov2)', () => {
     setupDbResults();
     rec.values.length = 0;
     rec.deletes = 0;
+    rec.updates.length = 0;
+    proofState.apiKey = false;
     for (const m of Object.values(mocks)) m.mockReset();
     mocks.publish.mockResolvedValue(undefined);
     mocks.writeAudit.mockResolvedValue(undefined);
@@ -569,7 +582,6 @@ describe('settings routes (cov2)', () => {
     ['fleetCharging.enabled', 'clearFleetChargingSettingCache'],
     ['vdv463.enabled', 'clearVdv463SettingCache'],
     ['guest.enabled', 'clearGuestChargingCache'],
-    ['pnc.enabled', 'clearPncSettingsCache'],
     ['chatbotAi.enabled', 'clearAiSettingsCache'],
   ] as const)('PUT %s clears its cached reader', async (key, clear) => {
     setupDbResults([], [{ key, value: false }]);
@@ -590,7 +602,6 @@ describe('settings routes (cov2)', () => {
       'clearFleetChargingSettingCache',
       'clearVdv463SettingCache',
       'clearGuestChargingCache',
-      'clearPncSettingsCache',
       'clearAiSettingsCache',
     ] as const) {
       if (other !== clear) expect(mocks[other]).not.toHaveBeenCalled();
@@ -884,7 +895,6 @@ describe('settings routes (cov2)', () => {
 
   describe('AI settings (TC-AI-C-05, TC-AI-C-06)', () => {
     it.each([
-      ['ai.openai.baseUrl', 'https://proxy.example.com/v1'],
       ['ai.rateLimit.userPerMinute', 30],
       ['chatbotAi.effort', 'low'],
       ['supportAi.provider', 'deepseek'],
@@ -1036,35 +1046,80 @@ describe('settings routes (cov2)', () => {
       expect(rec.values[0]).toEqual({ key: 'chatbotAi.systemPrompt', value: 'Be brief.' });
     });
 
+    // Case 761: pnc.* is written only through PUT /v1/pnc/settings.
     it.each([
-      ['pnc.hubject.tokenUrl', 'http://169.254.169.254/token'],
-      ['pnc.hubject.baseUrl', 'https://10.0.0.5'],
-      ['pnc.hubject.tokenUrl', 'ftp://hubject.example.com'],
-      ['pnc.hubject.baseUrl', 'https://user:pw@hubject.example.com'],
-    ])('refuses %s %s with PRIVATE_URL', async (key, url) => {
+      ['pnc.hubject.tokenUrl', 'https://auth.hubject.example/token'],
+      ['pnc.hubject.baseUrl', 'https://hubject.example.com'],
+      ['pnc.hubject.clientSecretEnc', 'secret'],
+      ['pnc.enabled', true],
+    ] as const)('refuses %s on the generic route', async (key, value) => {
       const res = await app.inject({
         method: 'PUT',
         url: `/settings/${key}`,
         headers: auth,
-        payload: { value: url },
+        payload: { value },
       });
       expect(res.statusCode).toBe(400);
-      expect(res.json()).toMatchObject({ code: 'PRIVATE_URL' });
+      expect(res.json()).toMatchObject({ code: 'VALIDATION_ERROR' });
+      expect(res.json<{ error: string }>().error).toContain('/v1/pnc/settings');
       expect(rec.values).toEqual([]);
     });
 
-    it('stores a public Hubject token URL', async () => {
-      setupDbResults(
-        [],
-        [{ key: 'pnc.hubject.tokenUrl', value: 'https://auth.hubject.example/token' }],
-      );
-      const res = await app.inject({
-        method: 'PUT',
-        url: '/settings/pnc.hubject.tokenUrl',
-        headers: auth,
-        payload: { value: 'https://auth.hubject.example/token' },
+    // Case 760: a base URL change needs a session proof and clears the keys.
+    describe('AI base URL', () => {
+      const url = 'https://proxy.example.com/v1';
+      const putUrl = (payload: Record<string, unknown>) =>
+        app.inject({ method: 'PUT', url: '/settings/ai.openai.baseUrl', headers: auth, payload });
+
+      it('refuses a change to an API key and writes nothing', async () => {
+        proofState.apiKey = true;
+        setupDbResults([]);
+        const res = await putUrl({ value: url });
+        expect(res.statusCode).toBe(403);
+        expect(res.json()).toMatchObject({ code: 'SESSION_REQUIRED' });
+        expect(rec.values).toEqual([]);
+        expect(rec.updates).toEqual([]);
       });
-      expect(res.statusCode).toBe(200);
+
+      it('asks a session for the proof and writes nothing without it', async () => {
+        setupDbResults([]);
+        const res = await putUrl({ value: url });
+        expect(res.statusCode).toBe(400);
+        expect(rec.values).toEqual([]);
+        expect(rec.updates).toEqual([]);
+      });
+
+      it('with the proof, writes the URL and clears the company and personal keys', async () => {
+        // before row, stored key, insert returning, key update, chatbot and support updates
+        setupDbResults(
+          [],
+          [{ key: 'ai.openai.apiKeyEnc', value: 'cipher' }],
+          [{ key: 'ai.openai.baseUrl', value: url }],
+          [],
+          [{ userId: 'u1' }],
+          [],
+        );
+        const res = await putUrl({ value: url, proof: { kind: 'password' } });
+        expect(res.statusCode).toBe(200);
+        expect(rec.values).toEqual([{ key: 'ai.openai.baseUrl', value: url }]);
+        expect(rec.updates).toEqual([
+          { key: 'settings.key' },
+          { name: 'chatbot_ai_configs' },
+          { name: 'chatbot_ai_configs' },
+        ]);
+        expect(mocks.clearAiSettingsCache).toHaveBeenCalled();
+      });
+
+      it('keeps the keys and needs no proof for an unchanged URL', async () => {
+        proofState.apiKey = true;
+        setupDbResults(
+          [{ key: 'ai.openai.baseUrl', value: url }],
+          [{ key: 'ai.openai.baseUrl', value: url }],
+        );
+        const res = await putUrl({ value: url });
+        expect(res.statusCode).toBe(200);
+        expect(rec.updates).toEqual([]);
+      });
     });
 
     it.each([

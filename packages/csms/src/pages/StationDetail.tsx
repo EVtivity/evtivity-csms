@@ -276,6 +276,7 @@ export function StationDetail(): React.JSX.Element {
           )}
           {canWriteStations && availabilityActions.enable && (
             <EnableButton
+              access="stations:write"
               label={t('stations.enableStation')}
               size="header"
               onClick={() => {
@@ -285,6 +286,7 @@ export function StationDetail(): React.JSX.Element {
           )}
           {canWriteStations && availabilityActions.disable && (
             <DisableButton
+              access="stations:write"
               label={t('stations.disableStation')}
               size="header"
               onClick={() => {
@@ -422,7 +424,9 @@ export function StationDetail(): React.JSX.Element {
             <TabsTrigger value="payment-terminals">{t('paymentTerminals.title')}</TabsTrigger>
           )}
           <TabsTrigger value="commands">{t('stations.ocppCommands')}</TabsTrigger>
-          {station.isSimulator && <TabsTrigger value="simulate">{t('simulate.tab')}</TabsTrigger>}
+          {station.isSimulator && canWriteStations && (
+            <TabsTrigger value="simulate">{t('simulate.tab')}</TabsTrigger>
+          )}
           <TabsTrigger value="security">{t('stations.security')}</TabsTrigger>
           {simEnabled && <TabsTrigger value="connectivity">{t('stations.sim.tab')}</TabsTrigger>}
           {isOcpp2x(station.ocppProtocol) && (
@@ -654,7 +658,7 @@ export function StationDetail(): React.JSX.Element {
           </TabsContent>
         )}
 
-        {station.isSimulator && (
+        {station.isSimulator && canWriteStations && (
           <TabsContent value="simulate">
             <StationSimulate
               stationId={station.stationId}

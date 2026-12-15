@@ -18,6 +18,8 @@ interface DriverComboboxProps {
   id?: string | undefined;
   /** Draws the field border in the error color (a form error after a submit). */
   invalid?: boolean | undefined;
+  /** Shows the picked driver read-only (a viewer who may not change it). */
+  disabled?: boolean | undefined;
   value: { id: string; name: string } | null;
   onSelect: (driver: { id: string; name: string } | null) => void;
 }
@@ -31,6 +33,7 @@ export function DriverCombobox({
   'aria-describedby': describedBy,
   id,
   invalid,
+  disabled,
   value,
   onSelect,
 }: DriverComboboxProps): React.JSX.Element {
@@ -40,6 +43,7 @@ export function DriverCombobox({
       aria-describedby={describedBy}
       id={id}
       invalid={invalid}
+      disabled={disabled}
       value={value?.id ?? ''}
       valueLabel={value?.name ?? null}
       onChange={(_driverId, driver) => {

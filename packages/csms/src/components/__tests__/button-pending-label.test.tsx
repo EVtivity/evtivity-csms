@@ -8,6 +8,11 @@ import { ButtonPendingLabel } from '../ButtonPendingLabel';
 import { SaveButton } from '../save-button';
 import { ConfirmDialog } from '../ui/confirm-dialog';
 
+// The shared buttons read the viewer's permissions; these tests pass access="local".
+vi.mock('@/lib/auth', () => ({
+  useAuth: (select: (s: { permissions: string[] }) => unknown) => select({ permissions: [] }),
+}));
+
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
 }));
@@ -40,7 +45,7 @@ describe('ButtonPendingLabel', () => {
   });
 
   it('keeps the SaveButton name while saving', () => {
-    render(<SaveButton isPending />);
+    render(<SaveButton access="local" isPending />);
     const button = screen.getByRole('button', { name: 'common.save' });
     expect(button.getAttribute('aria-busy')).toBe('true');
     expect(screen.getByText('common.save').closest('.opacity-0')).not.toBeNull();

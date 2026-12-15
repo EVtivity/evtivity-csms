@@ -17,10 +17,15 @@ vi.mock('@/components/ai/alerts/AiAlertsBanner', () => ({ AiAlertsBanner: () => 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
 }));
-vi.mock('@/lib/auth', () => ({
-  useHasPermission: (p: string) => perms.has(p),
-  useHasAllSiteAccess: () => access.allSites,
-}));
+vi.mock('@/lib/auth', async () => {
+  const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
+  const mocked = {
+    useHasPermission: (p: string) => perms.has(p),
+    useHasAllSiteAccess: () => access.allSites,
+    useHasCompanyWidePermission: (p: string) => access.allSites && perms.has(p),
+  };
+  return { ...mocked, useAuth: mockUseAuth(mocked) };
+});
 vi.mock('@/lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/api')>();
   return { ...actual, api: apiMock };
@@ -86,7 +91,8 @@ const SETTINGS = {
   'opsAi.systemPrompt': '',
   'aiInsights.debounceSeconds': 120,
   'ai.mcp.allowedOrigins': [],
-  'ai.anthropic.apiKeyEnc': 'k',
+  'ai.anthropic.apiKeyEnc': null,
+  'ai.anthropic.apiKeyConfigured': true,
 };
 /** System-initiated AI on: the insight and worker fields take effect. */
 const ON_SETTINGS = { ...SETTINGS, 'opsAi.enabled': true };
@@ -105,6 +111,20 @@ afterEach(() => {
 });
 
 describe('Settings > AI roadmap panels', () => {
+  it('warns about a missing provider key from the Configured flag only (case 759)', () => {
+    wrap(<AiOpsSettings settings={SETTINGS} canWrite aiDefaults={undefined} />);
+    expect(screen.queryByText('settings.aiProviderNoKey')).toBeNull();
+    cleanup();
+    wrap(
+      <AiOpsSettings
+        settings={{ ...SETTINGS, 'ai.anthropic.apiKeyConfigured': false }}
+        canWrite
+        aiDefaults={undefined}
+      />,
+    );
+    expect(screen.getByText('settings.aiProviderNoKey')).toBeTruthy();
+  });
+
   it('shows the data warning and turns system-initiated AI on', async () => {
     wrap(<AiOpsSettings settings={SETTINGS} canWrite aiDefaults={undefined} />);
     const ops = screen.getByTestId('ai-ops-settings');

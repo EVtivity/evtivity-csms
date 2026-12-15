@@ -4,8 +4,10 @@
 import { Ban } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { ButtonSpinner } from '@/components/ui/button-spinner';
+import { useWriteAllowed, type WriteAccess } from '@/lib/write-access';
 
 interface RejectButtonProps {
+  access: WriteAccess;
   label: string;
   onClick: () => void;
   disabled?: boolean;
@@ -16,13 +18,16 @@ interface RejectButtonProps {
 
 /** Turns down a suggested change (an AI action): destructive color with a ban icon. */
 export function RejectButton({
+  access,
   label,
   onClick,
   disabled,
   pending = false,
   size,
   testId,
-}: RejectButtonProps): React.JSX.Element {
+}: RejectButtonProps): React.JSX.Element | null {
+  const allowed = useWriteAllowed(access);
+  if (!allowed) return null;
   return (
     <Button
       type="button"

@@ -43,6 +43,7 @@ export function FleetAddStation(): React.JSX.Element {
               <CreateButton
                 type="submit"
                 label={t('fleets.addStation')}
+                access="fleets:write"
                 pending={addStationMutation.isPending}
               />
             }

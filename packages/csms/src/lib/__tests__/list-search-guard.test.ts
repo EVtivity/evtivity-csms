@@ -78,6 +78,16 @@ function listSearchFindings(file: string, source: string): string[] {
   return [...found];
 }
 
+// Whole-app scans parse every file, which takes several seconds under the coverage run.
+const FULL_SCAN_TIMEOUT_MS = 30_000;
+
+// The whole-app scan runs once and both checks read it.
+let scanned: string[] | undefined;
+function allFindings(): string[] {
+  scanned ??= Object.entries(SOURCES).flatMap(([file, source]) => listSearchFindings(file, source));
+  return scanned;
+}
+
 describe('list search guard', () => {
   it('finds the source files to scan', () => {
     expect(Object.keys(SOURCES).length).toBeGreaterThan(100);
@@ -118,17 +128,17 @@ describe('list search guard', () => {
     expect(listSearchFindings('a.tsx', ok)).toEqual([]);
   });
 
-  it('uses the shared search field on every list and search', () => {
-    const found = Object.entries(SOURCES)
-      .flatMap(([file, source]) => listSearchFindings(file, source))
-      .filter((entry) => !Object.hasOwn(ALLOWED, entry));
-    expect(found).toEqual([]);
-  });
+  it(
+    'uses the shared search field on every list and search',
+    { timeout: FULL_SCAN_TIMEOUT_MS },
+    () => {
+      const found = allFindings().filter((entry) => !Object.hasOwn(ALLOWED, entry));
+      expect(found).toEqual([]);
+    },
+  );
 
-  it('lists only allowed entries that still occur', () => {
-    const all = new Set(
-      Object.entries(SOURCES).flatMap(([file, source]) => listSearchFindings(file, source)),
-    );
+  it('lists only allowed entries that still occur', { timeout: FULL_SCAN_TIMEOUT_MS }, () => {
+    const all = new Set(allFindings());
     expect(Object.keys(ALLOWED).filter((entry) => !all.has(entry))).toEqual([]);
   });
 });

@@ -72,6 +72,18 @@ function pagedListFilterFindings(file: string, source: string): string[] {
   return [...found];
 }
 
+// Whole-app scans parse every file, which takes several seconds under the coverage run.
+const FULL_SCAN_TIMEOUT_MS = 30_000;
+
+// The whole-app scan runs once and both checks read it.
+let scanned: string[] | undefined;
+function allFindings(): string[] {
+  scanned ??= Object.entries(SOURCES).flatMap(([file, source]) =>
+    pagedListFilterFindings(file, source),
+  );
+  return scanned;
+}
+
 describe('paged list filter guard', () => {
   it('detects a browser filter on the rows of a paged list', () => {
     const src = `
@@ -95,17 +107,13 @@ describe('paged list filter guard', () => {
     expect(pagedListFilterFindings('a.tsx', src)).toEqual([]);
   });
 
-  it('filters every paged list on the server', () => {
-    const found = Object.entries(SOURCES)
-      .flatMap(([file, source]) => pagedListFilterFindings(file, source))
-      .filter((entry) => !Object.hasOwn(ALLOWED, entry));
+  it('filters every paged list on the server', { timeout: FULL_SCAN_TIMEOUT_MS }, () => {
+    const found = allFindings().filter((entry) => !Object.hasOwn(ALLOWED, entry));
     expect(found).toEqual([]);
   });
 
-  it('lists only allowed entries that still occur', () => {
-    const all = new Set(
-      Object.entries(SOURCES).flatMap(([file, source]) => pagedListFilterFindings(file, source)),
-    );
+  it('lists only allowed entries that still occur', { timeout: FULL_SCAN_TIMEOUT_MS }, () => {
+    const all = new Set(allFindings());
     expect(Object.keys(ALLOWED).filter((entry) => !all.has(entry))).toEqual([]);
   });
 });

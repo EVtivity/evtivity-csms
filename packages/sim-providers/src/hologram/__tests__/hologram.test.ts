@@ -6,9 +6,12 @@ import {
   HOLOGRAM_ALERT_TOPICS,
   HOLOGRAM_HISTORY_DAYS,
   HOLOGRAM_REPORTING_DELAY_HOURS,
+  HOLOGRAM_USAGE_TIMESTART_REFUSED,
   HologramProvider,
   hologramFactory,
   hologramTimeToIso,
+  hologramUsageEarliestStart,
+  threeCalendarMonthsBefore,
 } from '../adapter.js';
 import { HOLOGRAM_BASE_URL, HologramClient, HologramRequestError } from '../client.js';
 import { HOLOGRAM_NETWORK_STATES, mapHologramState } from '../states.js';
@@ -137,7 +140,11 @@ const billing = {
   },
 };
 
-function provider(route: (req: Recorded) => Reply, timeoutMs?: number) {
+function provider(
+  route: (req: Recorded) => Reply,
+  timeoutMs?: number,
+  extra: { now?: () => Date; logger?: { warn: (...args: unknown[]) => void } } = {},
+) {
   const fake = fakeFetch(route);
   return {
     sim: new HologramProvider({
@@ -146,6 +153,7 @@ function provider(route: (req: Recorded) => Reply, timeoutMs?: number) {
       baseUrl: BASE,
       fetch: fake.fetch,
       ...(timeoutMs == null ? {} : { timeoutMs }),
+      ...extra,
     }),
     requests: fake.requests,
   };
@@ -365,6 +373,23 @@ describe('Hologram status', () => {
     expect(status.usage?.limitBytes).toBeNull();
   });
 
+  // data_limit_bytes is the documented total limit (spec of 2026-12-14) that replaces
+  // overagelimit; a reply without a valid value falls back to plan data plus overage.
+  it('reads data_limit_bytes as the limit before plan data plus overage', async () => {
+    const limitOf = async (
+      overrides: Record<string, unknown>,
+    ): Promise<number | null | undefined> =>
+      (
+        await provider(
+          statusRoute({ status: 200, body: billing }, device({}, [link(overrides)])),
+        ).sim.getStatus(REF)
+      ).usage?.limitBytes;
+    expect(await limitOf({ data_limit_bytes: 70_000_000 })).toBe(70_000_000);
+    expect(await limitOf({ data_limit_bytes: null })).toBeNull();
+    expect(await limitOf({ data_limit_bytes: 0 })).toBe(60_000_000);
+    expect(await limitOf({ data_limit_bytes: 'none' })).toBe(60_000_000);
+  });
+
   it('keeps the status without usage when the key has no billing access or the SIM card none', async () => {
     for (const reply of [
       { status: 403, body: { success: false, error: 'billing_visible permission required' } },
@@ -475,10 +500,11 @@ describe('Hologram sessions', () => {
   });
 
   it('sends a range as Unix seconds', async () => {
-    const { sim, requests } = provider(() => ({
-      status: 200,
-      body: { success: true, data: [], continues: false },
-    }));
+    const { sim, requests } = provider(
+      () => ({ status: 200, body: { success: true, data: [], continues: false } }),
+      undefined,
+      { now: () => new Date('2026-10-21T00:00:00Z') },
+    );
     const page = await sim.listSessions(REF, {
       range: { from: new Date('2026-10-14T00:00:00.900Z'), to: new Date('2026-10-21T00:00:00Z') },
     });
@@ -486,6 +512,69 @@ describe('Hologram sessions', () => {
     const seconds = (iso: string): string => String(Math.floor(Date.parse(iso) / 1000));
     expect(requests[0]?.url.searchParams.get('timestart')).toBe(seconds('2026-10-14T00:00:00Z'));
     expect(requests[0]?.url.searchParams.get('timeend')).toBe(seconds('2026-10-21T00:00:00Z'));
+  });
+
+  const seconds = (iso: string): string => String(Math.floor(Date.parse(iso) / 1000));
+  const empty = (): Reply => ({ status: 200, body: { success: true, data: [], continues: false } });
+
+  it('clamps the start to three calendar months back plus one day', async () => {
+    const now = new Date('2026-05-01T12:00:00Z');
+    const { sim, requests } = provider(empty, undefined, { now: () => now });
+    await sim.listSessions(REF, {
+      range: { from: new Date('2026-01-01T00:00:00Z'), to: now },
+    });
+    // May 1 back three months is Feb 1 (89 days in 2026); the margin makes it Feb 2.
+    expect(requests[0]?.url.searchParams.get('timestart')).toBe(seconds('2026-02-02T12:00:00Z'));
+    expect(requests[0]?.url.searchParams.get('timeend')).toBe(seconds('2026-05-01T12:00:00Z'));
+  });
+
+  it('reads nothing when the whole range is older than the limit', async () => {
+    const now = new Date('2026-05-01T12:00:00Z');
+    const { sim, requests } = provider(empty, undefined, { now: () => now });
+    const page = await sim.listSessions(REF, {
+      range: { from: new Date('2026-01-01T00:00:00Z'), to: new Date('2026-02-01T00:00:00Z') },
+    });
+    expect(page).toEqual({ items: [], continues: false, lastId: null });
+    expect(requests).toHaveLength(0);
+  });
+
+  it('retries once one day later when Hologram still refuses the start, with a warning', async () => {
+    const now = new Date('2026-05-01T12:00:00Z');
+    const warn = vi.fn();
+    let calls = 0;
+    const { sim, requests } = provider(
+      () =>
+        calls++ === 0
+          ? { status: 400, body: { success: false, error: HOLOGRAM_USAGE_TIMESTART_REFUSED } }
+          : empty(),
+      undefined,
+      { now: () => now, logger: { warn } },
+    );
+    await sim.listSessions(REF, { range: { from: new Date('2026-01-01T00:00:00Z'), to: now } });
+    expect(requests.map((r) => r.url.searchParams.get('timestart'))).toEqual([
+      seconds('2026-02-02T12:00:00Z'),
+      seconds('2026-02-03T12:00:00Z'),
+    ]);
+    expect(warn).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not retry another 400 or a second refusal', async () => {
+    const now = new Date('2026-05-01T12:00:00Z');
+    const range = { from: new Date('2026-04-01T00:00:00Z'), to: now };
+    const other = provider(
+      () => ({ status: 400, body: { success: false, error: 'linkid is invalid' } }),
+      undefined,
+      { now: () => now, logger: { warn: vi.fn() } },
+    );
+    expect(await errorKind(other.sim.listSessions(REF, { range }))).toBe('unavailable');
+    expect(other.requests).toHaveLength(1);
+    const refused = provider(
+      () => ({ status: 400, body: { success: false, error: HOLOGRAM_USAGE_TIMESTART_REFUSED } }),
+      undefined,
+      { now: () => now, logger: { warn: vi.fn() } },
+    );
+    expect(await errorKind(refused.sim.listSessions(REF, { range }))).toBe('unavailable');
+    expect(refused.requests).toHaveLength(2);
   });
 
   it('ends paging when the reply has no lastid, and skips records without times', async () => {
@@ -514,6 +603,43 @@ describe('Hologram sessions', () => {
   it('needs a link id', async () => {
     const { sim } = provider(() => ({ status: 200, body: { success: true, data: [] } }));
     expect(await errorKind(sim.listSessions({ providerSimId: '4001' }, {}))).toBe('not_found');
+  });
+});
+
+describe('Hologram session start limit', () => {
+  const back = (now: string): string => threeCalendarMonthsBefore(new Date(now)).toISOString();
+
+  it('goes back three calendar months in UTC, ending on the last day of a shorter month', () => {
+    expect(back('2027-03-31T10:00:00.000Z')).toBe('2026-12-31T10:00:00.000Z');
+    expect(back('2026-05-01T00:00:00.000Z')).toBe('2026-02-01T00:00:00.000Z');
+    expect(back('2027-05-31T23:59:59.999Z')).toBe('2027-02-28T23:59:59.999Z');
+    expect(back('2028-05-31T08:00:00.000Z')).toBe('2028-02-29T08:00:00.000Z');
+    expect(back('2027-03-01T00:00:00.000Z')).toBe('2026-12-01T00:00:00.000Z');
+    expect(back('2028-03-01T00:00:00.000Z')).toBe('2027-12-01T00:00:00.000Z');
+    expect(back('2026-12-31T12:00:00.000Z')).toBe('2026-09-30T12:00:00.000Z');
+    expect(back('2027-01-15T00:00:00.000Z')).toBe('2026-10-15T00:00:00.000Z');
+  });
+
+  it('adds the one-day margin', () => {
+    expect(hologramUsageEarliestStart(new Date('2027-03-31T10:00:00Z')).toISOString()).toBe(
+      '2027-01-01T10:00:00.000Z',
+    );
+    expect(hologramUsageEarliestStart(new Date('2028-03-01T00:00:00Z')).toISOString()).toBe(
+      '2027-12-02T00:00:00.000Z',
+    );
+  });
+
+  it('keeps the history window inside the limit on every day of a leap year cycle', () => {
+    const DAY = 86_400_000;
+    let tightest = Infinity;
+    for (let t = Date.UTC(2027, 0, 1, 23, 59, 59); t < Date.UTC(2031, 0, 1); t += DAY) {
+      const slack =
+        t - HOLOGRAM_HISTORY_DAYS * DAY - hologramUsageEarliestStart(new Date(t)).getTime();
+      expect(slack).toBeGreaterThanOrEqual(0);
+      tightest = Math.min(tightest, slack);
+    }
+    // One more day would leave the limit (May 1 in a year that is not a leap year).
+    expect(tightest).toBe(0);
   });
 });
 
@@ -1072,7 +1198,7 @@ describe('Hologram factory and constants', () => {
       alerts: true,
       networkReset: true,
     });
-    expect(HOLOGRAM_HISTORY_DAYS).toBe(90);
+    expect(HOLOGRAM_HISTORY_DAYS).toBe(88);
     expect(HOLOGRAM_REPORTING_DELAY_HOURS).toBe(6);
     expect(HOLOGRAM_BASE_URL).toBe('https://dashboard.hologram.io/api/1');
   });

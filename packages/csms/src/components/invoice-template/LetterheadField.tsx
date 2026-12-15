@@ -128,6 +128,7 @@ export function LetterheadField({
       />
       <div className="flex flex-wrap gap-2">
         <UploadButton
+          access="settings.invoiceTemplates:write"
           label={t('invoiceTemplates.letterheadUpload')}
           pending={pending}
           disabled={disabled || noStorage}
@@ -135,6 +136,7 @@ export function LetterheadField({
         />
         {letterheadSha256 != null && (
           <RemoveButton
+            access="local"
             label={t('invoiceTemplates.letterheadRemove')}
             disabled={disabled || pending}
             onClick={() => {

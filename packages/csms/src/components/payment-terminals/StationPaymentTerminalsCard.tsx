@@ -111,6 +111,7 @@ function StationPaymentTerminalsPanel({ stationId }: { stationId: string }): Rea
         canPair ? (
           <div className="flex flex-wrap gap-2">
             <AttachButton
+              access={['paymentTerminals:write', 'stations:write']}
               label={t('paymentTerminals.pairing.pair')}
               onClick={() => {
                 setTerminalId('');
@@ -121,6 +122,7 @@ function StationPaymentTerminalsPanel({ stationId }: { stationId: string }): Rea
               }}
             />
             <CreateButton
+              access="paymentTerminals:write"
               label={t('paymentTerminals.create')}
               onClick={() => {
                 void navigate(`/payment-terminals/new?stationId=${encodeURIComponent(stationId)}`);

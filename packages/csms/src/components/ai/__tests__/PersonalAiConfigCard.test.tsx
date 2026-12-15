@@ -11,7 +11,11 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'zh' } }),
   initReactI18next: { type: '3rdParty', init: () => undefined },
 }));
-vi.mock('@/lib/auth', () => ({ useHasPermission: () => true }));
+vi.mock('@/lib/auth', async () => {
+  const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
+  const mocked = { useHasPermission: () => true };
+  return { ...mocked, useAuth: mockUseAuth(mocked) };
+});
 vi.mock('@/lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/api')>();
   return { ...actual, api: { put: putMock, get: getMock, delete: vi.fn() } };

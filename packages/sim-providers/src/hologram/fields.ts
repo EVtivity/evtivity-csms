@@ -54,6 +54,11 @@ export interface HologramLink {
   apn: string | null;
   profileName: string | null;
   overageLimit: number | null;
+  /**
+   * `data_limit_bytes`, the total data limit (plan data plus overage, spec of
+   * 2026-12-14): null for no limit, undefined when the reply has no valid value.
+   */
+  dataLimitBytes: number | null | undefined;
   /** `plan.data`, not in the pinned spec's link schema: optional. */
   planData: number | null;
 }
@@ -64,6 +69,13 @@ export interface HologramDevice {
   /** `intended_plan_data`, not in the pinned spec's device schema: optional. */
   intendedPlanData: number | null;
   links: HologramLink[];
+}
+
+// The spec allows null (no limit) or an integer of at least 1; anything else is no value.
+function pickDataLimit(value: unknown): number | null | undefined {
+  if (value === null) return null;
+  const bytes = int(value);
+  return bytes != null && bytes >= 1 ? bytes : undefined;
 }
 
 function pickLink(raw: unknown): HologramLink | null {
@@ -79,6 +91,7 @@ function pickLink(raw: unknown): HologramLink | null {
     apn: text(link['apn']),
     profileName: text(link['profile_name']),
     overageLimit: int(link['overagelimit']),
+    dataLimitBytes: pickDataLimit(link['data_limit_bytes']),
     planData: int(asObject(link['plan'])?.['data']),
   };
 }

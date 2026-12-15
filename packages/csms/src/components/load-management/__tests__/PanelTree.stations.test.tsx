@@ -8,6 +8,12 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { InfrastructureSelection } from '../InfrastructureDetail';
 import { PanelTree } from '../PanelTree';
 
+// The viewer may use the write controls these tests drive.
+vi.mock('@/lib/auth', () => ({
+  useAuth: (select: (s: Record<string, unknown>) => unknown) =>
+    select({ permissions: ['loadManagement:write'] }),
+}));
+
 vi.mock('react-i18next', () => ({
   initReactI18next: { type: '3rdParty', init: () => undefined },
   useTranslation: () => ({

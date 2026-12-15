@@ -254,6 +254,7 @@ export function Payments(): React.JSX.Element {
         actions={
           canRecord && (
             <CreateButton
+              access="payments:write"
               label={t('finance.payments.recordPayment')}
               onClick={() => {
                 void navigate('/payments/received/new');

@@ -4,8 +4,10 @@
 import { Send } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
+import { useWriteAllowed, type WriteAccess } from '@/lib/write-access';
 
 interface SendButtonProps {
+  access: WriteAccess;
   /** Defaults to button, so the button never submits a form it sits in. */
   type?: 'button' | 'submit';
   label: string;
@@ -18,13 +20,16 @@ interface SendButtonProps {
 }
 
 export function SendButton({
+  access,
   label,
   onClick,
   variant = 'default',
   disabled,
   pending = false,
   type = 'button',
-}: SendButtonProps): React.JSX.Element {
+}: SendButtonProps): React.JSX.Element | null {
+  const allowed = useWriteAllowed(access);
+  if (!allowed) return null;
   return (
     <Button
       type={type}

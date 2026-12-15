@@ -39,7 +39,7 @@ import {
 } from '@/components/depot-systems/depot-system-types';
 import { useLoadedValues } from '@/hooks/use-loaded-values';
 import { api } from '@/lib/api';
-import { useHasAllSiteAccess, useHasPermission } from '@/lib/auth';
+import { useHasAllSiteAccess, useHasCompanyWidePermission, useHasPermission } from '@/lib/auth';
 import { API_BASE_URL } from '@/lib/config';
 import { getErrorMessage } from '@/lib/error-message';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
@@ -108,6 +108,9 @@ function InterfaceCard({
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const { toast } = useToast();
+  // The switch saves through PUT /v1/settings/:key: settings.system:write and every site.
+  const canWriteSystem = useHasCompanyWidePermission('settings.system:write');
+  const canToggle = canWrite && canWriteSystem;
   const [state, setState] = useLoadedValues({ enabled: settings?.['vdv463.enabled'] === true });
   const { data } = useQuery({
     queryKey: DEPOT_SYSTEMS_KEY,
@@ -136,11 +139,15 @@ function InterfaceCard({
           description={t('depotSystems.interfaceEnabledHelp')}
           offDescription={t('depotSystems.interfaceEnabledOff')}
           checked={state.enabled}
-          disabled={!canWrite || mutation.isPending}
-          onCheckedChange={() => {
-            setState({ enabled: !state.enabled });
-            mutation.mutate(!state.enabled);
-          }}
+          disabled={!canToggle || mutation.isPending}
+          onCheckedChange={
+            canToggle
+              ? () => {
+                  setState({ enabled: !state.enabled });
+                  mutation.mutate(!state.enabled);
+                }
+              : undefined
+          }
         />
         {connection != null && (
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2 items-start">
@@ -200,6 +207,7 @@ function SystemList({
         actions={
           canWrite ? (
             <CreateButton
+              access={canWrite}
               label={t('depotSystems.create')}
               onClick={() => {
                 setCreateOpen(true);

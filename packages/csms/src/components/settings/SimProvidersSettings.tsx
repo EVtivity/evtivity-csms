@@ -45,14 +45,14 @@ export interface SimProviderSettingsResponse {
   hologram: {
     enabled: boolean;
     orgId: string;
-    /** Returned only to users who also hold `settings.system:read`. */
+    /** Never returned: always null (security case 759). */
     apiKey: string | null;
     apiKeyConfigured: boolean;
   };
   '1nce': {
     enabled: boolean;
     clientId: string;
-    /** Returned only to users who also hold `settings.system:read`. */
+    /** Never returned: always null (security case 759). */
     clientSecret: string | null;
     clientSecretConfigured: boolean;
   };
@@ -112,11 +112,13 @@ function SaveRow({
   children?: React.ReactNode;
 }): React.JSX.Element {
   const { t } = useTranslation();
+  // PUT /v1/settings/sim-providers: settings.integrations:write and every site.
+  const canWrite = useHasCompanyWidePermission('settings.integrations:write');
   return (
     <>
       <div className="flex flex-wrap items-center justify-end gap-2">
         {dirty && <p className="text-sm text-muted-foreground">{t('settings.unsavedChanges')}</p>}
-        <SaveButton isPending={isPending} disabled={!dirty || isPending} />
+        <SaveButton access={canWrite} isPending={isPending} disabled={!dirty || isPending} />
         {children}
       </div>
       {isSuccess && !dirty && <SavedMessage>{t('settings.sim.saved')}</SavedMessage>}
@@ -136,8 +138,6 @@ function HologramCard({
 }): React.JSX.Element {
   const { t } = useTranslation();
   const save = useSaveSimSettings();
-  // The settings GET returns a stored key only to users who also hold this permission.
-  const canReadSecrets = useHasPermission('settings.system:read');
   const test = useMutation({
     mutationFn: () =>
       api.post<TestConnectionResult>('/v1/settings/sim-providers/hologram/test', {}),
@@ -184,12 +184,12 @@ function HologramCard({
       { hologram },
       {
         onSuccess: () => {
-          // The reload returns the key only to users who may read secrets: match what it will hold.
+          // The reload never returns the key (case 759): match what it will hold.
           setRemoving(false);
           setForm((current) => ({
             ...current,
             orgId,
-            apiKey: canReadSecrets && !removing ? current.apiKey.trim() : '',
+            apiKey: '',
           }));
         },
       },
@@ -330,8 +330,6 @@ function OneNceCard({
 }): React.JSX.Element {
   const { t } = useTranslation();
   const save = useSaveSimSettings();
-  // The settings GET returns a stored secret only to users who also hold this permission.
-  const canReadSecrets = useHasPermission('settings.system:read');
   const test = useMutation({
     mutationFn: () => api.post<TestConnectionResult>('/v1/settings/sim-providers/1nce/test', {}),
   });
@@ -378,12 +376,12 @@ function OneNceCard({
       { '1nce': oneNce },
       {
         onSuccess: () => {
-          // The reload returns the secret only to users who may read secrets: match what it will hold.
+          // The reload never returns the secret (case 759): match what it will hold.
           setRemoving(false);
           setForm((current) => ({
             ...current,
             clientId,
-            clientSecret: canReadSecrets && !removing ? current.clientSecret.trim() : '',
+            clientSecret: '',
           }));
         },
       },

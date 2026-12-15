@@ -4,7 +4,7 @@
 import { useTranslation } from 'react-i18next';
 import { Badge } from '@/components/ui/badge';
 import { formatNumberUpTo } from '@/lib/formatting';
-import { type UnitBudgetUnit } from './StationUnitBudgetRows';
+import { type UnitBudgetUnit } from './unit-budget-types';
 import { FactPair } from './FactPair';
 
 /**

@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { createLogger } from '@evtivity/lib';
 import { iccidsMatch, normalizeIccid } from '@evtivity/lib/iccid';
 import { isHologramOrgId } from '@evtivity/lib/sim-settings';
 import type { SimProviderFactory } from '../registry.js';
@@ -39,9 +40,20 @@ import type {
 } from './fields.js';
 import { HOLOGRAM_RESET_STATES, mapHologramState } from './states.js';
 
-// About 3 months is documented for billing usage only; the live check confirms
-// the window of sessions and CSR records once a SIM has history.
-export const HOLOGRAM_HISTORY_DAYS = 90;
+const DAY_MS = 86_400_000;
+/**
+ * /usage/data/ refuses a timestart more than three months back (live check
+ * 2026-12-14); every session request clamps its start to
+ * `hologramUsageEarliestStart`, which keeps this margin inside that limit.
+ */
+export const HOLOGRAM_USAGE_MARGIN_DAYS = 1;
+/** The 400 error text of a timestart older than three months. */
+export const HOLOGRAM_USAGE_TIMESTART_REFUSED =
+  'timestart must be sooner than three months for recent usage';
+// The shortest three calendar months are 89 days (May 1 back to Feb 1 in a year
+// that is not a leap year); less the margin, every day of this window is always
+// fetchable. /csr/data refuses no range and keeps records 365 days.
+export const HOLOGRAM_HISTORY_DAYS = 89 - HOLOGRAM_USAGE_MARGIN_DAYS;
 // Sessions are reported after they close: every 2 h on USA-2, every 6 h on
 // USA-1 and no stated interval on the global profiles, so 6 h for all.
 export const HOLOGRAM_REPORTING_DELAY_HOURS = 6;
@@ -92,6 +104,33 @@ export function hologramTimeToIso(value: string | null): string | null {
   return Number.isNaN(at) ? null : new Date(at).toISOString();
 }
 
+/**
+ * Three calendar months before `now` in UTC, at the same time of day. A day the
+ * target month does not have becomes its last day (Mar 31 to Dec 31, May 31 to
+ * Feb 28 or 29).
+ */
+export function threeCalendarMonthsBefore(now: Date): Date {
+  const year = now.getUTCFullYear();
+  const month = now.getUTCMonth() - 3;
+  const lastDay = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+  return new Date(
+    Date.UTC(
+      year,
+      month,
+      Math.min(now.getUTCDate(), lastDay),
+      now.getUTCHours(),
+      now.getUTCMinutes(),
+      now.getUTCSeconds(),
+      now.getUTCMilliseconds(),
+    ),
+  );
+}
+
+/** The oldest session start /usage/data/ is asked for: three months back plus the margin. */
+export function hologramUsageEarliestStart(now: Date): Date {
+  return new Date(threeCalendarMonthsBefore(now).getTime() + HOLOGRAM_USAGE_MARGIN_DAYS * DAY_MS);
+}
+
 function unixSeconds(date: Date): number {
   return Math.floor(date.getTime() / 1000);
 }
@@ -118,6 +157,8 @@ function continuedPage<T>(items: T[], continues: boolean, lastId: number | null)
 }
 
 function limitBytes(device: HologramDevice, link: HologramLink): number | null {
+  // The documented total limit; overagelimit is deprecated in its favor (spec of 2026-12-14).
+  if (link.dataLimitBytes !== undefined) return link.dataLimitBytes;
   const planData = link.planData ?? device.intendedPlanData;
   const overage = link.overageLimit;
   // -1 means unlimited overage, so there is no limit to warn about.
@@ -141,6 +182,9 @@ export interface HologramProviderOptions {
   baseUrl?: string;
   fetch?: typeof fetch;
   timeoutMs?: number;
+  /** The clock of the session start clamp (tests). */
+  now?: () => Date;
+  logger?: Pick<ReturnType<typeof createLogger>, 'warn'>;
 }
 
 export class HologramProvider implements SimProvider {
@@ -150,6 +194,8 @@ export class HologramProvider implements SimProvider {
   readonly reportingDelayHours = HOLOGRAM_REPORTING_DELAY_HOURS;
   private readonly client: HologramClient;
   private readonly orgId: string;
+  private readonly now: () => Date;
+  private readonly log: Pick<ReturnType<typeof createLogger>, 'warn'>;
 
   constructor(options: HologramProviderOptions) {
     const clientOptions: HologramClientOptions = {
@@ -161,6 +207,8 @@ export class HologramProvider implements SimProvider {
     if (options.timeoutMs != null) clientOptions.timeoutMs = options.timeoutMs;
     this.client = new HologramClient(clientOptions);
     this.orgId = options.orgId;
+    this.now = options.now ?? (() => new Date());
+    this.log = options.logger ?? createLogger('sim-providers-hologram');
   }
 
   async findByIccid(iccid: string): Promise<SimRef | null> {
@@ -223,19 +271,30 @@ export class HologramProvider implements SimProvider {
     page: { startAfter?: string; range?: SimTimeRange },
   ): Promise<SimPage<SimSession>> {
     const linkId = numericId(ref.linkId, 'link id');
-    // getlocationinfo is never sent: the CSMS keeps no location from Hologram.
-    const raw = await this.client.request({
-      method: 'GET',
-      path: '/usage/data/',
-      label: '/usage/data/',
-      query: {
-        linkid: linkId,
-        limit: HOLOGRAM_SESSION_PAGE_LIMIT,
-        startafter: page.startAfter,
-        timestart: page.range == null ? undefined : unixSeconds(page.range.from),
-        timeend: page.range == null ? undefined : unixSeconds(page.range.to),
-      },
-    });
+    let from: number | undefined;
+    if (page.range != null) {
+      from = Math.max(page.range.from.getTime(), hologramUsageEarliestStart(this.now()).getTime());
+      // The whole range is older than Hologram answers for: nothing to read.
+      if (from >= page.range.to.getTime()) return { items: [], continues: false, lastId: null };
+    }
+    let raw: unknown;
+    try {
+      raw = await this.requestSessions(linkId, page, from);
+    } catch (err) {
+      if (
+        from == null ||
+        !(err instanceof HologramRequestError) ||
+        err.reply.status !== 400 ||
+        err.reply.error !== HOLOGRAM_USAGE_TIMESTART_REFUSED
+      ) {
+        throw err;
+      }
+      this.log.warn(
+        { label: '/usage/data/' },
+        'Hologram refused the session start as older than three months; retrying one day later',
+      );
+      raw = await this.requestSessions(linkId, page, from + DAY_MS);
+    }
     const list = pickListPage(raw);
     const records = list.data.map(pickUsageRecord).filter((r) => r != null);
     const items: SimSession[] = [];
@@ -255,6 +314,26 @@ export class HologramProvider implements SimProvider {
       });
     }
     return continuedPage(items, list.continues, list.lastId);
+  }
+
+  private async requestSessions(
+    linkId: number,
+    page: { startAfter?: string; range?: SimTimeRange },
+    from: number | undefined,
+  ): Promise<unknown> {
+    // getlocationinfo is never sent: the CSMS keeps no location from Hologram.
+    return this.client.request({
+      method: 'GET',
+      path: '/usage/data/',
+      label: '/usage/data/',
+      query: {
+        linkid: linkId,
+        limit: HOLOGRAM_SESSION_PAGE_LIMIT,
+        startafter: page.startAfter,
+        timestart: from == null ? undefined : unixSeconds(new Date(from)),
+        timeend: page.range == null ? undefined : unixSeconds(page.range.to),
+      },
+    });
   }
 
   async listAlerts(

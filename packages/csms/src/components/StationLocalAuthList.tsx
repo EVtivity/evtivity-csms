@@ -213,6 +213,7 @@ export function StationLocalAuthList({
         actions={
           <div className="flex flex-wrap gap-2">
             <PushButton
+              access="stations:write"
               label={t('stations.pushToStation')}
               pending={pushMutation.isPending}
               disabled={!isOnline || pushMutation.isPending}
@@ -221,6 +222,7 @@ export function StationLocalAuthList({
               }}
             />
             <CreateButton
+              access="stations:write"
               label={t('stations.addTokens')}
               variant="outline"
               onClick={() => {
@@ -311,6 +313,7 @@ export function StationLocalAuthList({
                       <TableCell>{formatDateTime(entry.addedAt, timezone)}</TableCell>
                       <TableCell>
                         <RemoveIconButton
+                          access="stations:write"
                           title={t('stations.removeEntry')}
                           disabled={removeMutation.isPending}
                           onClick={() => {
@@ -421,6 +424,7 @@ export function StationLocalAuthList({
               }}
             />
             <CreateButton
+              access="stations:write"
               label={t('stations.addTokens')}
               pending={addMutation.isPending}
               disabled={selectedTokenIds.size === 0 || addMutation.isPending}

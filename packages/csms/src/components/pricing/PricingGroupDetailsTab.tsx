@@ -95,9 +95,12 @@ export function PricingGroupDetailsTab({
         title={t('common.details')}
         actions={
           <div className="flex flex-wrap gap-2 *:grow sm:*:grow-0">
-            {canWrite && !editing && <EditButton label={t('common.edit')} onClick={startEdit} />}
+            {canWrite && !editing && (
+              <EditButton access={canWrite} label={t('common.edit')} onClick={startEdit} />
+            )}
             {canWrite && (
               <RemoveButton
+                access={canWrite}
                 label={t('common.delete')}
                 onClick={() => {
                   setDeleteOpen(true);
@@ -138,7 +141,7 @@ export function PricingGroupDetailsTab({
                   setHasSubmitted(false);
                 }}
               />
-              <SaveButton isPending={updateMutation.isPending} />
+              <SaveButton access={canWrite} isPending={updateMutation.isPending} />
             </div>
           </form>
         ) : (

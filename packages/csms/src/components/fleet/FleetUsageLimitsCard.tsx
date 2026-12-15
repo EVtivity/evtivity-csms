@@ -172,6 +172,7 @@ export function FleetUsageLimitsCard({ fleetId }: { fleetId: string }): React.JS
         actions={
           canWrite && data != null ? (
             <EditButton
+              access={canWrite}
               label={t('common.edit')}
               onClick={() => {
                 setEditing(true);
@@ -210,6 +211,7 @@ export function FleetUsageLimitsCard({ fleetId }: { fleetId: string }): React.JS
           limits={data}
           currency={currency}
           withSpend={canReadPayments}
+          canWrite={canWrite}
           onSaved={(updated) => {
             queryClient.setQueryData(queryKey, updated);
           }}
@@ -227,6 +229,7 @@ function FleetUsageLimitsDialog({
   limits,
   currency,
   withSpend,
+  canWrite,
   onSaved,
   onClose,
 }: {
@@ -234,6 +237,7 @@ function FleetUsageLimitsDialog({
   limits: FleetUsageLimits;
   currency: string;
   withSpend: boolean;
+  canWrite: boolean;
   onSaved: (updated: FleetUsageLimits) => void;
   onClose: () => void;
 }): React.JSX.Element {
@@ -410,7 +414,7 @@ function FleetUsageLimitsDialog({
           {mutation.isError && <SaveError error={mutation.error} />}
           <DialogFooter>
             <CancelButton onClick={onClose} />
-            <SaveButton isPending={mutation.isPending} />
+            <SaveButton access={canWrite} isPending={mutation.isPending} />
           </DialogFooter>
         </DialogForm>
       </DialogContent>

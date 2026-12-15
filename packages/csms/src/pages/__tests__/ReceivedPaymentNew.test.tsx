@@ -33,11 +33,16 @@ vi.mock('@/lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/api')>()),
   api: { get: h.get, post: h.post },
 }));
-vi.mock('@/lib/auth', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@/lib/auth')>()),
-  useHasPermission: (permission: string) => h.permissions.has(permission),
-  useHasCompanyWidePermission: (permission: string) => h.allSites && h.permissions.has(permission),
-}));
+vi.mock('@/lib/auth', async (importOriginal) => {
+  const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
+  const mocked = {
+    ...(await importOriginal<typeof import('@/lib/auth')>()),
+    useHasPermission: (permission: string) => h.permissions.has(permission),
+    useHasCompanyWidePermission: (permission: string) =>
+      h.allSites && h.permissions.has(permission),
+  };
+  return { ...mocked, useAuth: mockUseAuth(mocked) };
+});
 vi.mock('@/components/ui/toast', () => ({ useToast: () => ({ toast: h.toast }) }));
 vi.mock('@/hooks/use-company-currency', () => ({
   useCompanyCurrency: () => ({ currency: 'EUR', isError: false, refetch: () => undefined }),

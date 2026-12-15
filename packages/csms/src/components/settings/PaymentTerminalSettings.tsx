@@ -52,7 +52,7 @@ export interface PaymentTerminalSettingsResponse {
     verified: boolean;
     environment: IdtechEnvironment;
     merchantId: string;
-    /** Secrets come back only to users who also hold `settings.system:read`. */
+    /** Secrets are never returned: always null (security case 759). */
     apiKey: string | null;
     apiKeyConfigured: boolean;
     apiSecret: string | null;
@@ -129,8 +129,6 @@ function IdtechCard({
 }): React.JSX.Element {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
-  // The GET returns a stored secret only to users who also hold this permission.
-  const canReadSecrets = useHasPermission('settings.system:read');
   const idtech = data.idtech;
   const loaded = {
     enabled: idtech.enabled,
@@ -228,15 +226,14 @@ function IdtechCard({
     if (needsProof && proof != null) body.proof = proof;
     save.mutate(body, {
       onSuccess: () => {
-        // The reload returns the secrets only to users who may read them: match what it will hold.
+        // The reload never returns the secrets (case 759): match what it will hold.
         setRemoving(NO_REMOVALS);
         setForm((current) => ({
           ...current,
           merchantId,
-          apiKey: canReadSecrets && !removing.apiKey ? current.apiKey.trim() : '',
-          apiSecret: canReadSecrets && !removing.apiSecret ? current.apiSecret.trim() : '',
-          webhookSecret:
-            canReadSecrets && !removing.webhookSecret ? current.webhookSecret.trim() : '',
+          apiKey: '',
+          apiSecret: '',
+          webhookSecret: '',
         }));
       },
     });
@@ -385,7 +382,11 @@ function IdtechCard({
                 <p className="text-sm text-muted-foreground">{t('settings.unsavedChanges')}</p>
               )}
               {save.isSuccess && !dirty && <SavedMessage />}
-              <SaveButton isPending={save.isPending} disabled={!dirty || save.isPending} />
+              <SaveButton
+                access={canWrite}
+                isPending={save.isPending}
+                disabled={!dirty || save.isPending}
+              />
               <Button
                 type="button"
                 variant="outline"

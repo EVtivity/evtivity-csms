@@ -138,6 +138,7 @@ const hologramLink = (state = 'LIVE'): Record<string, unknown> => ({
   apn: 'hologram',
   profile_name: 'Global-3',
   overagelimit: 0,
+  data_limit_bytes: 10_000_000,
 });
 
 const hologramDevice = (state = 'LIVE'): Record<string, unknown> => ({

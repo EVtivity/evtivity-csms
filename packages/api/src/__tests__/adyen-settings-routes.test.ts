@@ -181,7 +181,7 @@ describe('Adyen settings routes', () => {
   });
 
   describe('GET /settings/adyen', () => {
-    it('returns plain settings and the secrets decrypted to a caller with settings.system:read', async () => {
+    it('returns plain settings and never a secret, also to a caller with every permission (case 759)', async () => {
       mockSettingsRows.rows = [
         { key: 'adyen.apiKeyEnc', value: encryptString('AQE_key', ENCRYPTION_KEY) },
         { key: 'adyen.merchantAccount', value: 'EVtivityECOM' },
@@ -205,25 +205,21 @@ describe('Adyen settings routes', () => {
         clientKey: 'test_CLIENT',
         webhookUsername: 'evtivity-abc',
         authorisationAdjustment: true,
-        apiKey: 'AQE_key',
+        apiKey: null,
         apiKeyConfigured: true,
-        hmacKey: 'ABCDEF0123',
+        hmacKey: null,
         hmacKeyConfigured: true,
         hmacKeyPreviousConfigured: false,
-        webhookPassword: 'pw-1',
+        webhookPassword: null,
         webhookPasswordConfigured: true,
         webhookUrlPath: '/v1/webhooks/payments/adyen',
       });
-      expect(mockRequestHasPermission).toHaveBeenCalledWith(
-        expect.anything(),
-        'settings.system:read',
-      );
+      expect(response.body).not.toContain('AQE_key');
+      expect(response.body).not.toContain('ABCDEF0123');
+      expect(response.body).not.toContain('pw-1');
     });
 
-    it('returns only whether each secret is stored without settings.system:read', async () => {
-      // Also the answer for an API key whose scope leaves settings.system:read out:
-      // requestHasPermission applies the key scope like authorize().
-      mockRequestHasPermission.mockResolvedValueOnce(false);
+    it('returns only whether each secret is stored, never the ciphertext', async () => {
       const apiKeyCipher = encryptString('AQE_key', ENCRYPTION_KEY);
       mockSettingsRows.rows = [
         { key: 'adyen.apiKeyEnc', value: apiKeyCipher },

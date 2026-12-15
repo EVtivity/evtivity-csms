@@ -15,10 +15,11 @@ vi.mock('@/lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/api')>();
   return { ...actual, api: { post: postMock } };
 });
-vi.mock('@/lib/auth', () => ({
-  useHasPermission: () => true,
-  useHasCompanyWidePermission: () => true,
-}));
+vi.mock('@/lib/auth', async () => {
+  const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
+  const mocked = { useHasPermission: () => true };
+  return { ...mocked, useHasCompanyWidePermission: () => true, useAuth: mockUseAuth(mocked) };
+});
 vi.mock('@/components/ui/toast', () => ({ useToast: () => ({ toast: toastMock }) }));
 
 import { SessionPaymentTab, type PaymentRecord } from '../session/SessionPaymentTab';

@@ -131,6 +131,7 @@ export function DriverPncContractsCard({
       actions={
         canWrite ? (
           <CreateButton
+            access={canWrite}
             label={t('drivers.pncContractCreate')}
             onClick={() => {
               setCreateOpen(true);

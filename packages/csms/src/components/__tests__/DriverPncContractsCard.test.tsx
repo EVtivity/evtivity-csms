@@ -23,10 +23,14 @@ vi.mock('react-i18next', () => ({
 
 vi.mock('@/lib/api', () => ({ api: { get: getMock, post: postMock } }));
 // No settings permission: the card reads Plug & Charge from the public features endpoint.
-vi.mock('@/lib/auth', () => ({
-  useHasPermission: (permission: string) =>
-    permission === 'drivers:write' ? state.canWrite : false,
-}));
+vi.mock('@/lib/auth', async () => {
+  const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
+  const mocked = {
+    useHasPermission: (permission: string) =>
+      permission === 'drivers:write' ? state.canWrite : false,
+  };
+  return { ...mocked, useAuth: mockUseAuth(mocked) };
+});
 vi.mock('@/components/ui/toast', () => ({ useToast: () => ({ toast: toastMock }) }));
 
 import { DriverPncContractsCard } from '../driver/DriverPncContractsCard';

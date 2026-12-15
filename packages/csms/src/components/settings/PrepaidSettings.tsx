@@ -18,6 +18,7 @@ import {
 } from '@evtivity/lib/currency';
 import { SaveError } from '@/components/ui/field-error';
 import { FormField } from '@/components/ui/form-field';
+import { useHasCompanyWidePermission } from '@/lib/auth';
 
 const THRESHOLD_KEY = 'prepaid.lowCreditThresholdCents';
 const DEFAULT_THRESHOLD_CENTS = 500;
@@ -36,6 +37,7 @@ interface Props {
  */
 export function PrepaidSettings({ settings, readOnly = false }: Props): React.JSX.Element {
   const { t, i18n } = useTranslation();
+  const canWriteSystem = useHasCompanyWidePermission('settings.system:write');
   const queryClient = useQueryClient();
   const { currency } = useCompanyCurrency();
   // Typed in the currency (major units), stored in cents.
@@ -131,7 +133,7 @@ export function PrepaidSettings({ settings, readOnly = false }: Props): React.JS
               {t('settings.companyWideSettingsReadOnly')}
             </p>
           ) : (
-            <SaveButton isPending={mutation.isPending} />
+            <SaveButton access={canWriteSystem} isPending={mutation.isPending} />
           )}
 
           {mutation.isSuccess && <SavedMessage>{t('settings.prepaidSettingsSaved')}</SavedMessage>}

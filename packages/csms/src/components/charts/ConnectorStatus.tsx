@@ -551,6 +551,7 @@ export function ConnectorStatus({
           {isSimulator && (
             <>
               <PlugInIconButton
+                access="stations:write"
                 onClick={() => {
                   setSimActionEvseId(evse.evseId);
                   setSimAction('plugIn');
@@ -565,6 +566,7 @@ export function ConnectorStatus({
                 title={isOnline ? t('stations.simPlugIn') : t('stations.stationOfflineCannotSim')}
               />
               <UnplugIconButton
+                access="stations:write"
                 onClick={() => {
                   setSimActionEvseId(evse.evseId);
                   setSimAction('unplug');
@@ -582,6 +584,7 @@ export function ConnectorStatus({
           )}
           {canStopSession && (
             <StopIconButton
+              access={canStopSession}
               onClick={() => {
                 setStopSessionEvseId(evse.evseId);
                 setStopConfirmOpen(true);
@@ -599,6 +602,7 @@ export function ConnectorStatus({
           />
           {ocppProtocol !== 'ocpp1.6' && (
             <AddIconButton
+              access="stations:write"
               onClick={() => {
                 openAddConnector(evse.evseId);
               }}
@@ -606,6 +610,7 @@ export function ConnectorStatus({
             />
           )}
           <EditIconButton
+            access="stations:write"
             onClick={() => {
               openEditEvse(evse);
             }}
@@ -613,6 +618,7 @@ export function ConnectorStatus({
           />
           {evse.retiredAt != null ? (
             <RestoreIconButton
+              access="stations:write"
               onClick={() => {
                 restoreMutation.mutate({ evseId: evse.evseId });
               }}
@@ -621,6 +627,7 @@ export function ConnectorStatus({
             />
           ) : (
             <RetireIconButton
+              access="stations:write"
               disabled={hasInUseConnector(evse)}
               onClick={() => {
                 setRetireTarget({ evseId: evse.evseId });
@@ -633,6 +640,7 @@ export function ConnectorStatus({
             />
           )}
           <RemoveIconButton
+            access="stations:write"
             disabled={hasInUseConnector(evse)}
             onClick={() => {
               setDeleteEvseId(evse.evseId);
@@ -696,6 +704,7 @@ export function ConnectorStatus({
                 {evse.retiredAt == null &&
                   (conn.retiredAt != null ? (
                     <RestoreIconButton
+                      access="stations:write"
                       onClick={() => {
                         restoreMutation.mutate({
                           evseId: evse.evseId,
@@ -707,6 +716,7 @@ export function ConnectorStatus({
                     />
                   ) : (
                     <RetireIconButton
+                      access="stations:write"
                       disabled={IN_USE_STATUSES.includes(conn.status)}
                       onClick={() => {
                         setRetireTarget({
@@ -722,6 +732,7 @@ export function ConnectorStatus({
                     />
                   ))}
                 <RemoveIconButton
+                  access="stations:write"
                   disabled={IN_USE_STATUSES.includes(conn.status)}
                   onClick={() => {
                     setDeleteConnectorTarget({
@@ -756,6 +767,7 @@ export function ConnectorStatus({
         <div className="flex flex-wrap gap-2 sm:flex-nowrap">
           {usesUnits && <StationCreateUnitButton stationId={stationId} />}
           <CreateButton
+            access="stations:write"
             label={t('stations.addEvse')}
             onClick={() => {
               if (ocppProtocol === 'ocpp1.6') {
@@ -885,6 +897,7 @@ export function ConnectorStatus({
                 }}
               />
               <CreateButton
+                access="stations:write"
                 label={t('common.create')}
                 type="submit"
                 disabled={createEvseMutation.isPending}
@@ -954,6 +967,7 @@ export function ConnectorStatus({
                 }}
               />
               <CreateButton
+                access="stations:write"
                 label={t('common.create')}
                 type="submit"
                 disabled={addConnectorMutation.isPending}
@@ -1049,7 +1063,7 @@ export function ConnectorStatus({
                   setEditEvseOpen(false);
                 }}
               />
-              <SaveButton isPending={updateEvseMutation.isPending} />
+              <SaveButton access="stations:write" isPending={updateEvseMutation.isPending} />
             </DialogFooter>
           </form>
         </DialogContent>

@@ -162,7 +162,7 @@ describe('useAuth', () => {
       expect(s.permissions).toEqual(['stations:read']);
       expect(s.hasAllSiteAccess).toBe(true);
       expect(s.theme).toBe('dark');
-      expect(mockPost).toHaveBeenCalledWith('/v1/access-logs', { action: 'login' });
+      expect(mockPost).toHaveBeenCalledWith('/v1/access-logs/me', { action: 'login' });
     });
 
     it('a sign-in as another user clears the cache of the previous one', async () => {
@@ -293,7 +293,7 @@ describe('useAuth', () => {
       expect(localStorage.getItem('role')).toBe('operator');
       expect(localStorage.getItem('theme')).toBe('dark');
       expect(mockLoadLanguage).toHaveBeenCalledWith('de');
-      expect(mockPost).toHaveBeenCalledWith('/v1/access-logs', { action: 'login' });
+      expect(mockPost).toHaveBeenCalledWith('/v1/access-logs/me', { action: 'login' });
     });
 
     it('completeMfaLogin stores an empty role and empty permissions on failure', async () => {
@@ -328,7 +328,7 @@ describe('useAuth', () => {
 
       await useAuth.getState().logout();
 
-      expect(mockPost).toHaveBeenCalledWith('/v1/access-logs', { action: 'logout' });
+      expect(mockPost).toHaveBeenCalledWith('/v1/access-logs/me', { action: 'logout' });
       expect(mockPost).toHaveBeenCalledWith('/v1/auth/logout', {});
       expect(localStorage.getItem('role')).toBeNull();
       expect(sessionStorage.getItem('noAutoLogin')).toBe('true');

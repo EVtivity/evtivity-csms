@@ -24,7 +24,11 @@ vi.mock('@/lib/api', () => ({
 }));
 // canWrite stands for stations:write and settings.stationConfig:write, the
 // permissions of the monitor routes.
-vi.mock('@/lib/auth', () => ({ useHasPermission: () => permission.canWrite }));
+vi.mock('@/lib/auth', async () => {
+  const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
+  const mocked = { useHasPermission: () => permission.canWrite };
+  return { ...mocked, useAuth: mockUseAuth(mocked) };
+});
 vi.mock('@/lib/ocpp-command-access', () => ({
   useCanSendOcppCommand: () => (action: string) =>
     action === 'SetVariableMonitoring' && permission.canWrite,

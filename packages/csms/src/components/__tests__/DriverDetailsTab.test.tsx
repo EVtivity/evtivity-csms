@@ -13,12 +13,16 @@ vi.mock('react-i18next', () => ({
 }));
 
 vi.mock('@/lib/api', () => ({ api: { patch: patchMock } }));
-vi.mock('@/lib/auth', () => ({
-  useAuth: () => null,
-  useHasPermission: () => true,
-  useHasAllSiteAccess: () => true,
-  useHasCompanyWidePermission: () => true,
-}));
+vi.mock('@/lib/auth', async () => {
+  const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
+  const mocked = {
+    useAuth: (select: (s: Record<string, unknown>) => unknown) => select({ user: null }),
+    useHasPermission: () => true,
+    useHasAllSiteAccess: () => true,
+    useHasCompanyWidePermission: () => true,
+  };
+  return { ...mocked, useAuth: mockUseAuth(mocked) };
+});
 vi.mock('@/components/ui/tabs', () => ({
   TabsContent: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
 }));

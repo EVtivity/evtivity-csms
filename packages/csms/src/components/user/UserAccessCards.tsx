@@ -198,6 +198,7 @@ export function UserAccessCards({
                     {canWrite && (
                       <TableCell className="text-right">
                         <RemoveIconButton
+                          access={canWrite}
                           title={t('settings.apiKeyRevoke')}
                           onClick={() => {
                             setRevokeKeyId(key.id);

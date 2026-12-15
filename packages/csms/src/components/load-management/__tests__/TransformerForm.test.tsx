@@ -26,6 +26,12 @@ import { ApiError } from '@/lib/api';
 import { TransformerForm, kvaChoiceFor, standardKvaRatings } from '../TransformerForm';
 import type { TransformerItem } from '../load-management-types';
 
+// The viewer may use the write controls these tests drive.
+vi.mock('@/lib/auth', () => ({
+  useAuth: (select: (s: Record<string, unknown>) => unknown) =>
+    select({ permissions: ['loadManagement:write'] }),
+}));
+
 const PANELS = [
   {
     type: 'panel' as const,

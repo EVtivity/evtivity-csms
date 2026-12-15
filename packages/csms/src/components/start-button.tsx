@@ -5,8 +5,10 @@ import { Play } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
 import { cn } from '@/lib/utils';
+import { useWriteAllowed, type WriteAccess } from '@/lib/write-access';
 
 interface StartButtonProps {
+  access: WriteAccess;
   /** Defaults to button, so the button never submits a form it sits in. */
   type?: 'button' | 'submit';
   label: string;
@@ -21,6 +23,7 @@ interface StartButtonProps {
 }
 
 export function StartButton({
+  access,
   label,
   onClick,
   disabled,
@@ -29,7 +32,9 @@ export function StartButton({
   ariaLabel,
   pending = false,
   className,
-}: StartButtonProps): React.JSX.Element {
+}: StartButtonProps): React.JSX.Element | null {
+  const allowed = useWriteAllowed(access);
+  if (!allowed) return null;
   return (
     <Button
       type={type}

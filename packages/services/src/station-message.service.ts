@@ -51,6 +51,7 @@ import { getPubSub } from '@evtivity/lib/pubsub-instance';
 import { jobQueue, type JobsOptions } from '@evtivity/lib/job-queues';
 import { STATION_MESSAGE_JOB_OPTIONS, STATION_MESSAGE_QUEUE } from '@evtivity/lib/worker-queues';
 import { sessionCurrencySql } from './company-currency.js';
+import { sendOcppCommandAndWait, type CommandResult } from './ocpp-command.js';
 
 /**
  * The job names of the worker's station-messages queue. The OCPP server, the
@@ -112,18 +113,59 @@ export function ocpp201DisplayState(state: DispatchState): DispatchState {
   return state === 'Suspended' || state === 'Discharging' ? 'Charging' : state;
 }
 
-export async function pushStationMessageSlot(
-  stationOcppId: string,
+/**
+ * How a station answered a station message command. The state pipeline records
+ * a slot in `station_message_pushes` only for `accepted` and `unsupported`.
+ *
+ * - `accepted`: SetDisplayMessage or DataTransfer `Accepted`; ClearDisplayMessage
+ *   `Accepted` or `Unknown` (the station holds no message with that id).
+ * - `unsupported`: an OCPP 1.6 station without the vendor extension answered
+ *   `UnknownVendorId` or `UnknownMessageId`, a lasting answer; or nothing to send
+ *   (a 1.6 station and a slot other than Idle).
+ * - `offline`: the station is not connected; nothing was sent or queued. The
+ *   boot of its next connection sends every slot again.
+ * - `failed`: any other status (Rejected, NotSupportedState, ...), a CallError,
+ *   no answer in time, or the connection closed while the CALL was out.
+ */
+export type SlotDelivery = 'accepted' | 'unsupported' | 'offline' | 'failed';
+
+/**
+ * Delays of the retries after a failed delivery while the station stays
+ * connected: 30 s, 2 min, 10 min. Then the slot waits for the next trigger (a
+ * status change, a boot, a configuration change, the charging cron tick).
+ */
+export const STATION_MESSAGE_RETRY_DELAYS_MS: readonly number[] = [30_000, 120_000, 600_000];
+
+/** What a render tells its job: whether a failed delivery should be retried. */
+export interface StationRenderOutcome {
+  retry: boolean;
+}
+
+/**
+ * A render retries when a delivery failed and no slot found the station
+ * offline (an offline station gets every slot again at its next boot).
+ */
+function renderOutcome(deliveries: readonly SlotDelivery[]): StationRenderOutcome {
+  return { retry: deliveries.includes('failed') && !deliveries.includes('offline') };
+}
+
+const NO_RETRY: StationRenderOutcome = { retry: false };
+
+interface SlotCommand {
+  action: 'SetDisplayMessage' | 'DataTransfer';
+  payload: Record<string, unknown>;
+  version: string;
+}
+
+/** The command that puts `content` in `slot`, null when the protocol has none. */
+function slotCommand(
   ocppProtocol: string | null,
   slot: number,
   state: DispatchState,
   content: string,
-): Promise<void> {
-  const pubsub = getPubSub();
-
+): SlotCommand | null {
   if (isOcpp2x(ocppProtocol)) {
-    await publishOcppCommand(pubsub, {
-      stationId: stationOcppId,
+    return {
       action: 'SetDisplayMessage',
       payload: {
         message: {
@@ -134,13 +176,10 @@ export async function pushStationMessageSlot(
         },
       },
       version: ocppProtocol,
-    });
-    return;
+    };
   }
-
   if (slot === STATION_MESSAGE_SLOT_IDLE) {
-    await publishOcppCommand(pubsub, {
-      stationId: stationOcppId,
+    return {
       action: 'DataTransfer',
       payload: {
         vendorId: 'com.evtivity',
@@ -148,8 +187,25 @@ export async function pushStationMessageSlot(
         data: JSON.stringify({ pricing: content }),
       },
       version: 'ocpp1.6',
-    });
+    };
   }
+  return null;
+}
+
+/**
+ * Publishes a slot without waiting for the station (maintenance screens). The
+ * state pipeline uses deliverStationMessageSlot, which waits for the answer.
+ */
+export async function pushStationMessageSlot(
+  stationOcppId: string,
+  ocppProtocol: string | null,
+  slot: number,
+  state: DispatchState,
+  content: string,
+): Promise<void> {
+  const command = slotCommand(ocppProtocol, slot, state, content);
+  if (command == null) return;
+  await publishOcppCommand(getPubSub(), { stationId: stationOcppId, ...command });
 }
 
 export async function clearStationMessageSlot(
@@ -165,6 +221,103 @@ export async function clearStationMessageSlot(
     payload: { id: slot },
     version: ocppProtocol,
   });
+}
+
+function deliveryOf(
+  result: CommandResult,
+  accepted: readonly string[],
+  lasting: readonly string[] = [],
+): SlotDelivery {
+  if (result.offline === true || result.queued === true) return 'offline';
+  const status = result.response?.['status'];
+  if (result.error == null && typeof status === 'string') {
+    if (accepted.includes(status)) return 'accepted';
+    if (lasting.includes(status)) return 'unsupported';
+  }
+  return 'failed';
+}
+
+/**
+ * Sends a slot and waits for the station's answer. Never queued for an
+ * offline station: its next boot sends every slot again.
+ */
+export async function deliverStationMessageSlot(
+  stationOcppId: string,
+  ocppProtocol: string | null,
+  slot: number,
+  state: DispatchState,
+  content: string,
+): Promise<SlotDelivery> {
+  const command = slotCommand(ocppProtocol, slot, state, content);
+  if (command == null) return 'unsupported';
+  const result = await sendOcppCommandAndWait(
+    stationOcppId,
+    command.action,
+    command.payload,
+    command.version,
+    { noQueue: true },
+  );
+  return command.action === 'DataTransfer'
+    ? deliveryOf(result, ['Accepted'], ['UnknownVendorId', 'UnknownMessageId'])
+    : deliveryOf(result, ['Accepted']);
+}
+
+/** Clears a slot and waits for the station's answer (OCPP 2.x only). */
+export async function deliverStationMessageClear(
+  stationOcppId: string,
+  ocppProtocol: string | null,
+  slot: number,
+): Promise<SlotDelivery> {
+  if (!isOcpp2x(ocppProtocol)) return 'unsupported';
+  const result = await sendOcppCommandAndWait(
+    stationOcppId,
+    'ClearDisplayMessage',
+    { id: slot },
+    ocppProtocol,
+    { noQueue: true },
+  );
+  return deliveryOf(result, ['Accepted', 'Unknown']);
+}
+
+// The only writes of station_message_pushes. A row says the station holds
+// that content in that slot: written on an accepted (or lasting unsupported)
+// delivery, removed on an accepted clear and at boot.
+
+async function recordSlotPush(
+  internalStationId: string,
+  slot: number,
+  templateState: StationMessageState,
+  contentHash: string,
+): Promise<void> {
+  await db
+    .insert(stationMessagePushes)
+    .values({
+      stationId: internalStationId,
+      state: templateState,
+      ocppMessageId: slot,
+      contentHash,
+    })
+    .onConflictDoUpdate({
+      target: [stationMessagePushes.stationId, stationMessagePushes.ocppMessageId],
+      set: { state: templateState, contentHash, pushedAt: new Date() },
+    });
+}
+
+async function forgetSlotPush(internalStationId: string, slot: number): Promise<void> {
+  await db
+    .delete(stationMessagePushes)
+    .where(
+      and(
+        eq(stationMessagePushes.stationId, internalStationId),
+        eq(stationMessagePushes.ocppMessageId, slot),
+      ),
+    );
+}
+
+async function forgetStationPushes(internalStationId: string): Promise<void> {
+  await db
+    .delete(stationMessagePushes)
+    .where(eq(stationMessagePushes.stationId, internalStationId));
 }
 
 function sha256Hex(value: string): string {
@@ -216,6 +369,10 @@ async function getStationSiteLanguage(internalStationId: string): Promise<string
   return row?.language ?? null;
 }
 
+/**
+ * Sends a slot unless the station already holds this content, and records it
+ * once the station accepts it. Null when nothing was sent (empty or unchanged).
+ */
 async function dispatchAndUpsert(
   internalStationId: string,
   stationOcppId: string,
@@ -225,8 +382,8 @@ async function dispatchAndUpsert(
   templateState: StationMessageState,
   rendered: string,
   log: ServiceLogger,
-): Promise<void> {
-  if (rendered.length === 0) return;
+): Promise<SlotDelivery | null> {
+  if (rendered.length === 0) return null;
 
   // The hash is of what the station gets (2.0.1 content is cut to its limit).
   const content = stationMessageContentFor(ocppProtocol, rendered);
@@ -243,29 +400,29 @@ async function dispatchAndUpsert(
     );
 
   if (existing != null && existing.contentHash === contentHash) {
-    return;
+    return null;
   }
 
-  await pushStationMessageSlot(stationOcppId, ocppProtocol, slot, state, content);
-
-  await db
-    .insert(stationMessagePushes)
-    .values({
-      stationId: internalStationId,
-      state: templateState,
-      ocppMessageId: slot,
-      contentHash,
-    })
-    .onConflictDoUpdate({
-      target: [stationMessagePushes.stationId, stationMessagePushes.ocppMessageId],
-      set: {
-        state: templateState,
-        contentHash,
-        pushedAt: new Date(),
-      },
-    });
-
-  log.debug({ stationId: stationOcppId, slot, templateState }, 'Station message dispatched');
+  const delivery = await deliverStationMessageSlot(
+    stationOcppId,
+    ocppProtocol,
+    slot,
+    state,
+    content,
+  );
+  if (delivery === 'accepted' || delivery === 'unsupported') {
+    await recordSlotPush(internalStationId, slot, templateState, contentHash);
+    log.debug(
+      { stationId: stationOcppId, slot, templateState, delivery },
+      'Station message dispatched',
+    );
+  } else {
+    log.info(
+      { stationId: stationOcppId, slot, templateState, delivery },
+      'Station message not delivered',
+    );
+  }
+  return delivery;
 }
 
 interface IdleResolution {
@@ -343,18 +500,24 @@ async function resolveIdleState(
   return { state: 'available' };
 }
 
+/**
+ * Renders and sends the Idle, Faulted and Unavailable screens of a station.
+ * `afterBoot` first forgets every slot the station held (it may have lost its
+ * display messages when it restarted), so all of them are sent again.
+ */
 export async function pushAllStationMessages(
   stationOcppId: string,
   internalStationId: string,
   ocppProtocol: string | null,
   log: ServiceLogger,
-): Promise<void> {
+  options: { afterBoot?: boolean } = {},
+): Promise<StationRenderOutcome> {
   // OCPP 1.6 has no SetDisplayMessage: it gets the Idle screen only, through
-  // the vendor DataTransfer in pushStationMessageSlot.
-  if (!isOcpp2x(ocppProtocol) && ocppProtocol !== 'ocpp1.6') return;
+  // the vendor DataTransfer in deliverStationMessageSlot.
+  if (!isOcpp2x(ocppProtocol) && ocppProtocol !== 'ocpp1.6') return NO_RETRY;
 
   const enabled = await isStationMessageEnabled();
-  if (!enabled) return;
+  if (!enabled) return NO_RETRY;
 
   const [station] = await db
     .select({
@@ -366,7 +529,9 @@ export async function pushAllStationMessages(
     .where(eq(chargingStations.id, internalStationId))
     .limit(1);
 
-  if (station == null) return;
+  if (station == null) return NO_RETRY;
+
+  if (options.afterBoot === true) await forgetStationPushes(internalStationId);
 
   const language = await resolveDisplayLanguage(station.siteLanguage);
   const [
@@ -415,47 +580,60 @@ export async function pushAllStationMessages(
     idleCtx.reservationExpiresAt = idle.reservationExpiresAt;
   }
 
+  const deliveries: SlotDelivery[] = [];
+  const note = (delivery: SlotDelivery | null): void => {
+    if (delivery != null) deliveries.push(delivery);
+  };
   try {
     const idleContent = await renderStationMessage(idle.state, idleCtx, language);
-    await dispatchAndUpsert(
-      internalStationId,
-      stationOcppId,
-      ocppProtocol,
-      STATION_MESSAGE_SLOT_IDLE,
-      'Idle',
-      idle.state,
-      idleContent,
-      log,
+    note(
+      await dispatchAndUpsert(
+        internalStationId,
+        stationOcppId,
+        ocppProtocol,
+        STATION_MESSAGE_SLOT_IDLE,
+        'Idle',
+        idle.state,
+        idleContent,
+        log,
+      ),
     );
 
-    if (!isOcpp2x(ocppProtocol)) return;
+    if (!isOcpp2x(ocppProtocol)) return renderOutcome(deliveries);
 
     const faultedContent = await renderStationMessage('faulted', baseCtx, language);
-    await dispatchAndUpsert(
-      internalStationId,
-      stationOcppId,
-      ocppProtocol,
-      STATION_MESSAGE_SLOT_FAULTED,
-      'Faulted',
-      'faulted',
-      faultedContent,
-      log,
+    note(
+      await dispatchAndUpsert(
+        internalStationId,
+        stationOcppId,
+        ocppProtocol,
+        STATION_MESSAGE_SLOT_FAULTED,
+        'Faulted',
+        'faulted',
+        faultedContent,
+        log,
+      ),
     );
 
     const unavailableContent = await renderStationMessage('unavailable', baseCtx, language);
-    await dispatchAndUpsert(
-      internalStationId,
-      stationOcppId,
-      ocppProtocol,
-      STATION_MESSAGE_SLOT_UNAVAILABLE,
-      'Unavailable',
-      'unavailable',
-      unavailableContent,
-      log,
+    note(
+      await dispatchAndUpsert(
+        internalStationId,
+        stationOcppId,
+        ocppProtocol,
+        STATION_MESSAGE_SLOT_UNAVAILABLE,
+        'Unavailable',
+        'unavailable',
+        unavailableContent,
+        log,
+      ),
     );
   } catch (err: unknown) {
     log.warn({ stationId: stationOcppId, error: err }, 'Failed to push station messages');
+    // A slot whose record could not be written is sent again.
+    deliveries.push('failed');
   }
+  return renderOutcome(deliveries);
 }
 
 // Renders for one station run one at a time. Two events close together (a
@@ -571,11 +749,11 @@ export async function pushTransactionMessage(
   ocppProtocol: string | null,
   sessionRow: TransactionSessionRow,
   log: ServiceLogger,
-): Promise<void> {
-  if (!isOcpp2x(ocppProtocol)) return;
+): Promise<StationRenderOutcome> {
+  if (!isOcpp2x(ocppProtocol)) return NO_RETRY;
 
   const enabled = await isStationMessageEnabled();
-  if (!enabled) return;
+  if (!enabled) return NO_RETRY;
 
   const mapping = mapChargingState(sessionRow.chargingState);
 
@@ -605,30 +783,19 @@ export async function pushTransactionMessage(
     existingBySlot.set(row.ocppMessageId, row.contentHash);
   }
 
+  const deliveries: SlotDelivery[] = [];
+
   if (mapping == null) {
     // Idle / EVConnected / null -- no active transaction message; clear any
     // tracked transaction slots so the station falls back to slot 9000.
     for (const slot of transactionSlots) {
       if (existingBySlot.has(slot)) {
-        try {
-          await clearStationMessageSlot(stationOcppId, ocppProtocol, slot);
-          await db
-            .delete(stationMessagePushes)
-            .where(
-              and(
-                eq(stationMessagePushes.stationId, internalStationId),
-                eq(stationMessagePushes.ocppMessageId, slot),
-              ),
-            );
-        } catch (err: unknown) {
-          log.warn(
-            { stationId: stationOcppId, slot, error: err },
-            'Failed to clear stale transaction message slot',
-          );
-        }
+        deliveries.push(
+          await clearTrackedSlot(internalStationId, stationOcppId, ocppProtocol, slot, log),
+        );
       }
     }
-    return;
+    return renderOutcome(deliveries);
   }
 
   const energyWh = sessionRow.energyDeliveredWh != null ? Number(sessionRow.energyDeliveredWh) : 0;
@@ -692,51 +859,43 @@ export async function pushTransactionMessage(
       { stationId: stationOcppId, templateState: mapping.templateState, error: err },
       'Failed to render transaction station message',
     );
-    return;
+    return NO_RETRY;
   }
 
-  if (rendered.length === 0) return;
+  if (rendered.length === 0) return NO_RETRY;
   // The hash is of what the station gets (2.0.1 content is cut to its limit).
   const content = stationMessageContentFor(ocppProtocol, rendered);
   const contentHash = sha256Hex(content);
 
   if (existingBySlot.get(mapping.slot) !== contentHash) {
     try {
-      await pushStationMessageSlot(
+      const delivery = await deliverStationMessageSlot(
         stationOcppId,
         ocppProtocol,
         mapping.slot,
         mapping.dispatchState,
         content,
       );
-
-      await db
-        .insert(stationMessagePushes)
-        .values({
-          stationId: internalStationId,
-          state: mapping.templateState,
-          ocppMessageId: mapping.slot,
-          contentHash,
-        })
-        .onConflictDoUpdate({
-          target: [stationMessagePushes.stationId, stationMessagePushes.ocppMessageId],
-          set: {
-            state: mapping.templateState,
-            contentHash,
-            pushedAt: new Date(),
+      deliveries.push(delivery);
+      if (delivery === 'accepted') {
+        await recordSlotPush(internalStationId, mapping.slot, mapping.templateState, contentHash);
+        log.debug(
+          {
+            stationId: stationOcppId,
+            slot: mapping.slot,
+            templateState: mapping.templateState,
+            transactionId: sessionRow.transactionId,
           },
-        });
-
-      log.debug(
-        {
-          stationId: stationOcppId,
-          slot: mapping.slot,
-          templateState: mapping.templateState,
-          transactionId: sessionRow.transactionId,
-        },
-        'Transaction station message dispatched',
-      );
+          'Transaction station message dispatched',
+        );
+      } else {
+        log.info(
+          { stationId: stationOcppId, slot: mapping.slot, delivery },
+          'Transaction station message not delivered',
+        );
+      }
     } catch (err: unknown) {
+      deliveries.push('failed');
       log.warn(
         { stationId: stationOcppId, slot: mapping.slot, error: err },
         'Failed to dispatch transaction station message',
@@ -750,22 +909,39 @@ export async function pushTransactionMessage(
   for (const slot of transactionSlots) {
     if (slot === mapping.slot) continue;
     if (!existingBySlot.has(slot)) continue;
-    try {
-      await clearStationMessageSlot(stationOcppId, ocppProtocol, slot);
-      await db
-        .delete(stationMessagePushes)
-        .where(
-          and(
-            eq(stationMessagePushes.stationId, internalStationId),
-            eq(stationMessagePushes.ocppMessageId, slot),
-          ),
-        );
-    } catch (err: unknown) {
-      log.warn(
-        { stationId: stationOcppId, slot, error: err },
-        'Failed to clear stale transaction message slot',
-      );
+    deliveries.push(
+      await clearTrackedSlot(internalStationId, stationOcppId, ocppProtocol, slot, log),
+    );
+  }
+  return renderOutcome(deliveries);
+}
+
+/**
+ * Clears a recorded slot on the station and forgets the record once the
+ * station confirms. A failed clear keeps the record, so the next trigger
+ * clears it again.
+ */
+async function clearTrackedSlot(
+  internalStationId: string,
+  stationOcppId: string,
+  ocppProtocol: string,
+  slot: number,
+  log: ServiceLogger,
+): Promise<SlotDelivery> {
+  try {
+    const delivery = await deliverStationMessageClear(stationOcppId, ocppProtocol, slot);
+    if (delivery === 'accepted') {
+      await forgetSlotPush(internalStationId, slot);
+    } else {
+      log.info({ stationId: stationOcppId, slot, delivery }, 'Station message slot not cleared');
     }
+    return delivery;
+  } catch (err: unknown) {
+    log.warn(
+      { stationId: stationOcppId, slot, error: err },
+      'Failed to clear transaction message slot',
+    );
+    return 'failed';
   }
 }
 
@@ -774,8 +950,8 @@ export async function clearAllTransactionMessages(
   stationOcppId: string,
   ocppProtocol: string | null,
   log: ServiceLogger,
-): Promise<void> {
-  if (!isOcpp2x(ocppProtocol)) return;
+): Promise<StationRenderOutcome> {
+  if (!isOcpp2x(ocppProtocol)) return NO_RETRY;
 
   const transactionSlots = [
     STATION_MESSAGE_SLOT_CHARGING,
@@ -793,24 +969,19 @@ export async function clearAllTransactionMessages(
       ),
     );
 
+  const deliveries: SlotDelivery[] = [];
   for (const row of existingPushes) {
-    try {
-      await clearStationMessageSlot(stationOcppId, ocppProtocol, row.ocppMessageId);
-      await db
-        .delete(stationMessagePushes)
-        .where(
-          and(
-            eq(stationMessagePushes.stationId, internalStationId),
-            eq(stationMessagePushes.ocppMessageId, row.ocppMessageId),
-          ),
-        );
-    } catch (err: unknown) {
-      log.warn(
-        { stationId: stationOcppId, slot: row.ocppMessageId, error: err },
-        'Failed to clear transaction message slot on session end',
-      );
-    }
+    deliveries.push(
+      await clearTrackedSlot(
+        internalStationId,
+        stationOcppId,
+        ocppProtocol,
+        row.ocppMessageId,
+        log,
+      ),
+    );
   }
+  return renderOutcome(deliveries);
 }
 
 export async function loadTransactionSessionById(
@@ -869,6 +1040,10 @@ export interface StationRefreshJob {
   stationOcppId: string;
   internalStationId: string;
   ocppProtocol: string;
+  /** The station booted: forget its recorded slots and send every one again. */
+  afterBoot?: boolean;
+  /** Retry number after a failed delivery (1 to STATION_MESSAGE_RETRY_DELAYS_MS.length). */
+  retry?: number;
 }
 
 export interface StationTransactionJob {
@@ -878,6 +1053,8 @@ export interface StationTransactionJob {
   ocppProtocol: string;
   eventType: 'started' | 'updated' | 'ended';
   chargingState?: string | null;
+  /** Retry number after a failed delivery (1 to STATION_MESSAGE_RETRY_DELAYS_MS.length). */
+  retry?: number;
 }
 
 /** Deduplication id of a repush scope ('.' separated: BullMQ ids reject ':'). */
@@ -903,10 +1080,14 @@ async function addStationMessageJob(name: string, data: object, opts: JobsOption
  * the job cannot be added; callers are fail-open.
  */
 export async function enqueueStationRefresh(job: StationRefreshJob): Promise<void> {
+  // A boot render has its own id: a status refresh in the same window must
+  // not replace it and drop the afterBoot flag.
+  const id =
+    job.afterBoot === true ? `smf.boot.${job.internalStationId}` : `smf.${job.internalStationId}`;
   await addStationMessageJob(
     STATION_MESSAGE_JOBS.REFRESH,
     job,
-    debounced(`smf.${job.internalStationId}`, STATION_MESSAGE_EVENT_DEBOUNCE_MS),
+    debounced(id, STATION_MESSAGE_EVENT_DEBOUNCE_MS),
   );
 }
 
@@ -924,15 +1105,77 @@ export async function enqueueStationTransaction(job: StationTransactionJob): Pro
   );
 }
 
-/** Re-renders the Idle, Faulted and Unavailable screens of one station. */
+/**
+ * Queues the retry of a render whose delivery failed, after the delay of the
+ * next retry number (STATION_MESSAGE_RETRY_DELAYS_MS). After the last one the
+ * slot waits for the next trigger. A retry has its own dedup id, so it never
+ * delays an event render; a newer failure replaces a pending retry.
+ */
+async function retryFailedDelivery(
+  name: string,
+  dedupId: string,
+  data: StationRefreshJob | StationTransactionJob,
+  outcome: StationRenderOutcome,
+  log: ServiceLogger,
+): Promise<void> {
+  if (!outcome.retry) return;
+  const done = data.retry ?? 0;
+  const delay = STATION_MESSAGE_RETRY_DELAYS_MS[done];
+  if (delay == null) {
+    log.warn(
+      { stationId: data.stationOcppId, retries: done },
+      'Station message delivery failed after its retries; waiting for the next trigger',
+    );
+    return;
+  }
+  try {
+    await addStationMessageJob(name, { ...data, retry: done + 1 }, debounced(dedupId, delay));
+  } catch (err: unknown) {
+    log.warn({ stationId: data.stationOcppId, error: err }, 'Station message retry not queued');
+  }
+}
+
+/** Queues the retry of a station refresh (never with afterBoot: the slots are forgotten already). */
+async function retryStationRefresh(
+  job: StationRefreshJob,
+  outcome: StationRenderOutcome,
+  log: ServiceLogger,
+): Promise<void> {
+  const data: StationRefreshJob = {
+    stationOcppId: job.stationOcppId,
+    internalStationId: job.internalStationId,
+    ocppProtocol: job.ocppProtocol,
+    ...(job.retry != null ? { retry: job.retry } : {}),
+  };
+  await retryFailedDelivery(
+    STATION_MESSAGE_JOBS.REFRESH,
+    `smf.retry.${job.internalStationId}`,
+    data,
+    outcome,
+    log,
+  );
+}
+
+/**
+ * Re-renders the Idle, Faulted and Unavailable screens of one station, all of
+ * them after a boot. A failed delivery queues a retry.
+ */
 export async function runStationRefresh(
   job: StationRefreshJob,
   log: ServiceLogger,
   render: StationRenderRunner = runStationRender,
 ): Promise<void> {
-  await render(job.internalStationId, () =>
-    pushAllStationMessages(job.stationOcppId, job.internalStationId, job.ocppProtocol, log),
-  );
+  let outcome: StationRenderOutcome = NO_RETRY;
+  await render(job.internalStationId, async () => {
+    outcome = await pushAllStationMessages(
+      job.stationOcppId,
+      job.internalStationId,
+      job.ocppProtocol,
+      log,
+      { afterBoot: job.afterBoot === true },
+    );
+  });
+  await retryStationRefresh(job, outcome, log);
 }
 
 /**
@@ -946,24 +1189,48 @@ export async function runStationTransaction(
   render: StationRenderRunner = runStationRender,
 ): Promise<void> {
   const { sessionId, internalStationId, stationOcppId, ocppProtocol } = job;
+  let outcome: StationRenderOutcome = NO_RETRY;
   await render(internalStationId, async () => {
     if (job.eventType === 'ended') {
-      await clearAllTransactionMessages(internalStationId, stationOcppId, ocppProtocol, log);
+      outcome = await clearAllTransactionMessages(
+        internalStationId,
+        stationOcppId,
+        ocppProtocol,
+        log,
+      );
       return;
     }
 
     const sessionRow = await loadTransactionSessionById(sessionId);
     if (sessionRow == null) return;
     if (sessionRow.status != null && sessionRow.status !== 'active') {
-      await clearAllTransactionMessages(internalStationId, stationOcppId, ocppProtocol, log);
+      outcome = await clearAllTransactionMessages(
+        internalStationId,
+        stationOcppId,
+        ocppProtocol,
+        log,
+      );
       return;
     }
 
     // Without a chargingState in the event, keep the last state the station reported.
     if (job.chargingState != null) sessionRow.chargingState = job.chargingState;
 
-    await pushTransactionMessage(internalStationId, stationOcppId, ocppProtocol, sessionRow, log);
+    outcome = await pushTransactionMessage(
+      internalStationId,
+      stationOcppId,
+      ocppProtocol,
+      sessionRow,
+      log,
+    );
   });
+  await retryFailedDelivery(
+    STATION_MESSAGE_JOBS.TRANSACTION,
+    `smt.retry.${sessionId}`,
+    job,
+    outcome,
+    log,
+  );
 }
 
 /**
@@ -1011,9 +1278,26 @@ export async function pushAllMessagesToAllStations(
   let pushed = 0;
   for (const station of onlineStations) {
     try {
-      await render(station.id, () =>
-        pushAllStationMessages(station.stationOcppId, station.id, station.ocppProtocol, log),
-      );
+      let outcome: StationRenderOutcome = NO_RETRY;
+      await render(station.id, async () => {
+        outcome = await pushAllStationMessages(
+          station.stationOcppId,
+          station.id,
+          station.ocppProtocol,
+          log,
+        );
+      });
+      if (station.ocppProtocol != null) {
+        await retryStationRefresh(
+          {
+            stationOcppId: station.stationOcppId,
+            internalStationId: station.id,
+            ocppProtocol: station.ocppProtocol,
+          },
+          outcome,
+          log,
+        );
+      }
       pushed++;
     } catch (err: unknown) {
       log.warn(

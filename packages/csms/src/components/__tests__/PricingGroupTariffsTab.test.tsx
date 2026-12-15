@@ -18,7 +18,13 @@ vi.mock('react-i18next', () => ({
 }));
 
 const access = vi.hoisted(() => ({ canWrite: true }));
-vi.mock('@/lib/auth', () => ({ useHasCompanyWidePermission: () => access.canWrite }));
+vi.mock('@/lib/auth', async () => {
+  const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
+  return {
+    useHasCompanyWidePermission: () => access.canWrite,
+    useAuth: mockUseAuth({ useHasPermission: () => access.canWrite }),
+  };
+});
 
 vi.mock('@/lib/api', () => ({
   api: {

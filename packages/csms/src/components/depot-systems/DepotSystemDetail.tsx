@@ -193,16 +193,20 @@ function ConnectionCard({
           offDescription={t('depotSystems.enabledOff')}
           checked={system.isEnabled}
           disabled={!canWrite || toggle.isPending}
-          onCheckedChange={() => {
-            if (system.isEnabled) {
-              toggle.mutate({ isEnabled: false });
-            } else {
-              // Turning it on takes the fresh proof.
-              toggle.reset();
-              proof.reset();
-              setEnableOpen(true);
-            }
-          }}
+          onCheckedChange={
+            canWrite
+              ? () => {
+                  if (system.isEnabled) {
+                    toggle.mutate({ isEnabled: false });
+                  } else {
+                    // Turning it on takes the fresh proof.
+                    toggle.reset();
+                    proof.reset();
+                    setEnableOpen(true);
+                  }
+                }
+              : undefined
+          }
         />
         {system.locked && <FieldError>{t('depotSystems.lockedHelp')}</FieldError>}
         <DescriptionList layout="grid" columns={3}>
@@ -322,7 +326,11 @@ function SettingsCard({
                 <p className="text-sm text-muted-foreground">{t('settings.unsavedChanges')}</p>
               )}
               {save.isSuccess && !dirty && <SavedMessage />}
-              <SaveButton isPending={save.isPending} disabled={!dirty || save.isPending} />
+              <SaveButton
+                access={canWrite}
+                isPending={save.isPending}
+                disabled={!dirty || save.isPending}
+              />
             </div>
           )}
           {save.isError && <SaveError error={save.error} />}
@@ -406,6 +414,7 @@ function SignInCard({
             {t('depotSystems.replacePassword')}
           </Button>
           <RemoveButton
+            access="settings.integrations:write"
             label={t('depotSystems.delete')}
             onClick={() => {
               open('delete');

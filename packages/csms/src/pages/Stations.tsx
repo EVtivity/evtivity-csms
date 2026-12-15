@@ -80,6 +80,7 @@ export function Stations(): React.JSX.Element {
         subtitle={t('stations.subtitle')}
         actions={
           <CreateButton
+            access="stations:write"
             label={t('stations.addStation')}
             onClick={() => {
               void navigate('/stations/new');

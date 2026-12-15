@@ -312,6 +312,7 @@ function SimCard({
   const na = t('common.na');
   const resetButton = (disabled: boolean): React.JSX.Element => (
     <ResetButton
+      access="stations:write"
       label={t('stations.sim.resetNetwork')}
       disabled={disabled}
       onClick={() => {
@@ -334,6 +335,7 @@ function SimCard({
         <>
           {attachment != null && !confirmed && canWrite && allSites && (
             <VerifyButton
+              access="stations:write"
               label={t('stations.sim.confirmSim')}
               onClick={() => {
                 setConfirmOpen(true);
@@ -353,6 +355,7 @@ function SimCard({
             ))}
           {canWrite && attachment != null && (
             <DetachButton
+              access="stations:write"
               label={t('stations.sim.detachSim')}
               onClick={() => {
                 setDetachOpen(true);

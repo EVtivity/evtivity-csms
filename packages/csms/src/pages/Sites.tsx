@@ -242,6 +242,7 @@ export function Sites(): React.JSX.Element {
             )}
             {canWrite && (
               <ImportButton
+                access="sites:write"
                 label={t('sites.importCsv')}
                 pending={importMutation.isPending}
                 onClick={() => {
@@ -260,6 +261,7 @@ export function Sites(): React.JSX.Element {
             />
             {hasAllSiteAccess && canWrite && (
               <CreateButton
+                access="sites:write"
                 label={t('sites.addSite')}
                 onClick={() => {
                   void navigate('/sites/new');

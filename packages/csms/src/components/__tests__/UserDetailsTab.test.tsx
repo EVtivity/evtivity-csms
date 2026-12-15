@@ -15,7 +15,7 @@ vi.mock('@/lib/auth', () => ({
   useAuth: (select: (s: Record<string, unknown>) => unknown) =>
     select({
       user: { id: 'usr_me' },
-      permissions: ['sites:read', 'fleets:read', 'users:read'],
+      permissions: ['sites:read', 'fleets:read', 'users:read', 'users:write'],
       hasAllSiteAccess: true,
       accessScope: 'sites',
       fleetIds: [],

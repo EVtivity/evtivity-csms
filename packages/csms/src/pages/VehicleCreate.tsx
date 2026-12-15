@@ -290,6 +290,7 @@ export function VehicleCreate(): React.JSX.Element {
                 }}
               />
               <CreateButton
+                access="drivers:write"
                 label={t('common.create')}
                 type="submit"
                 disabled={createMutation.isPending}

@@ -27,6 +27,7 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { isDataPlan } from '@evtivity/lib/station-data-plan';
+import { configTemplateManageable } from '@/lib/config-template-access';
 import { api } from '@/lib/api';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import { useHasAllSiteAccess } from '@/lib/auth';
@@ -227,13 +228,7 @@ export function ConfigTemplateDetailsTab({ template }: Props): React.JSX.Element
   // A template bound to a station targets that station only: its target
   // filter is not editable (the API refuses it).
   const isStationTemplate = template.stationId != null;
-  // A template without a site or station targets every site: only all-site
-  // users manage it (the API answers others 404).
-  const canManageTemplate =
-    hasAllSiteAccess ||
-    isStationTemplate ||
-    template.targetFilter?.siteId != null ||
-    template.targetFilter?.stationId != null;
+  const canManageTemplate = configTemplateManageable(template, hasAllSiteAccess);
 
   return (
     <>
@@ -242,10 +237,15 @@ export function ConfigTemplateDetailsTab({ template }: Props): React.JSX.Element
         actions={
           <div className="flex flex-wrap gap-2 *:grow sm:*:grow-0">
             {!editing && canManageTemplate && (
-              <EditButton label={t('common.edit')} onClick={startEdit} />
+              <EditButton
+                access="settings.stationConfig:write"
+                label={t('common.edit')}
+                onClick={startEdit}
+              />
             )}
             {!editing && canManageTemplate && (
               <DuplicateButton
+                access="settings.stationConfig:write"
                 label={t('common.duplicate')}
                 disabled={duplicateMutation.isPending}
                 onClick={() => {
@@ -255,6 +255,7 @@ export function ConfigTemplateDetailsTab({ template }: Props): React.JSX.Element
             )}
             {!editing && canManageTemplate && (
               <PushButton
+                access="settings.stationConfig:write"
                 label={t('configTemplates.pushConfig')}
                 disabled={variables.length === 0 || (matchingOnline?.total ?? 0) === 0}
                 onClick={() => {
@@ -264,6 +265,7 @@ export function ConfigTemplateDetailsTab({ template }: Props): React.JSX.Element
             )}
             {!editing && canManageTemplate && (
               <RemoveButton
+                access="settings.stationConfig:write"
                 label={t('common.delete')}
                 onClick={() => {
                   setDeleteOpen(true);
@@ -344,6 +346,7 @@ export function ConfigTemplateDetailsTab({ template }: Props): React.JSX.Element
               <div className="flex items-center justify-between gap-2">
                 <Label className="whitespace-nowrap">{t('configTemplates.variables')}</Label>
                 <CreateButton
+                  access="local"
                   label={t('configTemplates.addVariable')}
                   variant="outline"
                   size="sm"
@@ -379,7 +382,10 @@ export function ConfigTemplateDetailsTab({ template }: Props): React.JSX.Element
                   setHasSubmitted(false);
                 }}
               />
-              <SaveButton isPending={updateMutation.isPending} />
+              <SaveButton
+                access="settings.stationConfig:write"
+                isPending={updateMutation.isPending}
+              />
             </div>
           </form>
         ) : (

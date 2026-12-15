@@ -18,6 +18,7 @@ import {
   parseSessionsAtOnceInput,
 } from '@/components/token/TokenSessionsAtOnceField';
 import { api, getApiErrorFieldDetails } from '@/lib/api';
+import { useHasPermission } from '@/lib/auth';
 import { useCreatedToast } from '@/components/saved-message';
 import { OCPP_ID_TOKEN_TYPES } from '@evtivity/lib/id-token-types';
 import { SaveError } from '@/components/ui/field-error';
@@ -31,6 +32,8 @@ interface Token {
 
 export function TokenCreate(): React.JSX.Element {
   const { t } = useTranslation();
+  // Linking the new card to a driver also needs drivers:write.
+  const canWriteDrivers = useHasPermission('drivers:write');
   const createdToast = useCreatedToast();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -129,11 +132,16 @@ export function TokenCreate(): React.JSX.Element {
                 ))}
               </Select>
             </FormField>
-            <FormField id="tokens-driver" label={t('tokens.driver')}>
+            <FormField
+              id="tokens-driver"
+              label={t('tokens.driver')}
+              help={canWriteDrivers ? undefined : t('tokens.driverNeedsDriversWrite')}
+            >
               <DriverCombobox
                 id="tokens-driver"
                 value={selectedDriver}
                 onSelect={setSelectedDriver}
+                disabled={!canWriteDrivers}
               />
             </FormField>
             <TokenFleetSelect id="fleetId" value={fleetId} onChange={setFleetId} />
@@ -151,6 +159,7 @@ export function TokenCreate(): React.JSX.Element {
                 }}
               />
               <CreateButton
+                access="tokens:write"
                 label={t('common.create')}
                 type="submit"
                 disabled={createMutation.isPending}

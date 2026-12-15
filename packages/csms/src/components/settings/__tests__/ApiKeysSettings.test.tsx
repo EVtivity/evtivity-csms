@@ -36,7 +36,7 @@ vi.mock('react-i18next', () => ({
 
 vi.mock('@/lib/auth', () => ({
   useAuth: (select: (s: { permissions: string[] }) => unknown) =>
-    select({ permissions: ['stations:read', 'stations:write'] }),
+    select({ permissions: ['stations:read', 'stations:write', 'settings.apiKeys:write'] }),
 }));
 
 vi.mock('@/components/PermissionEditor', () => ({

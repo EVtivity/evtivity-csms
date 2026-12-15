@@ -1228,6 +1228,17 @@ export function StationCommands({
 
     setValidationErrors({});
     setAdvancedOpen(true);
+    // Some payloads need a further permission (a certificate signing trigger, a Plug and
+    // Charge DataTransfer): refuse them here as the API would.
+    if (!canSend(advancedAction, parsed)) {
+      setAdvancedResult({
+        status: 'error',
+        stationId,
+        action: advancedAction,
+        error: t('errors.INSUFFICIENT_PERMISSIONS'),
+      });
+      return;
+    }
     setAdvancedResult(null);
     advancedMutation.mutate({ action: advancedAction, payload: parsed });
   }
@@ -1242,6 +1253,7 @@ export function StationCommands({
       : CSMS_ACTIONS;
   const quickActions = allQuickActions.filter(({ action }) => canSend(action));
   const csmsActions = allCsmsActions.filter((action) => canSend(action));
+  const canSendAdvanced = csmsActions.length > 0;
   const someCommandsHidden =
     quickActions.length < allQuickActions.length || csmsActions.length < allCsmsActions.length;
 
@@ -1265,101 +1277,103 @@ export function StationCommands({
         ))}
       </div>
 
-      <div className="space-y-3">
-        <SectionHeading title={t('commands.advancedCommand')} />
-        <FormField id="advanced-action-select" label={t('commands.action')}>
-          <Select
-            id="advanced-action-select"
-            value={advancedAction}
-            onChange={(e) => {
-              setAdvancedAction(e.target.value);
-              setSchemaFormValues({});
-              setValidationErrors({});
-              setAdvancedPayload('{}');
-              setRawMode(false);
-              setAdvancedResult(null);
-            }}
-          >
-            <option value="">{t('common.select')}</option>
-            {csmsActions.map((a) => (
-              <option key={a} value={a}>
-                {a}
-              </option>
-            ))}
-          </Select>
-        </FormField>
-        {advancedAction !== '' && (
-          <>
-            <div className="space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <Label className="whitespace-nowrap">{t('commands.payloadJson')}</Label>
-                {!schemaLoading && !schemaError && (
-                  <Button
-                    type="button"
-                    variant="link"
-                    size="inline"
-                    onClick={() => {
-                      if (rawMode) {
-                        syncJsonToForm();
-                      } else {
-                        syncFormToJson();
-                      }
-                      setValidationErrors({});
-                      setRawMode((prev) => !prev);
+      {canSendAdvanced && (
+        <div className="space-y-3">
+          <SectionHeading title={t('commands.advancedCommand')} />
+          <FormField id="advanced-action-select" label={t('commands.action')}>
+            <Select
+              id="advanced-action-select"
+              value={advancedAction}
+              onChange={(e) => {
+                setAdvancedAction(e.target.value);
+                setSchemaFormValues({});
+                setValidationErrors({});
+                setAdvancedPayload('{}');
+                setRawMode(false);
+                setAdvancedResult(null);
+              }}
+            >
+              <option value="">{t('common.select')}</option>
+              {csmsActions.map((a) => (
+                <option key={a} value={a}>
+                  {a}
+                </option>
+              ))}
+            </Select>
+          </FormField>
+          {advancedAction !== '' && (
+            <>
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <Label className="whitespace-nowrap">{t('commands.payloadJson')}</Label>
+                  {!schemaLoading && !schemaError && (
+                    <Button
+                      type="button"
+                      variant="link"
+                      size="inline"
+                      onClick={() => {
+                        if (rawMode) {
+                          syncJsonToForm();
+                        } else {
+                          syncFormToJson();
+                        }
+                        setValidationErrors({});
+                        setRawMode((prev) => !prev);
+                      }}
+                    >
+                      {rawMode ? t('commands.switchToForm') : t('commands.switchToJson')}
+                    </Button>
+                  )}
+                </div>
+                {schemaLoading ? (
+                  <LoadingLogo size="inline" />
+                ) : rawMode || schemaError ? (
+                  <Textarea
+                    value={advancedPayload}
+                    onChange={(e) => {
+                      setAdvancedPayload(e.target.value);
                     }}
-                  >
-                    {rawMode ? t('commands.switchToForm') : t('commands.switchToJson')}
-                  </Button>
+                    className="font-mono"
+                    rows={4}
+                  />
+                ) : (
+                  <SchemaForm
+                    fields={resolvedFields}
+                    values={schemaFormValues}
+                    errors={translateIssues(validationErrors)}
+                    onChange={(values) => {
+                      setSchemaFormValues(values);
+                      // Re-validate live once errors are showing so fixed
+                      // fields clear as the operator types.
+                      if (Object.keys(validationErrors).length > 0) {
+                        setValidationErrors(
+                          validatePayload(
+                            formValuesToPayload(values, resolvedFields),
+                            resolvedFields,
+                          ),
+                        );
+                      }
+                    }}
+                  />
                 )}
               </div>
-              {schemaLoading ? (
-                <LoadingLogo size="inline" />
-              ) : rawMode || schemaError ? (
-                <Textarea
-                  value={advancedPayload}
-                  onChange={(e) => {
-                    setAdvancedPayload(e.target.value);
-                  }}
-                  className="font-mono"
-                  rows={4}
-                />
-              ) : (
-                <SchemaForm
-                  fields={resolvedFields}
-                  values={schemaFormValues}
-                  errors={translateIssues(validationErrors)}
-                  onChange={(values) => {
-                    setSchemaFormValues(values);
-                    // Re-validate live once errors are showing so fixed
-                    // fields clear as the operator types.
-                    if (Object.keys(validationErrors).length > 0) {
-                      setValidationErrors(
-                        validatePayload(
-                          formValuesToPayload(values, resolvedFields),
-                          resolvedFields,
-                        ),
-                      );
-                    }
-                  }}
-                />
-              )}
-            </div>
-            <Button
-              size="sm"
-              onClick={() => {
-                advancedMutation.reset();
-                handleAdvancedSubmit();
-              }}
-              disabled={advancedMutation.isPending}
-              className="relative"
-            >
-              <ButtonPendingLabel pending={advancedMutation.isPending}>
-                {t('common.send')}
-              </ButtonPendingLabel>
-            </Button>
-          </>
-        )}
-      </div>
+              <Button
+                size="sm"
+                onClick={() => {
+                  advancedMutation.reset();
+                  handleAdvancedSubmit();
+                }}
+                disabled={advancedMutation.isPending}
+                className="relative"
+              >
+                <ButtonPendingLabel pending={advancedMutation.isPending}>
+                  {t('common.send')}
+                </ButtonPendingLabel>
+              </Button>
+            </>
+          )}
+        </div>
+      )}
 
       <Dialog
         open={activeAction != null}

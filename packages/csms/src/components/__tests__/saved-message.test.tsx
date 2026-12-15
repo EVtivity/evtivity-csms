@@ -13,6 +13,11 @@ import { CreateButton } from '../create-button';
 import { ButtonSpinner } from '../ui/button-spinner';
 import { ButtonPendingLabel } from '../ButtonPendingLabel';
 
+// The shared buttons read the viewer's permissions; these tests pass access="local".
+vi.mock('@/lib/auth', () => ({
+  useAuth: (select: (s: { permissions: string[] }) => unknown) => select({ permissions: [] }),
+}));
+
 function ToastProbe(): React.JSX.Element {
   const savedToast = useSavedToast();
   return (
@@ -64,7 +69,7 @@ describe('save feedback', () => {
   });
 
   it('disables a pending CreateButton and shows the ring over its label', () => {
-    render(<CreateButton label="payments.addCard" pending />);
+    render(<CreateButton access="local" label="payments.addCard" pending />);
     const button = screen.getByRole('button');
     expect((button as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByTestId('button-spinner')).toBeTruthy();

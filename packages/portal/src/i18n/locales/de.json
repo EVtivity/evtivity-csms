@@ -750,7 +750,7 @@
     "FLEET_BILLING_OLD_PODS_CONNECTED": "Ein Prozess einer älteren Version ist noch verbunden. Schließe das Upgrade ab und ändere dann die Abrechnung der Flotte.",
     "FLEET_BILLING_VERSION_CHECK_STALE": "Die Versionsprüfung des Workers ist in letzter Zeit nicht gelaufen, daher lässt sich das Upgrade nicht bestätigen. Prüfe, ob der Worker läuft, und ändere dann die Abrechnung der Flotte.",
     "FLEET_BILLING_CONTACT_REQUIRED": "Die Flotte benötigt mindestens einen Rechnungskontakt für die automatische Rechnungsstellung und den Rechnungsversand per E-Mail.",
-    "FLEET_INVOICE_PERIOD_EXISTS": "Für diesen Zeitraum besteht bereits eine Rechnung der Flotte. Storniere sie mit einer Stornorechnung, um den Zeitraum neu abzurechnen.",
+    "FLEET_INVOICE_PERIOD_EXISTS": "Für diesen Monat besteht bereits eine Rechnung.",
     "FLEET_INVOICE_NOTHING_TO_BILL": "Die Flotte hat für diesen Zeitraum keine noch nicht abgerechneten Ladevorgänge mit Kosten.",
     "FLEET_HAS_OPEN_BILLING": "Die Flotte hat Ladevorgänge, die auf ihre Rechnung abgerechnet werden, und kann nicht gelöscht werden. Schalte stattdessen die Abrechnung auf Rechnung aus.",
     "FLEET_HAS_RESERVATIONS": "Die Flotte hat Flottenreservierungen und kann nicht gelöscht werden. Reservierungen bleiben als Verlauf erhalten.",

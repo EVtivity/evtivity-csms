@@ -92,6 +92,7 @@ export function StationDataPlanCard({ station }: Props): React.JSX.Element {
               </Select>
             </FormField>
             <SaveButton
+              access="stations:write"
               type="button"
               isPending={saveMutation.isPending}
               disabled={choice === current || saveMutation.isPending}

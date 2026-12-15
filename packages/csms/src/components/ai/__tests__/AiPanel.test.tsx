@@ -22,10 +22,14 @@ vi.mock('@/lib/config', () => ({
   API_BASE_URL: '',
   PORTAL_BASE_URL: 'https://portal.example.com',
 }));
-vi.mock('@/lib/auth', () => ({
-  useHasPermission: (perm: string) => (perm.endsWith(':write') ? permissions.write : true),
-  useHasAllSiteAccess: () => true,
-}));
+vi.mock('@/lib/auth', async () => {
+  const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
+  const mocked = {
+    useHasPermission: (perm: string) => (perm.endsWith(':write') ? permissions.write : true),
+    useHasAllSiteAccess: () => true,
+  };
+  return { ...mocked, useAuth: mockUseAuth(mocked) };
+});
 vi.mock('@/hooks/use-feature-flags', () => ({
   useFeatureFlags: () => ({ flags: { fileStorageEnabled: storage.enabled } }),
 }));

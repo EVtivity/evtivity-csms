@@ -17,12 +17,16 @@ vi.mock('react-i18next', () => ({
 
 vi.mock('@/lib/api', () => ({ api: { put } }));
 
-vi.mock('@/lib/auth', () => ({
-  useHasCompanyWidePermission: () => canWrite.value,
-  // The invoice preview button: shown only with settings.invoiceTemplates:read.
-  useHasPermission: (perm: string) =>
-    perm === 'settings.invoiceTemplates:read' ? previewAllowed.value : false,
-}));
+vi.mock('@/lib/auth', async () => {
+  const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
+  const mocked = {
+    useHasCompanyWidePermission: () => canWrite.value,
+    // The invoice preview button: shown only with settings.invoiceTemplates:read.
+    useHasPermission: (perm: string) =>
+      perm === 'settings.invoiceTemplates:read' ? previewAllowed.value : false,
+  };
+  return { ...mocked, useAuth: mockUseAuth(mocked) };
+});
 
 vi.mock('@/components/ui/toast', () => ({ useToast: () => ({ toast: vi.fn() }) }));
 
@@ -94,11 +98,12 @@ describe('PdfBrandingSettings', () => {
     expect(screen.getByText('settings.pdfFooterInvalid')).toBeTruthy();
   });
 
-  it('disables every control without settings write access', () => {
+  it('disables or hides every control without settings write access', () => {
     canWrite.value = false;
     renderWith({ 'pdf.logo': 'data:image/png;base64,iVBORw0KGgo=', 'pdf.footer': 'Footer' });
     expect(screen.getByLabelText('settings.pdfFooter').hasAttribute('disabled')).toBe(true);
-    expect(screen.getByText('settings.pdfLogoReset').closest('button')?.disabled).toBe(true);
+    // Reset saves at once, so it is hidden like Save.
+    expect(screen.queryByText('settings.pdfLogoReset')).toBeNull();
     expect(screen.getByText('settings.pdfLogoUpload').closest('button')?.disabled).toBe(true);
     expect(screen.queryByRole('button', { name: /save/i })).toBeNull();
   });

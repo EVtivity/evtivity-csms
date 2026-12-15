@@ -174,6 +174,26 @@ vi.mock('@evtivity/lib/pubsub-instance', () => ({
   getPubSub: vi.fn(() => ({ publish: mockPublish, subscribe: mockSubscribe })),
 }));
 
+// The state pipeline waits for the station's answer. The default answer is
+// Accepted; each command is also published on mockPublish, so tests read the
+// sent commands the same way for both paths.
+const { mockSendAndWait } = vi.hoisted(() => ({ mockSendAndWait: vi.fn() }));
+function acceptingStation(status = 'Accepted') {
+  return async (
+    stationId: string,
+    action: string,
+    payload: Record<string, unknown>,
+    version?: string,
+  ) => {
+    await mockPublish(
+      'ocpp_commands',
+      JSON.stringify({ commandId: 'cmd', stationId, action, payload, version }),
+    );
+    return { commandId: 'cmd', response: { status } };
+  };
+}
+vi.mock('../ocpp-command.js', () => ({ sendOcppCommandAndWait: mockSendAndWait }));
+
 // Jobs added to the worker's station-messages queue.
 const mockAddJob = vi.fn();
 const mockJobQueueNames: string[] = [];
@@ -203,6 +223,9 @@ import {
   runStationRefresh,
   runStationTransaction,
   runStationRender,
+  deliverStationMessageSlot,
+  deliverStationMessageClear,
+  STATION_MESSAGE_RETRY_DELAYS_MS,
   STATION_MESSAGE_SLOT_IDLE,
   STATION_MESSAGE_SLOT_CHARGING,
   STATION_MESSAGE_SLOT_SUSPENDED,
@@ -212,6 +235,7 @@ import {
   type TransactionSessionRow,
 } from '../station-message.service.js';
 import { formatStationElapsed } from '@evtivity/lib';
+import { db } from '@evtivity/database';
 import { STATION_MESSAGE_QUEUE } from '@evtivity/lib/worker-queues';
 import * as nodeCryptoModule from 'node:crypto';
 import * as drizzleOrmModule from 'drizzle-orm';
@@ -265,6 +289,7 @@ describe('station-message.service', () => {
       Promise.resolve(`rendered:${state}`),
     );
     mockPublish.mockResolvedValue(undefined);
+    mockSendAndWait.mockImplementation(acceptingStation());
   });
 
   describe('pushAllStationMessages', () => {
@@ -858,10 +883,10 @@ describe('station-message.service', () => {
 
     it('logs a warning when clearing a stale slot fails on Idle transition', async () => {
       setupDbResults([{ ocppMessageId: STATION_MESSAGE_SLOT_CHARGING, contentHash: 'h' }]);
-      // The ClearDisplayMessage publish rejects.
-      mockPublish.mockRejectedValueOnce(new Error('clear failed'));
+      // The ClearDisplayMessage send throws.
+      mockSendAndWait.mockRejectedValueOnce(new Error('clear failed'));
 
-      await pushTransactionMessage(
+      const outcome = await pushTransactionMessage(
         INTERNAL_STATION_ID,
         STATION_OCPP_ID,
         'ocpp2.1',
@@ -871,8 +896,11 @@ describe('station-message.service', () => {
 
       expect(mockLogger.warn).toHaveBeenCalledWith(
         expect.objectContaining({ slot: STATION_MESSAGE_SLOT_CHARGING }),
-        'Failed to clear stale transaction message slot',
+        'Failed to clear transaction message slot',
       );
+      // The record stays, so the next trigger clears the slot again.
+      expect(vi.mocked(db.delete)).not.toHaveBeenCalled();
+      expect(outcome).toEqual({ retry: true });
     });
 
     it('skips dispatch when the transaction content hash matches the existing push', async () => {
@@ -947,6 +975,69 @@ describe('station-message.service', () => {
         expect.objectContaining({ slot: STATION_MESSAGE_SLOT_CHARGING }),
         'Failed to dispatch transaction station message',
       );
+    });
+
+    describe.each([
+      {
+        protocol: 'ocpp2.0.1',
+        states: { Charging: 'Charging', Suspended: 'Charging', Discharging: 'Charging' },
+      },
+      {
+        protocol: 'ocpp2.1',
+        states: { Charging: 'Charging', Suspended: 'Suspended', Discharging: 'Discharging' },
+      },
+    ])('dispatch to an $protocol station', ({ protocol, states }) => {
+      it.each([
+        ['Charging', STATION_MESSAGE_SLOT_CHARGING, 'Charging'],
+        ['SuspendedEV', STATION_MESSAGE_SLOT_SUSPENDED, 'Suspended'],
+        ['SuspendedEVSE', STATION_MESSAGE_SLOT_SUSPENDED, 'Suspended'],
+        ['Discharging', STATION_MESSAGE_SLOT_DISCHARGING, 'Discharging'],
+      ] as const)(
+        'sends chargingState %s to slot %i in the version state',
+        async (chargingState, slot, dispatchState) => {
+          setupDbResults([], [], [], []);
+
+          await pushTransactionMessage(
+            INTERNAL_STATION_ID,
+            STATION_OCPP_ID,
+            protocol,
+            makeSession({ chargingState }),
+            mockLogger,
+          );
+
+          expect(mockPublish).toHaveBeenCalledTimes(1);
+          const body = JSON.parse(mockPublish.mock.calls[0]![1] as string) as {
+            action: string;
+            version: string;
+            payload: { message: { id: number; state: string } };
+          };
+          expect(body.action).toBe('SetDisplayMessage');
+          expect(body.version).toBe(protocol);
+          expect(body.payload.message.id).toBe(slot);
+          expect(body.payload.message.state).toBe(states[dispatchState]);
+        },
+      );
+
+      it('clears the transaction slots at the session end', async () => {
+        setupDbResults([{ ocppMessageId: STATION_MESSAGE_SLOT_CHARGING }]);
+
+        await clearAllTransactionMessages(
+          INTERNAL_STATION_ID,
+          STATION_OCPP_ID,
+          protocol,
+          mockLogger,
+        );
+
+        expect(mockPublish).toHaveBeenCalledTimes(1);
+        const body = JSON.parse(mockPublish.mock.calls[0]![1] as string) as {
+          action: string;
+          version: string;
+          payload: { id: number };
+        };
+        expect(body.action).toBe('ClearDisplayMessage');
+        expect(body.version).toBe(protocol);
+        expect(body.payload.id).toBe(STATION_MESSAGE_SLOT_CHARGING);
+      });
     });
   });
 
@@ -1038,9 +1129,9 @@ describe('station-message.service', () => {
 
     it('logs a warning when a clear fails', async () => {
       setupDbResults([{ ocppMessageId: STATION_MESSAGE_SLOT_CHARGING }]);
-      mockPublish.mockRejectedValueOnce(new Error('clear boom'));
+      mockSendAndWait.mockRejectedValueOnce(new Error('clear boom'));
 
-      await clearAllTransactionMessages(
+      const outcome = await clearAllTransactionMessages(
         INTERNAL_STATION_ID,
         STATION_OCPP_ID,
         'ocpp2.1',
@@ -1049,8 +1140,10 @@ describe('station-message.service', () => {
 
       expect(mockLogger.warn).toHaveBeenCalledWith(
         expect.objectContaining({ slot: STATION_MESSAGE_SLOT_CHARGING }),
-        'Failed to clear transaction message slot on session end',
+        'Failed to clear transaction message slot',
       );
+      expect(vi.mocked(db.delete)).not.toHaveBeenCalled();
+      expect(outcome).toEqual({ retry: true });
     });
   });
 
@@ -1550,6 +1643,386 @@ describe('station-message.service', () => {
   });
 });
 
+describe('station message delivery rule', () => {
+  const REFRESH_JOB = {
+    stationOcppId: STATION_OCPP_ID,
+    internalStationId: INTERNAL_STATION_ID,
+    ocppProtocol: 'ocpp2.1',
+  };
+  const runInline = (_id: string, fn: () => Promise<void>): Promise<void> => fn();
+  const answers = {
+    rejected: { commandId: 'cmd', response: { status: 'Rejected' } },
+    closed: { commandId: 'cmd', error: 'InternalError: Connection closed' },
+    callError: { commandId: 'cmd', error: 'SecurityError: not booted' },
+    timedOut: { commandId: 'cmd', error: 'No response within 35s', timedOut: true },
+    offline: { commandId: 'cmd', error: 'Station offline, command not queued', offline: true },
+  };
+
+  function makeTxSession(chargingState: string): TransactionSessionRow {
+    return {
+      id: 'ses_1',
+      stationId: INTERNAL_STATION_ID,
+      evseId: 'evs_1',
+      driverId: null,
+      transactionId: 'tx-1',
+      startedAt: new Date(),
+      energyDeliveredWh: 1000,
+      currentCostCents: 100,
+      currency: 'EUR',
+      chargingState,
+      tariffIdleFeePricePerMinute: null,
+      taxBasis: null,
+      tariffTaxRate: null,
+    };
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    setupDbResults();
+    mockAddJob.mockResolvedValue(undefined);
+    mockIsStationMessageEnabled.mockResolvedValue(true);
+    mockGetStationMessagePricingFormat.mockResolvedValue('compact');
+    mockResolveTariff.mockResolvedValue(TARIFF);
+    mockDisplayPricing.mockResolvedValue({ tariff: TARIFF, byKind: null });
+    mockGetStationMessageLanguage.mockResolvedValue('en');
+    mockGetStationMessageBrandLine.mockResolvedValue('');
+    mockGetCompanyPriceDisplay.mockResolvedValue('net');
+    mockRenderStationMessage.mockImplementation((state: string) =>
+      Promise.resolve(`rendered:${state}`),
+    );
+    mockPublish.mockResolvedValue(undefined);
+    mockSendAndWait.mockImplementation(acceptingStation());
+  });
+
+  it('sends without queueing for an offline station and reads the answer', async () => {
+    await expect(
+      deliverStationMessageSlot(STATION_OCPP_ID, 'ocpp2.1', STATION_MESSAGE_SLOT_IDLE, 'Idle', 'x'),
+    ).resolves.toBe('accepted');
+    expect(mockSendAndWait).toHaveBeenCalledWith(
+      STATION_OCPP_ID,
+      'SetDisplayMessage',
+      expect.objectContaining({ message: expect.objectContaining({ id: 9000 }) }),
+      'ocpp2.1',
+      { noQueue: true },
+    );
+
+    for (const [answer, delivery] of [
+      [answers.rejected, 'failed'],
+      [answers.closed, 'failed'],
+      [answers.callError, 'failed'],
+      [answers.timedOut, 'failed'],
+      [answers.offline, 'offline'],
+    ] as const) {
+      mockSendAndWait.mockResolvedValueOnce(answer);
+      await expect(
+        deliverStationMessageSlot(STATION_OCPP_ID, 'ocpp2.1', 9004, 'Faulted', 'x'),
+      ).resolves.toBe(delivery);
+    }
+  });
+
+  it('records each slot only after the station accepts it', async () => {
+    setupDbResults([STATION_ROW], [], [], [], [], [], [], []);
+
+    const outcome = await pushAllStationMessages(
+      STATION_OCPP_ID,
+      INTERNAL_STATION_ID,
+      'ocpp2.1',
+      mockLogger,
+    );
+
+    expect(vi.mocked(db.insert)).toHaveBeenCalledTimes(3);
+    expect(outcome).toEqual({ retry: false });
+  });
+
+  it.each([
+    ['Rejected', answers.rejected],
+    ['a closed connection', answers.closed],
+    ['a CallError', answers.callError],
+    ['a timeout', answers.timedOut],
+  ])('records no slot on %s and asks for a retry', async (_label, answer) => {
+    mockSendAndWait.mockImplementation(async (...args: Parameters<typeof mockPublish>) => {
+      await mockPublish(...args);
+      return answer;
+    });
+    setupDbResults([STATION_ROW], [], [], [], []);
+
+    const outcome = await pushAllStationMessages(
+      STATION_OCPP_ID,
+      INTERNAL_STATION_ID,
+      'ocpp2.1',
+      mockLogger,
+    );
+
+    expect(mockSendAndWait).toHaveBeenCalledTimes(3);
+    expect(vi.mocked(db.insert)).not.toHaveBeenCalled();
+    expect(outcome).toEqual({ retry: true });
+  });
+
+  it('records only the accepted slot when one slot is refused', async () => {
+    mockSendAndWait
+      .mockImplementationOnce(acceptingStation())
+      .mockResolvedValueOnce(answers.rejected)
+      .mockImplementationOnce(acceptingStation());
+    setupDbResults([STATION_ROW], [], [], [], [], [], []);
+
+    const outcome = await pushAllStationMessages(
+      STATION_OCPP_ID,
+      INTERNAL_STATION_ID,
+      'ocpp2.1',
+      mockLogger,
+    );
+
+    expect(vi.mocked(db.insert)).toHaveBeenCalledTimes(2);
+    expect(outcome).toEqual({ retry: true });
+  });
+
+  it('neither records nor retries for an offline station (its boot sends every slot)', async () => {
+    mockSendAndWait.mockResolvedValue(answers.offline);
+    setupDbResults([STATION_ROW], [], [], [], []);
+
+    const outcome = await pushAllStationMessages(
+      STATION_OCPP_ID,
+      INTERNAL_STATION_ID,
+      'ocpp2.1',
+      mockLogger,
+    );
+
+    expect(vi.mocked(db.insert)).not.toHaveBeenCalled();
+    expect(outcome).toEqual({ retry: false });
+  });
+
+  it('forgets every recorded slot of the station after a boot, before it sends', async () => {
+    setupDbResults([STATION_ROW], [], [], [], [], [], [], [], []);
+    const order: string[] = [];
+    vi.mocked(db.delete).mockImplementationOnce(((...args: unknown[]) => {
+      order.push('forget');
+      return (vi.mocked(db.select) as unknown as (...a: unknown[]) => unknown)(...args);
+    }) as never);
+    mockSendAndWait.mockImplementation(async (...args: Parameters<typeof mockPublish>) => {
+      order.push('send');
+      return acceptingStation()(...(args as [string, string, Record<string, unknown>, string]));
+    });
+
+    await pushAllStationMessages(STATION_OCPP_ID, INTERNAL_STATION_ID, 'ocpp2.1', mockLogger, {
+      afterBoot: true,
+    });
+
+    expect(order).toEqual(['forget', 'send', 'send', 'send']);
+  });
+
+  it('does not forget the recorded slots on a render that is not a boot', async () => {
+    setupDbResults([STATION_ROW], [], [], [], [], [], [], []);
+
+    await pushAllStationMessages(STATION_OCPP_ID, INTERNAL_STATION_ID, 'ocpp2.1', mockLogger);
+
+    expect(vi.mocked(db.delete)).not.toHaveBeenCalled();
+  });
+
+  it('OCPP 1.6: records an accepted or lasting unsupported answer, retries a refusal', async () => {
+    for (const [status, recorded, retry] of [
+      ['Accepted', true, false],
+      ['UnknownVendorId', true, false],
+      ['UnknownMessageId', true, false],
+      ['Rejected', false, true],
+    ] as const) {
+      vi.mocked(db.insert).mockClear();
+      mockSendAndWait.mockImplementation(acceptingStation(status));
+      setupDbResults([STATION_ROW], [], [], []);
+
+      const outcome = await pushAllStationMessages(
+        STATION_OCPP_ID,
+        INTERNAL_STATION_ID,
+        'ocpp1.6',
+        mockLogger,
+      );
+
+      expect(vi.mocked(db.insert).mock.calls.length > 0).toBe(recorded);
+      expect(outcome).toEqual({ retry });
+    }
+  });
+
+  it('records a transaction slot only after the station accepts it', async () => {
+    // 1) existing transaction slots, 2) power, 3) driver, 4) site language
+    setupDbResults([], [], [], []);
+    mockSendAndWait.mockResolvedValueOnce(answers.closed);
+
+    const failed = await pushTransactionMessage(
+      INTERNAL_STATION_ID,
+      STATION_OCPP_ID,
+      'ocpp2.1',
+      makeTxSession('Charging'),
+      mockLogger,
+    );
+    expect(vi.mocked(db.insert)).not.toHaveBeenCalled();
+    expect(failed).toEqual({ retry: true });
+
+    setupDbResults([], [], [], [], []);
+    const accepted = await pushTransactionMessage(
+      INTERNAL_STATION_ID,
+      STATION_OCPP_ID,
+      'ocpp2.1',
+      makeTxSession('Charging'),
+      mockLogger,
+    );
+    expect(vi.mocked(db.insert)).toHaveBeenCalledTimes(1);
+    expect(accepted).toEqual({ retry: false });
+  });
+
+  it('keeps a sibling slot record when its clear is refused', async () => {
+    // The Suspended screen is recorded; the session is charging again.
+    setupDbResults(
+      [{ ocppMessageId: STATION_MESSAGE_SLOT_SUSPENDED, contentHash: 'h' }],
+      [],
+      [],
+      [],
+      [],
+    );
+    mockSendAndWait
+      .mockImplementationOnce(acceptingStation())
+      .mockResolvedValueOnce(answers.rejected);
+
+    const outcome = await pushTransactionMessage(
+      INTERNAL_STATION_ID,
+      STATION_OCPP_ID,
+      'ocpp2.1',
+      makeTxSession('Charging'),
+      mockLogger,
+    );
+
+    expect(vi.mocked(db.insert)).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(db.delete)).not.toHaveBeenCalled();
+    expect(outcome).toEqual({ retry: true });
+  });
+
+  it('forgets a cleared slot on Accepted or Unknown, keeps it otherwise', async () => {
+    for (const [status, forgotten] of [
+      ['Accepted', true],
+      ['Unknown', true],
+      ['Rejected', false],
+    ] as const) {
+      vi.mocked(db.delete).mockClear();
+      mockSendAndWait.mockImplementation(acceptingStation(status));
+      setupDbResults([{ ocppMessageId: STATION_MESSAGE_SLOT_CHARGING }], []);
+
+      const outcome = await clearAllTransactionMessages(
+        INTERNAL_STATION_ID,
+        STATION_OCPP_ID,
+        'ocpp2.1',
+        mockLogger,
+      );
+
+      expect(vi.mocked(db.delete).mock.calls.length > 0).toBe(forgotten);
+      expect(outcome).toEqual({ retry: !forgotten });
+    }
+    await expect(deliverStationMessageClear(STATION_OCPP_ID, 'ocpp1.6', 9001)).resolves.toBe(
+      'unsupported',
+    );
+  });
+
+  it('queues a station refresh retry with backoff after a failed delivery', async () => {
+    mockSendAndWait.mockResolvedValue(answers.rejected);
+    setupDbResults([STATION_ROW], [], [], [], []);
+
+    await runStationRefresh({ ...REFRESH_JOB, afterBoot: true }, mockLogger, runInline);
+
+    // The boot forget ran in this render: the retry is a plain refresh.
+    expect(mockAddJob).toHaveBeenCalledWith(
+      STATION_MESSAGE_JOBS.REFRESH,
+      { ...REFRESH_JOB, retry: 1 },
+      {
+        delay: STATION_MESSAGE_RETRY_DELAYS_MS[0],
+        deduplication: {
+          id: `smf.retry.${INTERNAL_STATION_ID}`,
+          ttl: STATION_MESSAGE_RETRY_DELAYS_MS[0],
+          extend: true,
+          replace: true,
+        },
+      },
+    );
+  });
+
+  it('uses the next delay for each retry and stops after the last one', async () => {
+    mockSendAndWait.mockResolvedValue(answers.rejected);
+    for (let done = 1; done < STATION_MESSAGE_RETRY_DELAYS_MS.length; done++) {
+      mockAddJob.mockClear();
+      setupDbResults([STATION_ROW], [], [], [], []);
+      await runStationRefresh({ ...REFRESH_JOB, retry: done }, mockLogger, runInline);
+      expect(mockAddJob).toHaveBeenCalledWith(
+        STATION_MESSAGE_JOBS.REFRESH,
+        { ...REFRESH_JOB, retry: done + 1 },
+        expect.objectContaining({ delay: STATION_MESSAGE_RETRY_DELAYS_MS[done] }),
+      );
+    }
+
+    mockAddJob.mockClear();
+    setupDbResults([STATION_ROW], [], [], [], []);
+    await runStationRefresh(
+      { ...REFRESH_JOB, retry: STATION_MESSAGE_RETRY_DELAYS_MS.length },
+      mockLogger,
+      runInline,
+    );
+    expect(mockAddJob).not.toHaveBeenCalled();
+    expect(mockLogger.warn).toHaveBeenCalledWith(
+      expect.objectContaining({ retries: STATION_MESSAGE_RETRY_DELAYS_MS.length }),
+      'Station message delivery failed after its retries; waiting for the next trigger',
+    );
+  });
+
+  it('queues no retry when every slot is accepted or the station is offline', async () => {
+    setupDbResults([STATION_ROW], [], [], [], [], [], [], []);
+    await runStationRefresh(REFRESH_JOB, mockLogger, runInline);
+
+    mockSendAndWait.mockResolvedValue(answers.offline);
+    setupDbResults([STATION_ROW], [], [], [], []);
+    await runStationRefresh(REFRESH_JOB, mockLogger, runInline);
+
+    expect(mockAddJob).not.toHaveBeenCalled();
+  });
+
+  it('queues a transaction retry when a session end clear fails', async () => {
+    mockSendAndWait.mockResolvedValue(answers.closed);
+    setupDbResults([{ ocppMessageId: STATION_MESSAGE_SLOT_CHARGING }]);
+    const job = {
+      sessionId: 'ses_1',
+      internalStationId: INTERNAL_STATION_ID,
+      stationOcppId: STATION_OCPP_ID,
+      ocppProtocol: 'ocpp2.1',
+      eventType: 'ended' as const,
+    };
+
+    await runStationTransaction(job, mockLogger, runInline);
+
+    expect(mockAddJob).toHaveBeenCalledWith(
+      STATION_MESSAGE_JOBS.TRANSACTION,
+      { ...job, retry: 1 },
+      expect.objectContaining({
+        delay: STATION_MESSAGE_RETRY_DELAYS_MS[0],
+        deduplication: expect.objectContaining({ id: 'smt.retry.ses_1' }),
+      }),
+    );
+  });
+
+  it('queues a refresh retry for a station of a repush whose delivery failed', async () => {
+    mockSendAndWait.mockResolvedValue(answers.rejected);
+    setupDbResults(
+      [{ id: INTERNAL_STATION_ID, stationOcppId: STATION_OCPP_ID, ocppProtocol: 'ocpp2.1' }],
+      [STATION_ROW],
+      [],
+      [],
+      [],
+      [],
+    );
+
+    await pushAllMessagesToAllStations(mockLogger, {}, runInline);
+
+    expect(mockAddJob).toHaveBeenCalledWith(
+      STATION_MESSAGE_JOBS.REFRESH,
+      { ...REFRESH_JOB, retry: 1 },
+      expect.objectContaining({ delay: STATION_MESSAGE_RETRY_DELAYS_MS[0] }),
+    );
+  });
+});
+
 describe('requestStationMessageRepush', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -1623,6 +2096,21 @@ describe('station event renders', () => {
       STATION_MESSAGE_JOBS.REFRESH,
       job,
       debounced('smf.sta_1'),
+    );
+  });
+
+  it('queues a boot refresh under its own id, so a status refresh cannot drop the boot flag', async () => {
+    const job = {
+      stationOcppId: 'CS-1',
+      internalStationId: 'sta_1',
+      ocppProtocol: 'ocpp2.1',
+      afterBoot: true,
+    };
+    await enqueueStationRefresh(job);
+    expect(mockAddJob).toHaveBeenCalledWith(
+      STATION_MESSAGE_JOBS.REFRESH,
+      job,
+      debounced('smf.boot.sta_1'),
     );
   });
 

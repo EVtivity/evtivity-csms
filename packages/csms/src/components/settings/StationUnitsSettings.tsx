@@ -9,6 +9,7 @@ import { api } from '@/lib/api';
 import { getErrorMessage } from '@/lib/error-message';
 import { useLoadedValues } from '@/hooks/use-loaded-values';
 import { SettingToggleRow } from '@/components/ui/setting-toggle-row';
+import { useHasCompanyWidePermission } from '@/lib/auth';
 
 const KEY = 'stationUnits.enabled';
 
@@ -25,6 +26,7 @@ interface Props {
 export function StationUnitsSettings({ settings }: Props): React.JSX.Element {
   const { t } = useTranslation();
   const { toast } = useToast();
+  const canWriteSystem = useHasCompanyWidePermission('settings.system:write');
   const queryClient = useQueryClient();
   // A settings reload replaces the shown value only while no save is pending.
   const [values, setValues, takeNextLoad] = useLoadedValues({
@@ -56,11 +58,15 @@ export function StationUnitsSettings({ settings }: Props): React.JSX.Element {
           description={t('settings.station.unitsEnabledDesc')}
           offDescription={t('settings.station.unitsOffEffect')}
           checked={enabled}
-          disabled={mutation.isPending}
-          onCheckedChange={(checked) => {
-            setValues({ enabled: checked });
-            mutation.mutate(checked);
-          }}
+          disabled={!canWriteSystem || mutation.isPending}
+          onCheckedChange={
+            canWriteSystem
+              ? (checked) => {
+                  setValues({ enabled: checked });
+                  mutation.mutate(checked);
+                }
+              : undefined
+          }
         />
       </CardContent>
     </Card>

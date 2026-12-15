@@ -7,6 +7,7 @@ import { TabPanel } from '@/components/ui/tab-panel';
 import { ReservationsTable } from '@/components/ReservationsTable';
 import { api } from '@/lib/api';
 import { SettingToggleRow } from '@/components/ui/setting-toggle-row';
+import { useHasPermission } from '@/lib/auth';
 
 interface Station {
   id: string;
@@ -25,6 +26,7 @@ export function StationReservationsTab({
 }: StationReservationsTabProps): React.JSX.Element {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
+  const canWrite = useHasPermission('stations:write');
 
   const reservationToggleMutation = useMutation({
     mutationFn: (enabled: boolean) =>
@@ -43,10 +45,14 @@ export function StationReservationsTab({
           label={t('stations.reservationsEnabled')}
           description={t('stations.reservationsEnabledHelp')}
           checked={station.reservationsEnabled}
-          onCheckedChange={() => {
-            reservationToggleMutation.mutate(!station.reservationsEnabled);
-          }}
-          disabled={reservationToggleMutation.isPending}
+          onCheckedChange={
+            canWrite
+              ? () => {
+                  reservationToggleMutation.mutate(!station.reservationsEnabled);
+                }
+              : undefined
+          }
+          disabled={!canWrite || reservationToggleMutation.isPending}
         />
       </TabPanel>
       <ReservationsTable stationId={station.id} timezone={timezone} hideStationName />

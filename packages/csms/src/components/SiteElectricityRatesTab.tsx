@@ -269,7 +269,11 @@ export function SiteElectricityRatesTab({
               />
             )}
             {canWrite && (
-              <CreateButton label={t('sites.addElectricityRate')} onClick={openCreate} />
+              <CreateButton
+                access="sites:write"
+                label={t('sites.addElectricityRate')}
+                onClick={openCreate}
+              />
             )}
           </div>
         }
@@ -294,12 +298,14 @@ export function SiteElectricityRatesTab({
                 {canWrite && (
                   <TableCell className="text-right">
                     <EditIconButton
+                      access="sites:write"
                       title={t('common.edit')}
                       onClick={() => {
                         openEdit(rate);
                       }}
                     />
                     <RemoveIconButton
+                      access="sites:write"
                       title={t('sites.deleteElectricityRate')}
                       onClick={() => {
                         setDeleteTarget(rate);
@@ -435,7 +441,7 @@ export function SiteElectricityRatesTab({
                   setDialogOpen(false);
                 }}
               />
-              <SaveButton isPending={saveMutation.isPending} />
+              <SaveButton access="sites:write" isPending={saveMutation.isPending} />
             </DialogFooter>
           </form>
         </DialogContent>

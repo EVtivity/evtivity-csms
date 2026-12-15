@@ -124,6 +124,7 @@ function ReceivedPaymentView({ payment }: { payment: Payment }): React.JSX.Eleme
       <>
         {canAllocate && (
           <AttachButton
+            access={canAllocate}
             size="header"
             label={t('finance.payments.allocate')}
             onClick={() => {
@@ -133,6 +134,7 @@ function ReceivedPaymentView({ payment }: { payment: Payment }): React.JSX.Eleme
         )}
         {canRefund && (
           <RefundButton
+            access={canRefund}
             size="header"
             label={t('finance.payments.refund')}
             onClick={() => {
@@ -142,6 +144,7 @@ function ReceivedPaymentView({ payment }: { payment: Payment }): React.JSX.Eleme
         )}
         {canReverse && (
           <VoidButton
+            access={canReverse}
             size="header"
             label={t('finance.payments.reverse')}
             onClick={() => {
@@ -267,6 +270,7 @@ function ReceivedPaymentView({ payment }: { payment: Payment }): React.JSX.Eleme
             actions={
               canRelease ? (
                 <DetachButton
+                  access={canRelease}
                   label={t('finance.payments.release')}
                   onClick={() => {
                     setDialog('release');

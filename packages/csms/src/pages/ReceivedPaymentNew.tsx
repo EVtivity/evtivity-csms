@@ -418,6 +418,7 @@ function ReceivedPaymentForm(): React.JSX.Element {
                     </FormField>
                     <div className="space-y-2 self-start sm:pt-8">
                       <RemoveIconButton
+                        access="local"
                         title={t('finance.payments.removeAllocation')}
                         onClick={() => {
                           setAllocations((list) => list.filter((a) => a.key !== draft.key));
@@ -430,6 +431,7 @@ function ReceivedPaymentForm(): React.JSX.Element {
               })}
               {shown['allocations'] != null && <FieldError>{shown['allocations']}</FieldError>}
               <CreateButton
+                access="local"
                 variant="outline"
                 label={t('finance.payments.addAllocation')}
                 onClick={() => {
@@ -461,6 +463,7 @@ function ReceivedPaymentForm(): React.JSX.Element {
             }}
           />
           <CreateButton
+            access="payments:write"
             label={t('finance.payments.recordPayment')}
             type="submit"
             pending={create.isPending}

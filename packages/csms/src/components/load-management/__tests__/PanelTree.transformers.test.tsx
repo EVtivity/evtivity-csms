@@ -8,6 +8,12 @@ import type { InfrastructureSelection } from '../InfrastructureDetail';
 import { PanelTree } from '../PanelTree';
 import type { TransformerItem } from '../load-management-types';
 
+// The viewer may use the load management write controls these tests drive.
+vi.mock('@/lib/auth', () => ({
+  useAuth: (select: (s: Record<string, unknown>) => unknown) =>
+    select({ permissions: ['loadManagement:write'] }),
+}));
+
 const { matchMedia } = vi.hoisted(() => ({
   matchMedia: vi.fn((query: string) => ({
     matches: false,

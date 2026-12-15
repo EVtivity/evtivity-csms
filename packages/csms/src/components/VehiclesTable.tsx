@@ -18,8 +18,8 @@ import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import { formatVehicleId } from '@evtivity/lib/vehicle-id';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
 import type { ListSort } from '@/hooks/use-list-sort';
-import { EditIconButton } from '@/components/edit-icon-button';
 import { RemoveIconButton } from '@/components/remove-icon-button';
+import type { WriteAccess } from '@/lib/write-access';
 
 /** The sort keys of `GET /v1/fleets/:id/vehicles` (`vehicleListSort` in the API). */
 export const VEHICLE_SORT_KEYS = [
@@ -57,8 +57,9 @@ interface VehiclesTableProps {
   isError?: boolean;
   onRetry?: (() => void) | undefined;
   emptyMessage?: string;
-  onEdit?: (vehicle: Vehicle) => void;
   onDelete?: (vehicle: Vehicle) => void;
+  /** Who may use the delete button (the permission of the caller's route); hidden without it. */
+  actionAccess?: WriteAccess;
   onRowClick?: (vehicle: Vehicle) => void;
   /** The Autocharge columns: EVCCID, Autocharge and Last Seen (a driver's vehicles). */
   showAutocharge?: boolean;
@@ -80,8 +81,8 @@ export function VehiclesTable({
   isError = false,
   onRetry,
   emptyMessage,
-  onEdit,
   onDelete,
+  actionAccess = false,
   onRowClick,
   showAutocharge = false,
   sort,
@@ -90,7 +91,7 @@ export function VehiclesTable({
 }: VehiclesTableProps): React.JSX.Element {
   const { t } = useTranslation();
   const timezone = useUserTimezone();
-  const hasActions = onEdit != null || onDelete != null;
+  const hasActions = onDelete != null;
   const baseCols = hideVin ? 4 : 5;
   const colSpan = baseCols + (showDriver ? 1 : 0) + (hasActions ? 1 : 0) + (showAutocharge ? 3 : 0);
 
@@ -197,27 +198,17 @@ export function VehiclesTable({
                     </TableCell>
                   </>
                 )}
-                {hasActions && (
+                {onDelete != null && (
                   <TableCell className="text-right">
                     <div className="flex justify-end gap-1">
-                      {onEdit != null && (
-                        <EditIconButton
-                          title={t('vehicles.editVehicle')}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onEdit(v);
-                          }}
-                        />
-                      )}
-                      {onDelete != null && (
-                        <RemoveIconButton
-                          title={t('vehicles.deleteVehicle')}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onDelete(v);
-                          }}
-                        />
-                      )}
+                      <RemoveIconButton
+                        access={actionAccess}
+                        title={t('vehicles.deleteVehicle')}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onDelete(v);
+                        }}
+                      />
                     </div>
                   </TableCell>
                 )}

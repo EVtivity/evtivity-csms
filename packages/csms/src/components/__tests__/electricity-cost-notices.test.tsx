@@ -29,7 +29,11 @@ vi.mock('@/lib/api', () => {
   class ApiError extends Error {}
   return { api: { post: postMock, get: getMock }, ApiError };
 });
-vi.mock('@/lib/auth', () => ({ useHasPermission: () => permission.canWrite }));
+vi.mock('@/lib/auth', () => ({
+  useHasPermission: () => permission.canWrite,
+  useAuth: (select: (s: { permissions: string[] }) => unknown) =>
+    select({ permissions: permission.canWrite ? ['sites:write'] : [] }),
+}));
 vi.mock('@/components/ui/toast', () => ({ useToast: () => ({ toast: toastMock }) }));
 
 import {
@@ -166,7 +170,7 @@ describe('SiteElectricityRatesNotice', () => {
 describe('RecalculateButton', () => {
   it('is the shared outline Button with its icon and label', () => {
     const onClick = vi.fn();
-    render(<RecalculateButton label="Recalculate" onClick={onClick} size="sm" />);
+    render(<RecalculateButton access="local" label="Recalculate" onClick={onClick} size="sm" />);
     const button = screen.getByRole('button', { name: 'Recalculate' });
     expect(button.querySelector('svg')).not.toBeNull();
     fireEvent.click(button);

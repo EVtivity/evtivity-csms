@@ -26,6 +26,7 @@ import { EmptyState } from '@/components/ui/content-state';
 import { PrevNextButtons } from '@/components/ui/prev-next-buttons';
 import { RemovableChip } from '@/components/ui/removable-chip';
 import { FormField } from '@/components/ui/form-field';
+import { useHasPermission } from '@/lib/auth';
 
 interface StationImage {
   id: number;
@@ -53,6 +54,8 @@ const STATION_IMAGE_ACCEPT = 'image/png,image/jpeg,image/webp';
 
 export function StationImages({ stationId }: StationImagesProps): React.JSX.Element {
   const { t } = useTranslation();
+  // Every image change (upload, caption, tags, driver visible, main image, delete) needs stations:write.
+  const canWrite = useHasPermission('stations:write');
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -314,6 +317,7 @@ export function StationImages({ stationId }: StationImagesProps): React.JSX.Elem
           description={t('stations.noImagesDescription')}
           action={
             <UploadButton
+              access="stations:write"
               variant="default"
               label={t('stations.uploadImages')}
               onClick={() => {
@@ -356,6 +360,7 @@ export function StationImages({ stationId }: StationImagesProps): React.JSX.Elem
             </ProgressLine>
           )}
           <UploadButton
+            access="stations:write"
             variant="default"
             label={t('stations.uploadImages')}
             disabled={uploading}
@@ -456,7 +461,8 @@ export function StationImages({ stationId }: StationImagesProps): React.JSX.Elem
               onChange={(e) => {
                 setCaptionValue(e.target.value);
               }}
-              onBlur={handleCaptionBlur}
+              onBlur={canWrite ? handleCaptionBlur : undefined}
+              readOnly={!canWrite}
               placeholder={t('stations.captionPlaceholder')}
             />
           </FormField>
@@ -464,39 +470,48 @@ export function StationImages({ stationId }: StationImagesProps): React.JSX.Elem
           {/* Tags */}
           <FormField id="img-tags" label={t('stations.tags')} as="custom">
             <div className="flex flex-wrap gap-1.5">
-              {selectedImage.tags.map((tag) => (
-                <RemovableChip
-                  key={tag}
-                  removeLabel={t('stations.removeTag', { tag })}
-                  onRemove={() => {
-                    handleRemoveTag(tag);
-                  }}
-                >
-                  {tag}
-                </RemovableChip>
-              ))}
+              {selectedImage.tags.map((tag) =>
+                canWrite ? (
+                  <RemovableChip
+                    key={tag}
+                    removeLabel={t('stations.removeTag', { tag })}
+                    onRemove={() => {
+                      handleRemoveTag(tag);
+                    }}
+                  >
+                    {tag}
+                  </RemovableChip>
+                ) : (
+                  <Badge key={tag} variant="secondary">
+                    {tag}
+                  </Badge>
+                ),
+              )}
             </div>
-            <Input
-              id="img-tags"
-              value={newTag}
-              onChange={(e) => {
-                setNewTag(e.target.value);
-              }}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  e.preventDefault();
-                  handleAddTag();
-                }
-              }}
-              placeholder={t('stations.tagPlaceholder')}
-            />
+            {canWrite && (
+              <Input
+                id="img-tags"
+                value={newTag}
+                onChange={(e) => {
+                  setNewTag(e.target.value);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    handleAddTag();
+                  }
+                }}
+                placeholder={t('stations.tagPlaceholder')}
+              />
+            )}
           </FormField>
 
           {/* Driver visible toggle */}
           <div className="flex items-center gap-3">
             <Toggle
               checked={selectedImage.isDriverVisible}
-              onCheckedChange={handleToggleDriverVisible}
+              disabled={!canWrite}
+              onCheckedChange={canWrite ? handleToggleDriverVisible : undefined}
             />
             <Label>{t('stations.driverVisible')}</Label>
           </div>
@@ -509,9 +524,14 @@ export function StationImages({ stationId }: StationImagesProps): React.JSX.Elem
                 {t('stations.mainImage')}
               </Badge>
             ) : (
-              <MakeDefaultButton label={t('stations.setAsMain')} onClick={handleSetMain} />
+              <MakeDefaultButton
+                access="stations:write"
+                label={t('stations.setAsMain')}
+                onClick={handleSetMain}
+              />
             )}
             <RemoveIconButton
+              access="stations:write"
               title={t('stations.deleteImage')}
               className="ml-auto"
               onClick={() => {

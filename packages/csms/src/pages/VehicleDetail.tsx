@@ -338,8 +338,11 @@ export function VehicleDetail(): React.JSX.Element {
             title={t('common.details')}
             actions={
               <div className="flex flex-wrap gap-2 *:grow sm:*:grow-0">
-                {!editing && <EditButton label={t('common.edit')} onClick={startEdit} />}
+                {!editing && (
+                  <EditButton access="drivers:write" label={t('common.edit')} onClick={startEdit} />
+                )}
                 <RemoveButton
+                  access="drivers:write"
                   label={t('common.delete')}
                   onClick={() => {
                     setDeleteOpen(true);
@@ -460,7 +463,7 @@ export function VehicleDetail(): React.JSX.Element {
                       setHasSubmitted(false);
                     }}
                   />
-                  <SaveButton isPending={updateMutation.isPending} />
+                  <SaveButton access="drivers:write" isPending={updateMutation.isPending} />
                 </div>
               </form>
             ) : (
@@ -524,6 +527,7 @@ export function VehicleDetail(): React.JSX.Element {
               canWrite ? (
                 blocked ? (
                   <UnblockButton
+                    access="drivers:write"
                     label={t('vehicles.unblock')}
                     onClick={() => {
                       setBlockOpen(true);
@@ -531,6 +535,7 @@ export function VehicleDetail(): React.JSX.Element {
                   />
                 ) : (
                   <BlockButton
+                    access="drivers:write"
                     label={t('vehicles.block')}
                     onClick={() => {
                       setBlockOpen(true);
@@ -548,9 +553,13 @@ export function VehicleDetail(): React.JSX.Element {
               confirm={false}
               checked={vehicle.autochargeEnabled}
               disabled={!canWrite || autochargeMutation.isPending || !hasVehicleId}
-              onCheckedChange={(checked) => {
-                autochargeMutation.mutate(checked);
-              }}
+              onCheckedChange={
+                canWrite
+                  ? (checked) => {
+                      autochargeMutation.mutate(checked);
+                    }
+                  : undefined
+              }
             />
             {blocked && <FieldError>{t('vehicles.blockedDescription')}</FieldError>}
             <DescriptionList layout="grid">

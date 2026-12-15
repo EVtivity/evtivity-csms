@@ -28,7 +28,11 @@ vi.mock('@/lib/api', () => ({
   getApiErrorFieldDetails: () => ({}),
   ApiError: class ApiError extends Error {},
 }));
-vi.mock('@/lib/auth', () => ({ useHasAllSiteAccess: () => true }));
+vi.mock('@/lib/auth', () => ({
+  useHasAllSiteAccess: () => true,
+  useAuth: (select: (s: Record<string, unknown>) => unknown) =>
+    select({ permissions: ['drivers:write'], hasAllSiteAccess: true }),
+}));
 vi.mock('@/components/ui/toast', () => ({ useToast: () => ({ toast: vi.fn() }) }));
 vi.mock('@/components/avatar/PendingAvatarField', () => ({ PendingAvatarField: () => null }));
 

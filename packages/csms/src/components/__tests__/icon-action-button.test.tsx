@@ -12,11 +12,16 @@ import { CloseIconButton } from '@/components/close-icon-button';
 import { RefreshIconButton } from '@/components/refresh-icon-button';
 import { StopIconButton } from '@/components/stop-icon-button';
 
+// The shared buttons read the viewer's permissions; these tests pass access="local".
+vi.mock('@/lib/auth', () => ({
+  useAuth: (select: (s: { permissions: string[] }) => unknown) => select({ permissions: [] }),
+}));
+
 afterEach(cleanup);
 
 describe('IconActionButton', () => {
   it('is a ghost icon button named by its title', () => {
-    render(<RemoveIconButton title="Remove row" onClick={() => undefined} />);
+    render(<RemoveIconButton access="local" title="Remove row" onClick={() => undefined} />);
     const button = screen.getByRole('button', { name: 'Remove row' });
     expect(button.className).toContain('hover:bg-accent');
     expect(button.className).not.toContain('bg-secondary');
@@ -25,7 +30,7 @@ describe('IconActionButton', () => {
   });
 
   it('shows its title in the tooltip on hover', () => {
-    render(<RemoveIconButton title="Remove row" onClick={() => undefined} />);
+    render(<RemoveIconButton access="local" title="Remove row" onClick={() => undefined} />);
     expect(screen.queryByRole('tooltip')).toBeNull();
     fireEvent.mouseEnter(
       screen.getByRole('button', { name: 'Remove row' }).parentElement as Element,
@@ -49,7 +54,7 @@ describe('IconActionButton', () => {
     const onRow = vi.fn();
     render(
       <div onClick={onRow}>
-        <RemoveIconButton title="Remove row" onClick={onClick} />
+        <RemoveIconButton access="local" title="Remove row" onClick={onClick} />
       </div>,
     );
     fireEvent.click(screen.getByRole('button', { name: 'Remove row' }));
@@ -59,7 +64,7 @@ describe('IconActionButton', () => {
 
   it('does not click while disabled', () => {
     const onClick = vi.fn();
-    render(<RemoveIconButton title="Remove row" disabled onClick={onClick} />);
+    render(<RemoveIconButton access="local" title="Remove row" disabled onClick={onClick} />);
     fireEvent.click(screen.getByRole('button', { name: 'Remove row' }));
     expect(onClick).not.toHaveBeenCalled();
   });
@@ -73,7 +78,7 @@ describe('IconActionButton', () => {
     render(
       <>
         <RefreshIconButton title="Refresh" isPending onClick={() => undefined} />
-        <StopIconButton title="Stop" isPending onClick={() => undefined} />
+        <StopIconButton access="local" title="Stop" isPending onClick={() => undefined} />
       </>,
     );
     const refresh = screen.getByRole('button', { name: 'Refresh' });

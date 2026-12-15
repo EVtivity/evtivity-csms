@@ -317,6 +317,7 @@ function PaymentTerminalNewForm({ providers }: { providers: string[] }): React.J
             }}
           />
           <CreateButton
+            access="paymentTerminals:write"
             label={t('paymentTerminals.new.submit')}
             type="submit"
             disabled={create.isPending}

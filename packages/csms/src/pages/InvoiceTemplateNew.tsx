@@ -103,6 +103,7 @@ export function InvoiceTemplateNew(): React.JSX.Element {
           />
           <CreateButton
             label={t('invoiceTemplates.newTemplate')}
+            access="settings.invoiceTemplates:write"
             type="submit"
             disabled={create.isPending}
           />

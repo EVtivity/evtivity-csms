@@ -311,7 +311,7 @@ export const useAuth = create<AuthState>((set, get) => ({
       signedOut: false,
       mfaPending: null,
     });
-    api.post('/v1/access-logs', { action: 'login' }).catch(() => {});
+    api.post('/v1/access-logs/me', { action: 'login' }).catch(() => {});
   },
 
   completeMfaLogin: async (user: User, role: string | null) => {
@@ -340,7 +340,7 @@ export const useAuth = create<AuthState>((set, get) => ({
       mfaPending: null,
       mfaEnrollment: null,
     });
-    api.post('/v1/access-logs', { action: 'login' }).catch(() => {});
+    api.post('/v1/access-logs/me', { action: 'login' }).catch(() => {});
   },
 
   setMfaPending: (state: MfaPendingState) => {
@@ -360,7 +360,7 @@ export const useAuth = create<AuthState>((set, get) => ({
   },
 
   logout: async () => {
-    api.post('/v1/access-logs', { action: 'logout' }).catch(() => {});
+    api.post('/v1/access-logs/me', { action: 'logout' }).catch(() => {});
     try {
       // Wait for the server-side refresh-token revocation to land before
       // clearing local state. Fire-and-forget would race the unload event:

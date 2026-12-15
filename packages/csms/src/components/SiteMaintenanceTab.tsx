@@ -590,7 +590,7 @@ export function SiteMaintenanceTab({ siteId, timezone }: Props): React.JSX.Eleme
         )}
       </TabPanel>
 
-      {createOpen && (
+      {canWrite && createOpen && (
         <TabPanel title={t('maintenance.schedule')}>
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             <div className="space-y-4">

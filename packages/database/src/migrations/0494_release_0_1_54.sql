@@ -491,3 +491,96 @@ INSERT INTO "cronjobs" ("name", "schedule", "status", "next_run_at")
 SELECT 'invoice-ledger-backfill', '23 4 * * *', 'pending', now()
 WHERE NOT EXISTS (SELECT 1 FROM "cronjobs" WHERE "name" = 'invoice-ledger-backfill');
 -- end of finance block B
+--> statement-breakpoint
+-- v0.1.54 station display templates without the station ID (owner decision 2026-12-14): the
+-- Available and Occupied defaults drop the {{stationOcppId}} line in every language. Only a row
+-- whose body still equals the previous default exactly is rewritten; an edited template is kept,
+-- and a rerun matches nothing. The variable stays available to operators.
+UPDATE "station_message_templates" t
+SET "body" = d.new_body, "updated_at" = now()
+FROM (VALUES
+  ('available', 'en',
+    E'{{brandLine}}\n{{stationOcppId}}\n{{pricingDisplay}}\n{{#if taxRatePercent}}{{#if pricesIncludeTax}}incl.{{else}}excl.{{/if}} {{taxRatePercent}}% tax\n{{/if}}Plug in to start',
+    E'{{brandLine}}\n{{pricingDisplay}}\n{{#if taxRatePercent}}{{#if pricesIncludeTax}}incl.{{else}}excl.{{/if}} {{taxRatePercent}}% tax\n{{/if}}Plug in to start'),
+  ('occupied', 'en',
+    E'{{brandLine}}\n{{stationOcppId}}\nTap card or open app\nto start charging',
+    E'{{brandLine}}\nTap card or open app\nto start charging'),
+  ('available', 'de',
+    E'{{brandLine}}\n{{stationOcppId}}\n{{pricingDisplay}}\n{{#if taxRatePercent}}{{#if pricesIncludeTax}}inkl.{{else}}zzgl.{{/if}} {{taxRatePercent}} % MwSt.\n{{/if}}Zum Starten einstecken',
+    E'{{brandLine}}\n{{pricingDisplay}}\n{{#if taxRatePercent}}{{#if pricesIncludeTax}}inkl.{{else}}zzgl.{{/if}} {{taxRatePercent}} % MwSt.\n{{/if}}Zum Starten einstecken'),
+  ('occupied', 'de',
+    E'{{brandLine}}\n{{stationOcppId}}\nKarte vorhalten oder\nApp öffnen zum Laden',
+    E'{{brandLine}}\nKarte vorhalten oder\nApp öffnen zum Laden'),
+  ('available', 'es',
+    E'{{brandLine}}\n{{stationOcppId}}\n{{pricingDisplay}}\n{{#if taxRatePercent}}{{#if pricesIncludeTax}}Impuestos incluidos{{else}}Impuestos no incluidos{{/if}} ({{taxRatePercent}} %)\n{{/if}}Conecte para iniciar',
+    E'{{brandLine}}\n{{pricingDisplay}}\n{{#if taxRatePercent}}{{#if pricesIncludeTax}}Impuestos incluidos{{else}}Impuestos no incluidos{{/if}} ({{taxRatePercent}} %)\n{{/if}}Conecte para iniciar'),
+  ('occupied', 'es',
+    E'{{brandLine}}\n{{stationOcppId}}\nAcerque su tarjeta o\nabra la app para cargar',
+    E'{{brandLine}}\nAcerque su tarjeta o\nabra la app para cargar'),
+  ('available', 'zh',
+    E'{{brandLine}}\n{{stationOcppId}}\n{{pricingDisplay}}\n{{#if taxRatePercent}}{{#if pricesIncludeTax}}含税{{else}}不含税{{/if}}（税率 {{taxRatePercent}}%）\n{{/if}}插枪即可开始充电',
+    E'{{brandLine}}\n{{pricingDisplay}}\n{{#if taxRatePercent}}{{#if pricesIncludeTax}}含税{{else}}不含税{{/if}}（税率 {{taxRatePercent}}%）\n{{/if}}插枪即可开始充电'),
+  ('occupied', 'zh',
+    E'{{brandLine}}\n{{stationOcppId}}\n请刷卡或打开应用\n开始充电',
+    E'{{brandLine}}\n请刷卡或打开应用\n开始充电'),
+  ('available', 'zh-TW',
+    E'{{brandLine}}\n{{stationOcppId}}\n{{pricingDisplay}}\n{{#if taxRatePercent}}{{#if pricesIncludeTax}}含稅{{else}}未稅{{/if}}（稅率 {{taxRatePercent}}%）\n{{/if}}插槍即可開始充電',
+    E'{{brandLine}}\n{{pricingDisplay}}\n{{#if taxRatePercent}}{{#if pricesIncludeTax}}含稅{{else}}未稅{{/if}}（稅率 {{taxRatePercent}}%）\n{{/if}}插槍即可開始充電'),
+  ('occupied', 'zh-TW',
+    E'{{brandLine}}\n{{stationOcppId}}\n請感應卡片或開啟 App\n開始充電',
+    E'{{brandLine}}\n請感應卡片或開啟 App\n開始充電')
+) AS d("state", "language", old_body, new_body)
+WHERE t."state" = d."state" AND t."language" = d."language" AND t."body" = d.old_body;
+-- end of station display templates without the station ID block
+--> statement-breakpoint
+-- Station display delivery block (features/station-message.md, "Delivery rule"):
+-- before this release a station_message_pushes row was written when the
+-- command was published, not when the station accepted it, so a stored row
+-- does not prove the station holds that screen and its matching content hash
+-- skipped the slot on every later render. Every row is cleared; the next
+-- render of each station (a status change, a boot, a configuration change, the
+-- charging cron tick) sends its slots again and records only what the station
+-- accepts. A rerun of this file clears rows the new code wrote, which costs
+-- one resend per station at its next render and nothing else.
+DELETE FROM "station_message_pushes";
+-- end of station display delivery block
+--> statement-breakpoint
+-- Client action log block: the server now redacts the metadata a CSMS or
+-- portal client reports and marks the entry with "bodyRedacted". The body of
+-- older client entries, which lack the mark, is removed, so every client entry
+-- follows the same rule. A rerun finds no unmarked body and changes nothing.
+UPDATE "access_logs"
+SET "metadata" = "metadata" - 'body'
+WHERE "category" IN ('action', 'portal')
+  AND jsonb_typeof("metadata") = 'object'
+  AND "metadata" ? 'body'
+  AND NOT ("metadata" ? 'bodyRedacted');
+--> statement-breakpoint
+-- API log rows follow the current name and content rules for "hmacKey" and a
+-- PEM "clientKey"; a rerun finds only redacted values.
+UPDATE "access_logs"
+SET "metadata" = jsonb_set("metadata", '{hmacKey}', '"[REDACTED]"')
+WHERE "category" = 'api'
+  AND jsonb_typeof("metadata") = 'object'
+  AND "metadata" ? 'hmacKey'
+  AND "metadata" ->> 'hmacKey' IS DISTINCT FROM '[REDACTED]';
+--> statement-breakpoint
+UPDATE "access_logs"
+SET "metadata" = jsonb_set("metadata", '{clientKey}', '"[REDACTED]"')
+WHERE "category" = 'api'
+  AND jsonb_typeof("metadata") = 'object'
+  AND "metadata" ->> 'clientKey' ~ '-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----';
+-- end of client action log block
+--> statement-breakpoint
+-- The device model report (GetBaseReport FullInventory) the CSMS asks an OCPP
+-- 2.x station for after it learns a connector by auto-discovery: the request
+-- id, the completed report and a NotSupported answer with the firmware then.
+CREATE TABLE IF NOT EXISTS "station_inventory_reports" (
+  "station_id" text PRIMARY KEY NOT NULL REFERENCES "charging_stations"("id") ON DELETE CASCADE,
+  "request_id" integer,
+  "requested_at" timestamp with time zone,
+  "completed_at" timestamp with time zone,
+  "not_supported_at" timestamp with time zone,
+  "not_supported_firmware" varchar(255),
+  "updated_at" timestamp with time zone DEFAULT now() NOT NULL
+);

@@ -288,10 +288,12 @@ describe('OcppServer integration', () => {
   });
 
   describe('station.Ready', () => {
+    const afterBootOf = new Map<string, unknown>();
     function collectReady(srv: OcppServer): string[] {
       const ready: string[] = [];
       srv.getEventBus().subscribe('station.Ready', (event) => {
         ready.push(event.aggregateId);
+        afterBootOf.set(event.aggregateId, event.payload['afterBoot']);
         return Promise.resolve();
       });
       return ready;
@@ -309,6 +311,8 @@ describe('OcppServer integration', () => {
       await bootStation(ws);
       await new Promise((resolve) => setTimeout(resolve, 50));
       expect(ready).toEqual(['TEST-READY-BOOT']);
+      // A boot: the station message pipeline sends every display slot again.
+      expect(afterBootOf.get('TEST-READY-BOOT')).toBe(true);
       ws.close();
     });
 
@@ -327,6 +331,7 @@ describe('OcppServer integration', () => {
       await new Promise((resolve) => setTimeout(resolve, 50));
 
       expect(ready).toEqual(['TEST-READY-RECONNECT']);
+      expect(afterBootOf.get('TEST-READY-RECONNECT')).toBe(false);
       ws.close();
     });
   });

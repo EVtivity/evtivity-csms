@@ -15,6 +15,18 @@ vi.mock('@/components/fleet-combobox', () => ({ FleetCombobox: () => null }));
 
 import { UserAccessField, accessKindForRole, offeredRoles } from '../UserAccessField';
 
+// The viewer holds the write permissions of the controls under test, at every site.
+vi.mock('@/lib/auth', async () => {
+  const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
+  const granted = new Set<string>([]);
+  const mocked = {
+    useHasPermission: (perm: string) => granted.has(perm),
+    useHasAllSiteAccess: () => true,
+    useHasCompanyWidePermission: (perm: string) => granted.has(perm),
+  };
+  return { ...mocked, useAuth: mockUseAuth(mocked) };
+});
+
 const ROLES = [
   { id: 'rol_000000000002', name: 'operator' },
   { id: 'rol_000000000004', name: 'fleet_manager' },

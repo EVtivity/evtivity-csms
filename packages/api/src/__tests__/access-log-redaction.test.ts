@@ -2,7 +2,12 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect } from 'vitest';
-import { REDACTED, redactAccessLogBody } from '../lib/access-log-redaction.js';
+import {
+  REDACTED,
+  redactAccessLogBody,
+  redactClientLogMetadata,
+  redactStoredLogMetadata,
+} from '../lib/access-log-redaction.js';
 
 describe('redactAccessLogBody', () => {
   it('redacts the SAML reply and its RelayState of the SSO callback', () => {
@@ -304,5 +309,148 @@ describe('redactAccessLogBody', () => {
         imsi: '310260000000001',
       }),
     ).toEqual({ iccid: '8900000000000000300', imsi: REDACTED });
+  });
+});
+
+// The metadata a CSMS or portal client reports for its action log entry.
+describe('redactClientLogMetadata', () => {
+  it('redacts a nested proof password and provider secrets in the reported body', () => {
+    const out = redactClientLogMetadata({
+      path: '/v1/settings/stripe',
+      body: {
+        secretKey: 'sk_live_x',
+        connectWebhookSecret: 'whsec_x',
+        publishableKey: 'pk_live_x',
+        proof: { kind: 'password', password: 'P@ss' },
+      },
+    });
+    expect(out).toEqual({
+      path: '/v1/settings/stripe',
+      body: {
+        secretKey: REDACTED,
+        connectWebhookSecret: REDACTED,
+        publishableKey: 'pk_live_x',
+        proof: { kind: 'password', password: REDACTED },
+      },
+      bodyRedacted: true,
+    });
+  });
+
+  it('applies the rules of the reported path, without its query', () => {
+    const out = redactClientLogMetadata({
+      path: '/v1/settings/googleMaps.apiKeyEnc?x=1',
+      body: { value: 'AIzaSecret' },
+    });
+    expect(out['body']).toEqual({ value: REDACTED });
+  });
+
+  it('redacts secret names outside the body and in arrays', () => {
+    const out = redactClientLogMetadata({
+      path: '/v1/x',
+      token: 't',
+      body: [{ recoveryCode: 'r' }],
+    });
+    expect(JSON.stringify(out)).not.toMatch(/"t"|"r"/);
+    expect(out['bodyRedacted']).toBe(true);
+  });
+
+  it('keeps no CSV, import rows or settings value whatever form the reported path takes', () => {
+    const csv = 'idToken,tokenType,label,memberEmail\nCARD-SECRET-1,ISO14443,Van,m@x.example\n';
+    for (const path of [
+      '/v1/fleets/flt_123/cards/import',
+      '/v1/fleets/flt_123/departures/import/',
+      '/V1/Fleets/flt_123/Cards/Import',
+      '/v1/fleets/flt%5F123/cards%2Fimport',
+      '/v1/other',
+      42,
+    ]) {
+      const out = redactClientLogMetadata({ path, body: { csv } });
+      expect(out['body'], String(path)).toEqual({
+        csvBytes: Buffer.byteLength(csv, 'utf8'),
+        csvRows: 2,
+      });
+    }
+    for (const path of [
+      '/v1/SETTINGS/googleMaps.apiKeyEnc/',
+      '/v1/settings%2FgoogleMaps.apiKeyEnc',
+      '/v1/x',
+    ]) {
+      const out = redactClientLogMetadata({ path, body: { value: 'AIzaSecret' } });
+      expect(out['body'], path).toEqual({ value: REDACTED });
+    }
+    const rows = redactClientLogMetadata({
+      path: '/v1/SIMS/import/',
+      body: { rows: [{ iccid: '8900000000000000300' }] },
+    });
+    expect(rows['body']).toEqual({ rows: 1 });
+    const otherRows = redactClientLogMetadata({
+      path: '/v1/sims/import;x',
+      body: { rows: [{ iccid: '8900000000000000300' }, { iccid: '8900000000000000301' }] },
+    });
+    expect(otherRows['body']).toEqual({ rows: 2 });
+  });
+
+  it('survives a malformed escape in the reported path', () => {
+    const out = redactClientLogMetadata({ path: '/v1/settings/%E0%A4%A', body: { value: 'k' } });
+    expect(out['body']).toEqual({ value: REDACTED });
+  });
+
+  it('marks an entry without metadata', () => {
+    expect(redactClientLogMetadata(undefined)).toEqual({ bodyRedacted: true });
+  });
+});
+
+describe('HMAC keys and PEM private keys', () => {
+  const pem = '-----BEGIN PRIVATE KEY-----\nMIIEv\n-----END PRIVATE KEY-----';
+
+  it('redacts the Adyen hmacKey', () => {
+    const out = redactAccessLogBody('/v1/settings/adyen', {
+      hmacKey: 'AA11',
+      merchantAccount: 'M',
+    });
+    expect(out).toEqual({ hmacKey: REDACTED, merchantAccount: 'M' });
+  });
+
+  it('redacts a PEM private key in any field', () => {
+    const out = redactAccessLogBody('/v1/css/stations', { clientKey: pem, clientCert: 'cert' });
+    expect(JSON.stringify(out)).not.toContain('MIIEv');
+    expect(out['clientCert']).toBe('cert');
+    expect(redactAccessLogBody('/v1/x', { note: '-----BEGIN EC PRIVATE KEY-----\nabc' })).toEqual({
+      note: REDACTED,
+    });
+  });
+});
+
+describe('redactStoredLogMetadata', () => {
+  it('redacts a client row on read, a spoofed mark included, without adding the mark', () => {
+    const out = redactStoredLogMetadata('action', null, {
+      path: '/v1/settings/stripe',
+      clientReported: true,
+      body: { secretKey: 'sk', proof: { password: 'p' } },
+    });
+    expect(out).toEqual({
+      path: '/v1/settings/stripe',
+      clientReported: true,
+      body: { secretKey: REDACTED, proof: { password: REDACTED } },
+    });
+    const spoofed = redactStoredLogMetadata('portal', null, {
+      bodyRedacted: true,
+      body: { value: 'AIza', hmacKey: 'h' },
+    });
+    expect(spoofed).toEqual({ bodyRedacted: true, body: { value: REDACTED, hmacKey: REDACTED } });
+  });
+
+  it('redacts an api row by its path rules on read', () => {
+    expect(
+      redactStoredLogMetadata('api', '/v1/settings/adyen', { hmacKey: 'h', merchantAccount: 'M' }),
+    ).toEqual({ hmacKey: REDACTED, merchantAccount: 'M' });
+    expect(redactStoredLogMetadata('api', '/v1/settings/x', { value: 'v' })).toEqual({
+      value: REDACTED,
+    });
+  });
+
+  it('leaves empty and non-object metadata alone', () => {
+    expect(redactStoredLogMetadata('api', null, null)).toBeNull();
+    expect(redactStoredLogMetadata('action', null, ['a'])).toEqual(['a']);
   });
 });

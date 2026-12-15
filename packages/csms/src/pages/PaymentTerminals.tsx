@@ -239,6 +239,7 @@ function PaymentTerminalsList(): React.JSX.Element {
             <ExportButton label={t('paymentTerminals.exportCsv')} onClick={handleExport} />
             {canWrite && (
               <CreateButton
+                access="paymentTerminals:write"
                 label={t('paymentTerminals.create')}
                 onClick={() => {
                   void navigate('/payment-terminals/new');

@@ -13,6 +13,7 @@ import { useLoadedValues, useSavedBaseline } from '@/hooks/use-loaded-values';
 import { SettingToggleRow } from '@/components/ui/setting-toggle-row';
 import { SaveError } from '@/components/ui/field-error';
 import { FormField } from '@/components/ui/form-field';
+import { useHasCompanyWidePermission } from '@/lib/auth';
 
 const ISO15118_KEY = 'smartCharging.iso15118Enabled';
 const MAX_POWER_KEY = 'smartCharging.defaultMaxPowerW';
@@ -41,6 +42,7 @@ function parseMaxPowerW(text: string): number | null {
  */
 export function SmartChargingDefaultsSettings({ settings }: Props): React.JSX.Element {
   const { t } = useTranslation();
+  const canWriteSystem = useHasCompanyWidePermission('settings.system:write');
   const queryClient = useQueryClient();
   const [hasSubmitted, setHasSubmitted] = useState(false);
   const storedIso = settings?.[ISO15118_KEY];
@@ -104,6 +106,7 @@ export function SmartChargingDefaultsSettings({ settings }: Props): React.JSX.El
             description={t('settings.smartChargingDefaults.iso15118Help')}
             offDescription={t('settings.smartChargingDefaults.iso15118OffEffect')}
             checked={values.iso15118Enabled}
+            disabled={!canWriteSystem}
             onCheckedChange={(checked) => {
               update({ iso15118Enabled: checked });
             }}
@@ -136,7 +139,11 @@ export function SmartChargingDefaultsSettings({ settings }: Props): React.JSX.El
             />
           </FormField>
           <div className="flex items-center gap-3">
-            <SaveButton isPending={mutation.isPending} disabled={!hasUnsavedChanges} />
+            <SaveButton
+              access={canWriteSystem}
+              isPending={mutation.isPending}
+              disabled={!hasUnsavedChanges}
+            />
             {hasUnsavedChanges && (
               <p className="text-sm text-muted-foreground">{t('settings.unsavedChanges')}</p>
             )}

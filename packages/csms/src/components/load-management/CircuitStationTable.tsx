@@ -13,14 +13,10 @@ import {
   isEvseDefaultsMethod,
   type LoadLimitMethod,
 } from '@evtivity/load-rules/load-allocation';
-import type { StationLimitView } from './evse-limit-text';
 import { StationOnlineBadge } from '@/components/StationOnlineBadge';
 import { StationStatusBadge } from '@/components/StationStatusBadge';
-import {
-  unitBudgetsQueryKey,
-  type EvseLimitView,
-  type UnitBudgetUnit,
-} from './StationUnitBudgetRows';
+import type { EvseLimitView, StationLimitView } from './evse-limit-text';
+import { unitBudgetsQueryKey, type UnitBudgetUnit } from './unit-budget-types';
 import type { MaxPowerParts } from './station-formulas';
 import type { StationLimitIssue } from '@evtivity/load-rules/station-limit-status';
 import { stationLimitStatusLabel } from './StationLimitStatusBadge';

@@ -169,13 +169,13 @@ export function aiInsightScopeRoutes(app: FastifyInstance): void {
   app.put(
     '/settings/ai/insights-scope',
     {
-      onRequest: [authorize('settings.system:write')],
+      onRequest: [authorize('settings.system:write', 'settings.ai:write')],
       preValidation: [rejectUnknownBodyKeys(updateScopeBody)],
       schema: {
         tags: ['Settings'],
         summary: 'Update the AI insights scope',
         description:
-          'Sets the mode and, for selected, the sites to select or unselect and the stations to turn on or off (only the listed ones change). Switching to all selects every site and turns every station on. A site or station that leaves the scope gets no new insight or worker action; its open insights are dismissed and its waiting actions expire. Users with access to every site only.',
+          'Sets the mode and, for selected, the sites to select or unselect and the stations to turn on or off (only the listed ones change). Switching to all selects every site and turns every station on. A site or station that leaves the scope gets no new insight or worker action; its open insights are dismissed and its waiting actions expire. Needs settings.system:write and settings.ai:write. Users with access to every site only.',
         operationId: 'updateAiInsightScope',
         security: [{ bearerAuth: [] }],
         body: zodSchema(updateScopeBody),

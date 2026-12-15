@@ -425,7 +425,13 @@ function ArrayFieldRenderer({
           )}
         </div>
       ))}
-      <CreateButton label={t('commands.addItem')} variant="outline" size="sm" onClick={addItem} />
+      <CreateButton
+        access="local"
+        label={t('commands.addItem')}
+        variant="outline"
+        size="sm"
+        onClick={addItem}
+      />
     </fieldset>
   );
 }

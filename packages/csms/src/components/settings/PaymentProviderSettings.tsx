@@ -515,6 +515,7 @@ function PaymentProviderForm({ data }: { data: PaymentSettingsResponse }): React
             <p className="text-sm text-muted-foreground">{t('settings.unsavedChanges')}</p>
           )}
           <SaveButton
+            access={canWrite}
             isPending={saveMutation.isPending}
             disabled={!hasUnsavedChanges || saveMutation.isPending}
           />

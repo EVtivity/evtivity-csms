@@ -162,6 +162,7 @@ export function AssignStationDialog({
             }}
           />
           <CreateButton
+            access="loadManagement:write"
             label={t('loadManagement.addStation')}
             disabled={selectedId == null || mutation.isPending}
             onClick={() => {

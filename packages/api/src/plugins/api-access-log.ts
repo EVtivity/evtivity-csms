@@ -17,6 +17,7 @@ const SKIP_LOG_PATHS = new Set([
   // meaningless. Path comes from packages/api/src/routes/events.ts.
   '/v1/events/stream',
   '/v1/access-logs',
+  '/v1/access-logs/me',
   '/v1/portal/access-logs',
 ]);
 

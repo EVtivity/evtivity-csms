@@ -21,6 +21,7 @@ import { api, getApiErrorCode } from '@/lib/api';
 import { EmptyState } from '@/components/ui/content-state';
 import { SaveError } from '@/components/ui/field-error';
 import { FormField } from '@/components/ui/form-field';
+import { useHasPermission } from '@/lib/auth';
 
 interface Attachment {
   id: number;
@@ -71,6 +72,7 @@ interface CaseInfoSidebarProps {
 
 export function CaseInfoSidebar({ caseDetail }: CaseInfoSidebarProps): React.JSX.Element {
   const { t } = useTranslation();
+  const canWriteSupport = useHasPermission('support:write');
   const queryClient = useQueryClient();
 
   const [editStatus, setEditStatus] = useState('');
@@ -223,6 +225,7 @@ export function CaseInfoSidebar({ caseDetail }: CaseInfoSidebarProps): React.JSX
           <div className="flex flex-wrap items-center justify-end gap-3">
             {updateMutation.isSuccess && <SavedMessage />}
             <SaveButton
+              access="support:write"
               isPending={updateMutation.isPending}
               type="button"
               onClick={handleSidebarUpdate}
@@ -271,17 +274,19 @@ export function CaseInfoSidebar({ caseDetail }: CaseInfoSidebarProps): React.JSX
                     )}
                     <span className="truncate flex-1">{att.fileName}</span>
                   </button>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setDeleteAttachment(att);
-                    }}
-                    className="shrink-0 p-0.5 text-muted-foreground hover:text-destructive"
-                    aria-label={t('supportCases.deleteAttachment')}
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
+                  {canWriteSupport && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setDeleteAttachment(att);
+                      }}
+                      className="shrink-0 p-0.5 text-muted-foreground hover:text-destructive"
+                      aria-label={t('supportCases.deleteAttachment')}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  )}
                   <span className="shrink-0 text-xs text-muted-foreground">
                     {formatFileSize(att.fileSize)}
                   </span>

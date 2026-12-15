@@ -13,6 +13,7 @@ import { Input } from '@/components/ui/input';
 import { PasswordInput } from '@/components/ui/password-input';
 import { useLoadedValues } from '@/hooks/use-loaded-values';
 import { api } from '@/lib/api';
+import { useHasCompanyWidePermission } from '@/lib/auth';
 import { SavedMessage } from '@/components/saved-message';
 import { getErrorMessage } from '@/lib/error-message';
 import { SettingToggleRow } from '@/components/ui/setting-toggle-row';
@@ -24,6 +25,7 @@ interface Props {
 }
 
 export function SecurityRecaptchaSettings({ settings }: Props): React.JSX.Element {
+  const canWrite = useHasCompanyWidePermission('settings.security:write');
   const { t } = useTranslation();
   const queryClient = useQueryClient();
 
@@ -50,8 +52,8 @@ export function SecurityRecaptchaSettings({ settings }: Props): React.JSX.Elemen
   // The stored state, not the unsaved toggle: the warning says what protects sign-up now.
   const savedEnabled = settings?.['security.recaptcha.enabled'] === true;
 
-  // The GET returns the secret only with settings.system:read; the flag says
-  // whether one is stored for every reader.
+  // The GET never returns the secret (security case 759); the flag says
+  // whether one is stored.
   const hasSavedSecret = settings?.['security.recaptcha.secretKeyConfigured'] === true;
 
   const mutation = useMutation({
@@ -109,6 +111,7 @@ export function SecurityRecaptchaSettings({ settings }: Props): React.JSX.Elemen
           <SettingToggleRow
             label={t('settings.recaptchaEnabled')}
             checked={enabled}
+            disabled={!canWrite}
             onCheckedChange={() => {
               setValues((v) => ({ ...v, enabled: !v.enabled }));
             }}
@@ -147,7 +150,7 @@ export function SecurityRecaptchaSettings({ settings }: Props): React.JSX.Elemen
             <DecimalInput id="recaptcha-threshold" value={threshold} onChange={setThreshold} />
           </FormField>
 
-          <SaveButton isPending={mutation.isPending} />
+          <SaveButton access={canWrite} isPending={mutation.isPending} />
 
           {mutation.isSuccess && <SavedMessage>{t('settings.recaptchaSaved')}</SavedMessage>}
           {mutation.isError && (

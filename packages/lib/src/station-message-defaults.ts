@@ -33,8 +33,8 @@ export const STATION_MESSAGE_DEFAULTS: Record<
 > = {
   en: {
     available:
-      '{{brandLine}}\n{{stationOcppId}}\n{{pricingDisplay}}\n{{#if taxRatePercent}}{{#if pricesIncludeTax}}incl.{{else}}excl.{{/if}} {{taxRatePercent}}% tax\n{{/if}}Plug in to start',
-    occupied: '{{brandLine}}\n{{stationOcppId}}\nTap card or open app\nto start charging',
+      '{{brandLine}}\n{{pricingDisplay}}\n{{#if taxRatePercent}}{{#if pricesIncludeTax}}incl.{{else}}excl.{{/if}} {{taxRatePercent}}% tax\n{{/if}}Plug in to start',
+    occupied: '{{brandLine}}\nTap card or open app\nto start charging',
     reserved:
       '{{brandLine}}\nReserved\n{{#if driverFirstName}}for {{driverFirstName}}{{/if}}\nuntil {{reservationExpiresAt}}',
     charging:
@@ -67,8 +67,8 @@ export const STATION_MESSAGE_DEFAULTS: Record<
   },
   de: {
     available:
-      '{{brandLine}}\n{{stationOcppId}}\n{{pricingDisplay}}\n{{#if taxRatePercent}}{{#if pricesIncludeTax}}inkl.{{else}}zzgl.{{/if}} {{taxRatePercent}} % MwSt.\n{{/if}}Zum Starten einstecken',
-    occupied: '{{brandLine}}\n{{stationOcppId}}\nKarte vorhalten oder\nApp öffnen zum Laden',
+      '{{brandLine}}\n{{pricingDisplay}}\n{{#if taxRatePercent}}{{#if pricesIncludeTax}}inkl.{{else}}zzgl.{{/if}} {{taxRatePercent}} % MwSt.\n{{/if}}Zum Starten einstecken',
+    occupied: '{{brandLine}}\nKarte vorhalten oder\nApp öffnen zum Laden',
     reserved:
       '{{brandLine}}\nReserviert\n{{#if driverFirstName}}für {{driverFirstName}}{{/if}}\nbis {{reservationExpiresAt}}',
     charging:
@@ -102,8 +102,8 @@ export const STATION_MESSAGE_DEFAULTS: Record<
   },
   es: {
     available:
-      '{{brandLine}}\n{{stationOcppId}}\n{{pricingDisplay}}\n{{#if taxRatePercent}}{{#if pricesIncludeTax}}Impuestos incluidos{{else}}Impuestos no incluidos{{/if}} ({{taxRatePercent}} %)\n{{/if}}Conecte para iniciar',
-    occupied: '{{brandLine}}\n{{stationOcppId}}\nAcerque su tarjeta o\nabra la app para cargar',
+      '{{brandLine}}\n{{pricingDisplay}}\n{{#if taxRatePercent}}{{#if pricesIncludeTax}}Impuestos incluidos{{else}}Impuestos no incluidos{{/if}} ({{taxRatePercent}} %)\n{{/if}}Conecte para iniciar',
+    occupied: '{{brandLine}}\nAcerque su tarjeta o\nabra la app para cargar',
     reserved:
       '{{brandLine}}\nReservado\n{{#if driverFirstName}}para {{driverFirstName}}{{/if}}\nhasta {{reservationExpiresAt}}',
     charging:
@@ -137,8 +137,8 @@ export const STATION_MESSAGE_DEFAULTS: Record<
   },
   zh: {
     available:
-      '{{brandLine}}\n{{stationOcppId}}\n{{pricingDisplay}}\n{{#if taxRatePercent}}{{#if pricesIncludeTax}}含税{{else}}不含税{{/if}}（税率 {{taxRatePercent}}%）\n{{/if}}插枪即可开始充电',
-    occupied: '{{brandLine}}\n{{stationOcppId}}\n请刷卡或打开应用\n开始充电',
+      '{{brandLine}}\n{{pricingDisplay}}\n{{#if taxRatePercent}}{{#if pricesIncludeTax}}含税{{else}}不含税{{/if}}（税率 {{taxRatePercent}}%）\n{{/if}}插枪即可开始充电',
+    occupied: '{{brandLine}}\n请刷卡或打开应用\n开始充电',
     reserved:
       '{{brandLine}}\n已预约\n{{#if driverFirstName}}预约人：{{driverFirstName}}{{/if}}\n保留至 {{reservationExpiresAt}}',
     charging:
@@ -170,8 +170,8 @@ export const STATION_MESSAGE_DEFAULTS: Record<
   },
   'zh-TW': {
     available:
-      '{{brandLine}}\n{{stationOcppId}}\n{{pricingDisplay}}\n{{#if taxRatePercent}}{{#if pricesIncludeTax}}含稅{{else}}未稅{{/if}}（稅率 {{taxRatePercent}}%）\n{{/if}}插槍即可開始充電',
-    occupied: '{{brandLine}}\n{{stationOcppId}}\n請感應卡片或開啟 App\n開始充電',
+      '{{brandLine}}\n{{pricingDisplay}}\n{{#if taxRatePercent}}{{#if pricesIncludeTax}}含稅{{else}}未稅{{/if}}（稅率 {{taxRatePercent}}%）\n{{/if}}插槍即可開始充電',
+    occupied: '{{brandLine}}\n請感應卡片或開啟 App\n開始充電',
     reserved:
       '{{brandLine}}\n已預約\n{{#if driverFirstName}}預約人：{{driverFirstName}}{{/if}}\n保留至 {{reservationExpiresAt}}',
     charging:

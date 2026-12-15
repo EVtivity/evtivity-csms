@@ -135,6 +135,7 @@ export function StripePaymentMethodDomainCard({
             {canWrite &&
               (data.registration == null ? (
                 <CreateButton
+                  access={canWrite}
                   label={t('settings.stripeWalletDomainRegister')}
                   pending={register.isPending}
                   onClick={() => {

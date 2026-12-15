@@ -236,6 +236,7 @@ export function StationLimitCheckSection({
             actions={
               canRun && !running ? (
                 <StartButton
+                  access="loadManagement:write"
                   label={t('limitCheck.start')}
                   onClick={() => {
                     start.mutate();

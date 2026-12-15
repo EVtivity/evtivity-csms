@@ -122,6 +122,7 @@ export function SessionVehicle({
       {capture != null && driverId != null && canWrite && !vehicleOwnsId && (
         <div className="pt-2">
           <UseVehicleButton
+            access="drivers:write"
             label={t('sessions.useVehicleForPlugIn')}
             onClick={() => {
               setOpen(true);

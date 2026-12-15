@@ -781,6 +781,22 @@
         "received": "收款日期",
         "payer": "付款人",
         "unassigned": "未分配"
+      },
+      "sessionRevenue": {
+        "revenue": "收入（含税）",
+        "revenueInfo": "该期间充电会话和预约费用的收入，扣除退款，含税。",
+        "revenuePerSession": "每次收入",
+        "revenuePerSessionInfo": "该期间每个已完成充电会话的平均收入，含税。",
+        "transactions": "交易",
+        "transactionsInfo": "该期间已计费的充电会话和预约费用收费。",
+        "netRevenue": "收入（不含税）",
+        "netRevenueInfo": "该期间的不含税收入。每个会话的收费金额按其费率的税率拆分。",
+        "tax": "已收税额",
+        "taxInfo": "该期间收入中包含的税款。税款应缴纳给税务机关，不属于利润。",
+        "electricityCost": "电费",
+        "electricityCostInfo": "该期间开始的会话的批发电费，按已配置的充电站费率计算。",
+        "profit": "利润",
+        "profitInfo": "该期间不含税收入减去其电费。没有电费的会话，以及发票付清前未付款的记账会话，不计算在内。"
       }
     }
   },
@@ -1223,7 +1239,8 @@
     "picker": {
       "noSitesPicked": "尚未添加充电站。请在下方搜索充电站并添加。",
       "removeSite": "移除 {{name}}"
-    }
+    },
+    "freeVendPlatformFeeAllSites": "此充电站收取平台费，只有可访问所有充电站的用户才能在此开启免费充电。"
   },
   "stations": {
     "title": "充电桩",
@@ -2623,6 +2640,7 @@
     "ssoLinkDescription": "只有在允许关联后，SSO 才会登录现有的密码账户。之后第一次 SSO 登录会将账户绑定到其身份提供商用户。",
     "ssoLinked": "已关联：此账户使用其身份提供商用户登录。",
     "ssoLinkPending": "已允许：下一次 SSO 登录将关联此账户。",
+    "ssoLinkNotAllowed": "未允许：单点登录不能以此账户登录。",
     "ssoLinkAllow": "允许 SSO 登录",
     "ssoLinkWithdraw": "撤回",
     "ssoLinkProofHint": "请确认您的身份，以允许单点登录以此账户登录。",
@@ -2916,7 +2934,7 @@
     },
     "invoices": {
       "unbilledTitle": "未开票会话",
-      "unbilledDescription": "记账到此车队、尚未开票且在月底前结束的会话。之后结束的会话计入下一张发票。",
+      "unbilledDescription": "记账到此车队、尚未列入任何发票的会话。",
       "period": "月份",
       "sessions": "会话",
       "energy": "电量",
@@ -2932,7 +2950,9 @@
         "zero_cost": "无费用",
         "uncosted": "无最终费用"
       },
-      "existingInvoice": "本月已有发票。请先开具贷项通知单再重新开票：",
+      "monthInvoiced": "{{month}} 已开票：<invoice>{{number}}</invoice>。下方列出的会话不在该发票中，将计入下一张发票。",
+      "monthNotInvoiced": "{{month}} 尚未开票。",
+      "nothingToInvoice": "{{month}} 没有需要开票的内容。",
       "generate": "生成发票",
       "generateTitle": "生成车队发票",
       "generateConfirm": "开具 {{period}} 金额为 {{total}} 的发票，并将 PDF 通过电子邮件发送给账单联系人？已开具的发票只能通过贷项通知单更正。",
@@ -3405,7 +3425,8 @@
     "deactivationReason": "停用原因",
     "fleet": "车队",
     "noFleet": "无车队",
-    "fleetHint": "拥有此 RFID 卡的车队。没有成员持有的卡记入车队账户，也可以将卡交给车队成员。"
+    "fleetHint": "拥有此 RFID 卡的车队。没有成员持有的卡记入车队账户，也可以将卡交给车队成员。",
+    "driverNeedsDriversWrite": "只有可以编辑驾驶员的用户才能将 RFID 卡关联到驾驶员。"
   },
   "commands": {
     "advancedCommand": "高级命令",
@@ -3770,6 +3791,7 @@
     "webhookSigningSecretFailed": "签名密钥未更改。",
     "smtpSaveFailed": "SMTP 设置保存失败。",
     "smtpProofHint": "主机和端口决定 SMTP 密码和每封邮件发送到哪里，因此更改它们需要重新确认。",
+    "smtpPasswordClearedOnMove": "更改主机或端口会删除已存储的密码。请重新输入密码以继续发送电子邮件。",
     "twilio": "Twilio 短信",
     "twilioDescription": "配置 Twilio 以发送短信通知。",
     "twilioAccountSid": "Account SID",
@@ -4376,8 +4398,8 @@
     "adyenWebhookNoEndpoints": "此商户账户中没有此 URL 上的 EVtivity Webhook。",
     "adyenWebhookNotConfigured": "请先保存 API 密钥和商户账户，才能创建或列出 Webhook。",
     "adyenWebhookLoadFailed": "无法从 Adyen 读取 Webhook。",
-    "secretStoredPlaceholder": "已存储的值已隐藏",
-    "secretStoredHint": "已存储一个值。查看该值需要“Settings - System”读取权限。将字段留空可保留该值，输入新值可替换它。",
+    "secretStoredPlaceholder": "已配置",
+    "secretStoredHint": "已存储一个值。将字段留空可保留该值，输入新值可替换它。",
     "secretRemove": "删除已存储的值",
     "secretRemovePending": "保存时将删除已存储的值。",
     "secretRemoveUndo": "保留",
@@ -4389,6 +4411,9 @@
     "aiApiKey": "API 密钥",
     "aiBaseUrl": "基础 URL（可选）",
     "aiBaseUrlHint": "留空则使用官方端点。必须是公共主机上的 https URL。",
+    "aiBaseUrlKeyCleared": "更改基础 URL 会删除此提供商已存储的 API 密钥以及用户为其保存的个人密钥。请在此表单中重新输入密钥，以使此提供商继续工作。",
+    "aiBaseUrlPersonalKeysCleared": "更改基础 URL 会删除用户为此提供商保存的个人 API 密钥。您在此处输入的密钥会在新的基础 URL 之后保存。",
+    "aiBaseUrlProofHint": "基础 URL 决定 API 密钥发送到哪里，因此更改它需要重新确认。",
     "aiProvider": "提供商",
     "aiProviderNone": "未设置",
     "aiProviderNoKey": "此提供商尚未设置 API 密钥。",
@@ -5268,7 +5293,7 @@
     "FLEET_BILLING_OLD_PODS_CONNECTED": "仍有旧版本的进程处于连接状态。请完成升级后再更改车队计费。",
     "FLEET_BILLING_VERSION_CHECK_STALE": "Worker 最近未运行版本检查，无法确认升级。请检查 Worker 是否正在运行，然后再更改车队计费。",
     "FLEET_BILLING_CONTACT_REQUIRED": "自动开具发票和发送发票邮件需要车队至少有一个账单联系人。",
-    "FLEET_INVOICE_PERIOD_EXISTS": "该车队在此账期已有发票。请先开具贷项通知单，再重新为该账期开票。",
+    "FLEET_INVOICE_PERIOD_EXISTS": "本月已有发票。",
     "FLEET_INVOICE_NOTHING_TO_BILL": "该车队在此账期没有可开票的未计费且有费用的会话。",
     "FLEET_HAS_OPEN_BILLING": "该车队有记账到其账户的会话，无法删除。请改为关闭记账计费。",
     "FLEET_HAS_RESERVATIONS": "该车队有车队预约，无法删除。预约将作为历史记录保留。",
@@ -6043,7 +6068,6 @@
     "createVehicle": "创建车辆",
     "vehicleDetails": "车辆详情",
     "confirmDeleteDesc": "此车辆将被永久删除。",
-    "editVehicle": "编辑车辆",
     "deleteVehicle": "删除车辆",
     "noVehicles": "暂无车辆",
     "make": "品牌",
@@ -7199,13 +7223,13 @@
     "saveFailed": "保存模板失败。",
     "resetSuccess": "模板已重置。",
     "enabled": "启用充电桩消息",
-    "enabledDesc": "向所有状态下的 OCPP 2.1 充电桩推送显示内容的主开关。",
+    "enabledDesc": "为 OCPP 2.x 充电桩在所有充电桩状态下开启显示消息。",
     "pricingFormat": "价格格式",
     "pricingFormatDesc": "可用模板中 pricingDisplay 变量使用的格式。",
     "refreshSeconds": "充电刷新间隔 (秒)",
     "refreshSecondsDesc": "充电状态消息在会话期间的刷新频率。较低的值会增加 OCPP 流量。",
     "eventMessageTtlSeconds": "事件消息TTL（秒）",
-    "eventMessageTtlSecondsDesc": "事件驱动的一次性消息（支付失败、需要授权）在自动清除前在充电桩屏幕上停留的时间。用作OCPP 2.1的endDateTime以及OCPP 1.6的进程内回退清除。",
+    "eventMessageTtlSecondsDesc": "事件驱动的一次性消息（支付失败、需要授权）在自动清除前在充电桩屏幕上停留的时间。用作OCPP 2.x的endDateTime以及OCPP 1.6的进程内回退清除。",
     "brandLine": "品牌行",
     "brandLineDesc": "brandLine 变量使用的可选文本。为空时回退到公司名称。",
     "displayLanguage": "显示语言",
@@ -9773,7 +9797,7 @@
     },
     "payments": {
       "title": "付款",
-      "subtitle": "所有付款：已记录的付款、充电会话和预约的信用卡付款，以及退款。 支付了发票的信用卡付款也会显示为付款方式为“支付服务商”的已记录付款；按来源筛选可只查看其中一种。",
+      "subtitle": "所有付款和退款。按来源筛选可缩小列表范围。",
       "search": "搜索",
       "searchPlaceholder": "付款人或参考号",
       "recordPayment": "记录付款",

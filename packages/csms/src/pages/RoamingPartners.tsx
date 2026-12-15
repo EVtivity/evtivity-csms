@@ -68,6 +68,7 @@ export function RoamingPartners(): React.JSX.Element {
       () =>
         canWrite ? (
           <CreateButton
+            access="roaming:write"
             label={t('roaming.partners.addPartner')}
             onClick={() => {
               void navigate('/roaming/partners/new');

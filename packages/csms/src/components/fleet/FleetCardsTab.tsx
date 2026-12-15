@@ -216,10 +216,15 @@ export function FleetCardsTab({ fleetId }: FleetCardsTabProps): React.JSX.Elemen
               className="sm:min-w-40 sm:max-w-sm sm:flex-1"
             />
             {showHeaderActions && (
-              <ImportButton label={t('fleets.cards.import.open')} onClick={openImport} />
+              <ImportButton
+                access={canWrite}
+                label={t('fleets.cards.import.open')}
+                onClick={openImport}
+              />
             )}
             {showHeaderActions && (
               <CreateButton
+                access={canWrite}
                 label={t('fleets.cards.addCard')}
                 testId="fleet-card-add"
                 onClick={openAdd}
@@ -239,8 +244,13 @@ export function FleetCardsTab({ fleetId }: FleetCardsTabProps): React.JSX.Elemen
             actions={
               canWrite ? (
                 <>
-                  <ImportButton label={t('fleets.cards.import.open')} onClick={openImport} />
+                  <ImportButton
+                    access={canWrite}
+                    label={t('fleets.cards.import.open')}
+                    onClick={openImport}
+                  />
                   <CreateButton
+                    access={canWrite}
                     label={t('fleets.cards.addCard')}
                     testId="fleet-card-add"
                     onClick={openAdd}
@@ -324,6 +334,7 @@ export function FleetCardsTab({ fleetId }: FleetCardsTabProps): React.JSX.Elemen
                         />
                         {canWrite && (
                           <EditIconButton
+                            access={canWrite}
                             title={t('fleets.cards.editCard')}
                             onClick={() => {
                               setEditCard(card);
@@ -332,6 +343,7 @@ export function FleetCardsTab({ fleetId }: FleetCardsTabProps): React.JSX.Elemen
                         )}
                         {canDeactivate && card.status !== 'deactivated' && (
                           <RemoveIconButton
+                            access={canDeactivate}
                             title={t('fleets.cards.deactivate')}
                             onClick={() => {
                               deactivate.reset();
@@ -581,6 +593,7 @@ function FleetCardAddDialog({
           <DialogFooter>
             <CancelButton onClick={onClose} />
             <CreateButton
+              access={['fleets:read', 'fleetCards:write']}
               type="submit"
               label={t('fleets.cards.addCard')}
               pending={mutation.isPending}
@@ -775,7 +788,10 @@ function FleetCardEditDialog({
           {mutation.isError && <SaveError error={mutation.error} />}
           <DialogFooter>
             <CancelButton onClick={onClose} />
-            <SaveButton isPending={mutation.isPending} />
+            <SaveButton
+              access={['fleets:read', 'fleetCards:write']}
+              isPending={mutation.isPending}
+            />
           </DialogFooter>
         </DialogForm>
       </DialogContent>

@@ -55,7 +55,9 @@ vi.mock('@/components/driver-combobox', () => ({
 }));
 vi.mock('@/lib/auth', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/auth')>();
-  return { ...actual, useHasPermission: (perm: string) => permissions.has(perm) };
+  const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
+  const mocked = { useHasPermission: (perm: string) => permissions.has(perm) };
+  return { ...actual, ...mocked, useAuth: mockUseAuth(mocked) };
 });
 
 import {

@@ -30,10 +30,14 @@ vi.mock('@/lib/api', () => {
   return { api: { post: postMock }, ApiError };
 });
 
-vi.mock('@/lib/auth', () => ({
-  useHasPermission: () => access.canWrite,
-  useHasAllSiteAccess: () => access.allSites,
-}));
+vi.mock('@/lib/auth', async () => {
+  const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
+  const mocked = {
+    useHasPermission: () => access.canWrite,
+    useHasAllSiteAccess: () => access.allSites,
+  };
+  return { ...mocked, useAuth: mockUseAuth(mocked) };
+});
 vi.mock('@/components/ui/toast', () => ({ useToast: () => ({ toast: toastMock }) }));
 
 import { ApiError } from '@/lib/api';

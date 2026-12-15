@@ -25,6 +25,12 @@ vi.mock('@/components/saved-message', () => ({ useSavedToast: () => () => undefi
 
 import { CircuitForm } from '../CircuitForm';
 
+// The viewer may use the write controls these tests drive.
+vi.mock('@/lib/auth', () => ({
+  useAuth: (select: (s: Record<string, unknown>) => unknown) =>
+    select({ permissions: ['loadManagement:write'] }),
+}));
+
 const CIRCUIT = {
   id: 'cir_1',
   name: 'Bay 1',

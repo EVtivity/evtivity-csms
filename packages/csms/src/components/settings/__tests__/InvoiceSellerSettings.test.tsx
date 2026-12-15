@@ -17,12 +17,16 @@ vi.mock('react-i18next', () => ({
 
 vi.mock('@/lib/api', () => ({ api: { put } }));
 
-vi.mock('@/lib/auth', () => ({
-  useHasCompanyWidePermission: () => canWrite.value,
-  // The invoice preview button: shown only with settings.invoiceTemplates:read.
-  useHasPermission: (perm: string) =>
-    perm === 'settings.invoiceTemplates:read' ? previewAllowed.value : false,
-}));
+vi.mock('@/lib/auth', async () => {
+  const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
+  const mocked = {
+    useHasCompanyWidePermission: () => canWrite.value,
+    // The invoice preview button: shown only with settings.invoiceTemplates:read.
+    useHasPermission: (perm: string) =>
+      perm === 'settings.invoiceTemplates:read' ? previewAllowed.value : false,
+  };
+  return { ...mocked, useAuth: mockUseAuth(mocked) };
+});
 
 import { InvoiceSellerSettings } from '../InvoiceSellerSettings';
 

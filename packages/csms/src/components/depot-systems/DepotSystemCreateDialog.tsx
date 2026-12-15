@@ -117,6 +117,7 @@ function CreateForm({
       <DialogFooter>
         <CancelButton onClick={onCancel} />
         <CreateButton
+          access="settings.integrations:write"
           type="submit"
           label={t('depotSystems.create')}
           disabled={mutation.isPending}

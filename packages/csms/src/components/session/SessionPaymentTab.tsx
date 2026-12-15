@@ -255,6 +255,7 @@ export function SessionPaymentTab({
             )}
             {canRefund && (
               <RefundButton
+                access={canRefund}
                 label={t('sessions.refund')}
                 onClick={() => {
                   const remaining = refundableCents(payment);

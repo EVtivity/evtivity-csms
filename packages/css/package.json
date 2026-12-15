@@ -29,6 +29,12 @@
         "default": "./dist/lib/iso15118-test-ev.js"
       }
     },
+    "./station-sim-read": {
+      "import": {
+        "types": "./src/station-sim-read.ts",
+        "default": "./dist/station-sim-read.js"
+      }
+    },
     "./signed-meter-values": {
       "import": {
         "types": "./src/signed-meter-values.ts",

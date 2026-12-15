@@ -782,6 +782,22 @@
         "received": "Eingegangen",
         "payer": "Zahler",
         "unassigned": "Nicht Zugeordnet"
+      },
+      "sessionRevenue": {
+        "revenue": "Umsatz (brutto)",
+        "revenueInfo": "Umsatz aus Ladevorgängen und Reservierungsgebühren im Zeitraum, abzüglich Erstattungen, inklusive Steuer.",
+        "revenuePerSession": "Umsatz/Ladevorgang",
+        "revenuePerSessionInfo": "Durchschnittlicher Umsatz eines abgeschlossenen Ladevorgangs im Zeitraum, inklusive Steuer.",
+        "transactions": "Transaktionen",
+        "transactionsInfo": "Abgerechnete Ladevorgänge und berechnete Reservierungsgebühren im Zeitraum.",
+        "netRevenue": "Umsatz (netto)",
+        "netRevenueInfo": "Umsatz des Zeitraums ohne Steuer. Der berechnete Betrag jedes Ladevorgangs wird nach dem Steuersatz seines Tarifs aufgeteilt.",
+        "tax": "Vereinnahmte Steuer",
+        "taxInfo": "Im Umsatz des Zeitraums enthaltene Steuer. Sie steht der Steuerbehörde zu und ist kein Gewinn.",
+        "electricityCost": "Stromkosten",
+        "electricityCostInfo": "Großhandelsstromkosten der im Zeitraum gestarteten Ladevorgänge, aus den konfigurierten Standorttarifen.",
+        "profit": "Gewinn",
+        "profitInfo": "Umsatz des Zeitraums ohne Steuer abzüglich seiner Stromkosten. Ladevorgänge ohne Stromkosten und unbezahlte Ladevorgänge auf Rechnung bis zur Bezahlung ihrer Rechnung werden nicht berücksichtigt."
       }
     }
   },
@@ -1224,7 +1240,8 @@
     "picker": {
       "noSitesPicked": "Noch kein Standort hinzugefügt. Suchen Sie unten nach einem Standort, um ihn hinzuzufügen.",
       "removeSite": "{{name}} entfernen"
-    }
+    },
+    "freeVendPlatformFeeAllSites": "Nur ein Benutzer mit Zugriff auf alle Standorte kann Freies Laden hier einschalten, weil dieser Standort eine Plattformgebühr erhebt."
   },
   "stations": {
     "title": "Stationen",
@@ -2624,6 +2641,7 @@
     "ssoLinkDescription": "SSO meldet ein bestehendes Passwortkonto erst an, wenn die Verknüpfung erlaubt ist. Die erste SSO-Anmeldung bindet das Konto dann an seinen Benutzer beim Identitätsanbieter.",
     "ssoLinked": "Verknüpft: Dieses Konto meldet sich mit seinem Benutzer beim Identitätsanbieter an.",
     "ssoLinkPending": "Erlaubt: Die nächste SSO-Anmeldung verknüpft dieses Konto.",
+    "ssoLinkNotAllowed": "Nicht erlaubt: Single Sign-On kann sich nicht mit diesem Konto anmelden.",
     "ssoLinkAllow": "SSO-Anmeldung erlauben",
     "ssoLinkWithdraw": "Zurückziehen",
     "ssoLinkProofHint": "Bestätigen Sie Ihre Identität, damit sich Single Sign-On als dieses Konto anmelden darf.",
@@ -2917,7 +2935,7 @@
     },
     "invoices": {
       "unbilledTitle": "Nicht abgerechnete Ladevorgänge",
-      "unbilledDescription": "Ladevorgänge auf Flottenrechnung, die noch keine Rechnung abgerechnet hat und die vor Monatsende endeten. Später endende Ladevorgänge gehen in die nächste Rechnung ein.",
+      "unbilledDescription": "Ladevorgänge auf Rechnung dieser Flotte, die noch auf keiner Rechnung stehen.",
       "period": "Monat",
       "sessions": "Ladevorgänge",
       "energy": "Energie",
@@ -2933,7 +2951,9 @@
         "zero_cost": "Keine Kosten",
         "uncosted": "Keine Endkosten"
       },
-      "existingInvoice": "Für diesen Monat besteht bereits eine Rechnung. Stornieren Sie sie, um den Monat neu abzurechnen:",
+      "monthInvoiced": "{{month}} ist abgerechnet: <invoice>{{number}}</invoice>. Die unten aufgeführten Ladevorgänge stehen nicht darauf und gehen in die nächste Rechnung ein.",
+      "monthNotInvoiced": "{{month}} ist noch nicht abgerechnet.",
+      "nothingToInvoice": "Für {{month}} gibt es nichts abzurechnen.",
       "generate": "Rechnung erstellen",
       "generateTitle": "Flottenrechnung erstellen",
       "generateConfirm": "Rechnung für {{period}} über {{total}} ausstellen und mit PDF an die Rechnungskontakte senden? Eine ausgestellte Rechnung lässt sich nur mit einer Stornorechnung korrigieren.",
@@ -3406,7 +3426,8 @@
     "deactivationReason": "Grund der Deaktivierung",
     "fleet": "Flotte",
     "noFleet": "Keine Flotte",
-    "fleetHint": "Die Flotte, der diese RFID-Karte gehört. Eine Karte ohne Mitglied lädt auf das Flottenkonto, und ein Mitglied der Flotte kann die Karte erhalten."
+    "fleetHint": "Die Flotte, der diese RFID-Karte gehört. Eine Karte ohne Mitglied lädt auf das Flottenkonto, und ein Mitglied der Flotte kann die Karte erhalten.",
+    "driverNeedsDriversWrite": "Nur Benutzer, die Fahrer bearbeiten dürfen, können eine RFID-Karte mit einem Fahrer verknüpfen."
   },
   "commands": {
     "advancedCommand": "Erweiterter Befehl",
@@ -3772,6 +3793,7 @@
     "webhookSigningSecretFailed": "Das Signaturgeheimnis wurde nicht geändert.",
     "smtpSaveFailed": "SMTP-Einstellungen konnten nicht gespeichert werden.",
     "smtpProofHint": "Host und Port bestimmen, wohin das SMTP-Passwort und jede E-Mail gesendet werden. Eine Änderung erfordert daher eine erneute Bestätigung.",
+    "smtpPasswordClearedOnMove": "Eine Änderung von Host oder Port entfernt das gespeicherte Passwort. Geben Sie das Passwort erneut ein, damit weiterhin E-Mails versendet werden.",
     "twilio": "Twilio SMS",
     "twilioDescription": "Konfigurieren Sie Twilio für den Versand von SMS-Benachrichtigungen.",
     "twilioAccountSid": "Account SID",
@@ -4378,8 +4400,8 @@
     "adyenWebhookNoEndpoints": "Kein EVtivity-Webhook unter dieser URL in diesem Händlerkonto.",
     "adyenWebhookNotConfigured": "Speichern Sie API-Schlüssel und Händlerkonto, um den Webhook zu erstellen oder aufzulisten.",
     "adyenWebhookLoadFailed": "Der Webhook konnte nicht von Adyen gelesen werden.",
-    "secretStoredPlaceholder": "Gespeicherter Wert verborgen",
-    "secretStoredHint": "Ein Wert ist gespeichert. Zum Anzeigen ist die Leseberechtigung für „Settings - System“ erforderlich. Lassen Sie das Feld leer, um ihn zu behalten, oder geben Sie einen neuen Wert ein, um ihn zu ersetzen.",
+    "secretStoredPlaceholder": "Konfiguriert",
+    "secretStoredHint": "Ein Wert ist gespeichert. Lassen Sie das Feld leer, um ihn zu behalten, oder geben Sie einen neuen Wert ein, um ihn zu ersetzen.",
     "secretRemove": "Gespeicherten Wert entfernen",
     "secretRemovePending": "Der gespeicherte Wert wird beim Speichern entfernt.",
     "secretRemoveUndo": "Behalten",
@@ -4391,6 +4413,9 @@
     "aiApiKey": "API-Schlüssel",
     "aiBaseUrl": "Basis-URL (optional)",
     "aiBaseUrlHint": "Leer lassen für den offiziellen Endpunkt. Es muss eine https-URL auf einem öffentlichen Host sein.",
+    "aiBaseUrlKeyCleared": "Eine Änderung der Basis-URL entfernt den gespeicherten API-Schlüssel dieses Anbieters und die persönlichen Schlüssel, die Benutzer dafür gespeichert haben. Geben Sie den Schlüssel in diesem Formular erneut ein, damit dieser Anbieter weiter funktioniert.",
+    "aiBaseUrlPersonalKeysCleared": "Eine Änderung der Basis-URL entfernt die persönlichen API-Schlüssel, die Benutzer für diesen Anbieter gespeichert haben. Ein hier eingegebener Schlüssel wird nach der neuen Basis-URL gespeichert.",
+    "aiBaseUrlProofHint": "Die Basis-URL bestimmt, wohin der API-Schlüssel gesendet wird. Eine Änderung erfordert daher eine erneute Bestätigung.",
     "aiProvider": "Anbieter",
     "aiProviderNone": "Nicht festgelegt",
     "aiProviderNoKey": "Für diesen Anbieter ist noch kein API-Schlüssel hinterlegt.",
@@ -5270,7 +5295,7 @@
     "FLEET_BILLING_OLD_PODS_CONNECTED": "Ein Prozess einer älteren Version ist noch verbunden. Schließen Sie das Upgrade ab und ändern Sie dann die Abrechnung der Flotte.",
     "FLEET_BILLING_VERSION_CHECK_STALE": "Die Versionsprüfung des Workers ist in letzter Zeit nicht gelaufen, daher lässt sich das Upgrade nicht bestätigen. Prüfen Sie, ob der Worker läuft, und ändern Sie dann die Abrechnung der Flotte.",
     "FLEET_BILLING_CONTACT_REQUIRED": "Die Flotte benötigt mindestens einen Rechnungskontakt für die automatische Rechnungsstellung und den Rechnungsversand per E-Mail.",
-    "FLEET_INVOICE_PERIOD_EXISTS": "Für diesen Zeitraum besteht bereits eine Rechnung der Flotte. Stornieren Sie sie mit einer Stornorechnung, um den Zeitraum neu abzurechnen.",
+    "FLEET_INVOICE_PERIOD_EXISTS": "Für diesen Monat besteht bereits eine Rechnung.",
     "FLEET_INVOICE_NOTHING_TO_BILL": "Die Flotte hat für diesen Zeitraum keine noch nicht abgerechneten Ladevorgänge mit Kosten.",
     "FLEET_HAS_OPEN_BILLING": "Die Flotte hat Ladevorgänge, die auf ihre Rechnung abgerechnet werden, und kann nicht gelöscht werden. Schalten Sie stattdessen die Abrechnung auf Rechnung aus.",
     "FLEET_HAS_RESERVATIONS": "Die Flotte hat Flottenreservierungen und kann nicht gelöscht werden. Reservierungen bleiben als Verlauf erhalten.",
@@ -6045,7 +6070,6 @@
     "createVehicle": "Fahrzeug erstellen",
     "vehicleDetails": "Fahrzeugdetails",
     "confirmDeleteDesc": "Dieses Fahrzeug wird dauerhaft gelöscht.",
-    "editVehicle": "Fahrzeug bearbeiten",
     "deleteVehicle": "Fahrzeug löschen",
     "noVehicles": "Keine Fahrzeuge",
     "make": "Marke",
@@ -7201,13 +7225,13 @@
     "saveFailed": "Speichern der Vorlage fehlgeschlagen.",
     "resetSuccess": "Vorlage zurückgesetzt.",
     "enabled": "Stationsnachrichten aktivieren",
-    "enabledDesc": "Hauptschalter für das Senden von Inhalten an OCPP 2.1-Stationen in allen Zuständen.",
+    "enabledDesc": "Schaltet Displaynachrichten für OCPP 2.x-Stationen in jedem Stationszustand ein.",
     "pricingFormat": "Preisformat",
     "pricingFormatDesc": "Format für die Variable pricingDisplay in der Verfügbar-Vorlage.",
     "refreshSeconds": "Aktualisierungsintervall beim Laden (Sekunden)",
     "refreshSecondsDesc": "Wie oft die Lade-Nachricht während eines Ladevorgangs aktualisiert wird. Niedrige Werte erhöhen den OCPP-Verkehr.",
     "eventMessageTtlSeconds": "Ereignis-Nachricht TTL (Sekunden)",
-    "eventMessageTtlSecondsDesc": "Wie lange ereignisbasierte Einmal-Nachrichten (Zahlungsfehler, Autorisierung erforderlich) auf dem Stationsbildschirm verbleiben, bevor sie automatisch verschwinden. Wird als OCPP 2.1 endDateTime und als prozessinternes Fallback-Clear für OCPP 1.6 verwendet.",
+    "eventMessageTtlSecondsDesc": "Wie lange ereignisbasierte Einmal-Nachrichten (Zahlungsfehler, Autorisierung erforderlich) auf dem Stationsbildschirm verbleiben, bevor sie automatisch verschwinden. Wird als endDateTime für OCPP 2.x und als prozessinternes Fallback-Clear für OCPP 1.6 verwendet.",
     "brandLine": "Markenzeile",
     "brandLineDesc": "Optionaler Text für die Variable brandLine. Leer verwendet den Firmennamen.",
     "displayLanguage": "Anzeigesprache",
@@ -9778,7 +9802,7 @@
     },
     "payments": {
       "title": "Zahlungen",
-      "subtitle": "Alle Zahlungen: erfasste Zahlungen, Kreditkartenzahlungen von Ladevorgängen und Reservierungen sowie Erstattungen. Eine Kreditkartenzahlung, die eine Rechnung bezahlt hat, erscheint auch als erfasste Zahlung mit der Methode Zahlungsanbieter; filtern Sie nach Quelle, um nur eine davon zu sehen.",
+      "subtitle": "Alle Zahlungen und Erstattungen. Filtern Sie nach Quelle, um die Liste einzugrenzen.",
       "search": "Suche",
       "searchPlaceholder": "Zahler oder Referenz",
       "recordPayment": "Zahlung erfassen",

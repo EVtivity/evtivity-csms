@@ -11,10 +11,13 @@ export const REDACTED = '[REDACTED]';
 /**
  * Field names that carry secret material, matched case-insensitively so a new
  * credential field (`webhookSecret`, `hubjectClientSecret`, `secretAccessKey`,
- * `apiKey`, `partnerRegistrationToken`) is redacted by its name alone, without
- * an allow-list to keep in sync.
+ * `apiKey`, `partnerRegistrationToken`, the Adyen `hmacKey`) is redacted by its name alone,
+ * without an allow-list to keep in sync.
  */
-const SECRET_NAME_PATTERN = /password|secret|api_?key|private_?key|access_?key|enc$/i;
+
+/** A PEM private key in any field (the simulator station `clientKey`): redacted by its content. */
+const PRIVATE_KEY_PEM = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/;
+const SECRET_NAME_PATTERN = /password|secret|api_?key|private_?key|access_?key|hmac|enc$/i;
 
 /** Bearer-style tokens (`token`, `refreshToken`, `mfaToken`, `rawToken`, ...). */
 const TOKEN_NAME_PATTERN = /(^|[a-z])token$/i;
@@ -58,6 +61,7 @@ function isSecretName(name: string): boolean {
 
 function redact(value: unknown, depth: number): unknown {
   if (depth > MAX_DEPTH) return REDACTED;
+  if (typeof value === 'string') return PRIVATE_KEY_PEM.test(value) ? REDACTED : value;
   if (Array.isArray(value)) return value.map((v) => redact(v, depth + 1));
   if (value == null || typeof value !== 'object') return value;
   const out: Record<string, unknown> = {};
@@ -118,4 +122,77 @@ export function redactAccessLogBody(
     sanitized['csvRows'] = csv.split(/\r?\n/).filter((line) => line.trim() !== '').length;
   }
   return sanitized;
+}
+
+/**
+ * Marks a client-reported entry whose metadata went through
+ * `redactClientLogMetadata`. The release migration removes the `body` of older
+ * client entries without it.
+ */
+export const CLIENT_BODY_REDACTED = 'bodyRedacted';
+
+/**
+ * The metadata a CSMS or portal client reports for its own action log entry
+ * (`POST /v1/access-logs`, `POST /v1/portal/access-logs`), stored by the API
+ * log rules: secret fields at any depth, and the reported `body` with the rules
+ * of the reported `path` (the `value` of a `/v1/settings/<key>` write).
+ */
+export function redactClientLogMetadata(
+  metadata: Record<string, unknown> | undefined,
+): Record<string, unknown> {
+  const reported = metadata ?? {};
+  // The whole metadata by the path-free rules (names, station credentials, URL passwords).
+  const sanitized = redactAccessLogBody('', reported);
+  const body = reported['body'];
+  if (body != null && typeof body === 'object' && !Array.isArray(body)) {
+    const raw = body as Record<string, unknown>;
+    const out = redactAccessLogBody(normalizeClientPath(reported['path']), raw);
+    // The reported path is free text, so the path rules above may not match it
+    // (a real id, a trailing slash, another case, encoded characters). Fail
+    // closed: whatever the path, a settings `value`, a CSV and import rows are
+    // never kept from a client body.
+    if ('value' in raw) out['value'] = REDACTED;
+    if (typeof raw['csv'] === 'string') {
+      const csv = raw['csv'];
+      delete out['csv'];
+      out['csvBytes'] = Buffer.byteLength(csv, 'utf8');
+      out['csvRows'] = csv.split(/\r?\n/).filter((line) => line.trim() !== '').length;
+    }
+    if (Array.isArray(raw['rows'])) out['rows'] = raw['rows'].length;
+    sanitized['body'] = out;
+  }
+  sanitized[CLIENT_BODY_REDACTED] = true;
+  return sanitized;
+}
+
+/** The reported path without query or fragment, decoded, lower case, no trailing slash. */
+function normalizeClientPath(rawPath: unknown): string {
+  if (typeof rawPath !== 'string') return '';
+  let path = rawPath.split(/[?#]/)[0] ?? '';
+  try {
+    path = decodeURIComponent(path);
+  } catch {
+    // fail-open: a malformed escape keeps the raw text; the fail-closed body rules still apply.
+  }
+  return path.toLowerCase().replace(/\/+/g, '/').replace(/\/+$/, '');
+}
+
+/**
+ * A stored row's metadata as `GET /v1/access-logs` returns it: the redaction runs again on
+ * read, so a row an older release wrote (a rolling deploy, a name rule added later, a client
+ * entry from before the release migration) never shows a secret. Client entries (`action`,
+ * `portal`, `auth`) take the client rules; `api` rows the API log rules of their path.
+ */
+export function redactStoredLogMetadata(
+  category: string,
+  path: string | null,
+  metadata: unknown,
+): unknown {
+  if (metadata == null || typeof metadata !== 'object' || Array.isArray(metadata)) {
+    return metadata;
+  }
+  const stored = metadata as Record<string, unknown>;
+  if (category === 'api') return redactAccessLogBody(path ?? '', stored);
+  const { [CLIENT_BODY_REDACTED]: mark, ...out } = redactClientLogMetadata(stored);
+  return CLIENT_BODY_REDACTED in stored ? { ...out, [CLIENT_BODY_REDACTED]: mark } : out;
 }

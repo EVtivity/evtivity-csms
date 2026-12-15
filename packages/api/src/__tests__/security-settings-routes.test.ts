@@ -554,7 +554,7 @@ describe('password policy and session lifetime routes', () => {
   });
 
   describe('GET /security/settings', () => {
-    it('masks the reCAPTCHA secret without settings.system:read', async () => {
+    it('never returns the reCAPTCHA secret, also with settings.system:read (case 759)', async () => {
       const { encryptString } = await import('@evtivity/lib');
       storedRows.push({
         key: 'security.recaptcha.secretKeyEnc',
@@ -569,8 +569,9 @@ describe('password policy and session lifetime routes', () => {
         url: '/security/settings',
         headers: { 'x-perms': 'settings.security:read,settings.system:read' },
       });
-      expect(full.json()['security.recaptcha.secretKeyEnc']).toBe('recaptcha-secret');
+      expect(full.json()['security.recaptcha.secretKeyEnc']).toBeNull();
       expect(full.json()['security.recaptcha.secretKeyConfigured']).toBe(true);
+      expect(full.body).not.toContain('recaptcha-secret');
     });
 
     it('returns the stored keys and both parsed groups', async () => {

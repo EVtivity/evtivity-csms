@@ -3,8 +3,10 @@
 
 import { ShieldCheck } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { useWriteAllowed, type WriteAccess } from '@/lib/write-access';
 
 interface VerifyButtonProps {
+  access: WriteAccess;
   /** Defaults to button, so the button never submits a form it sits in. */
   type?: 'button' | 'submit';
   label: string;
@@ -16,12 +18,15 @@ interface VerifyButtonProps {
 
 /** Confirms a link after a check (Confirm SIM on the SIM and station connectivity tabs): outline with a shield check icon. */
 export function VerifyButton({
+  access,
   label,
   onClick,
   disabled,
   size,
   type = 'button',
-}: VerifyButtonProps): React.JSX.Element {
+}: VerifyButtonProps): React.JSX.Element | null {
+  const allowed = useWriteAllowed(access);
+  if (!allowed) return null;
   return (
     <Button
       type={type}

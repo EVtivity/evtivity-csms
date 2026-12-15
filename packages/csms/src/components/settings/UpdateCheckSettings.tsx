@@ -64,10 +64,14 @@ export function UpdateCheckSettings({ settings, canWrite }: Props): React.JSX.El
           offDescription={t('settings.updateCheck.offEffect')}
           checked={enabled}
           disabled={!canWrite || mutation.isPending}
-          onCheckedChange={(checked) => {
-            setEnabled(checked);
-            mutation.mutate(checked);
-          }}
+          onCheckedChange={
+            canWrite
+              ? (checked) => {
+                  setEnabled(checked);
+                  mutation.mutate(checked);
+                }
+              : undefined
+          }
         />
       </CardContent>
     </Card>

@@ -22,6 +22,7 @@ import { SavedMessage } from '@/components/saved-message';
 import { useLoadedValues } from '@/hooks/use-loaded-values';
 import { SaveError } from '@/components/ui/field-error';
 import { FormField } from '@/components/ui/form-field';
+import { useHasCompanyWidePermission } from '@/lib/auth';
 
 const PAYMENT_TERMS_KEY = 'invoice.paymentTermsDays';
 const DEFAULT_PAYMENT_TERMS_DAYS = 30;
@@ -59,6 +60,7 @@ interface Props {
  */
 export function InvoiceSettings({ settings, readOnly = false }: Props): React.JSX.Element {
   const { t } = useTranslation();
+  const canWriteSystem = useHasCompanyWidePermission('settings.system:write');
   const queryClient = useQueryClient();
   const [error, setError] = useState<string | null>(null);
   const [runDayError, setRunDayError] = useState<string | null>(null);
@@ -222,7 +224,7 @@ export function InvoiceSettings({ settings, readOnly = false }: Props): React.JS
             </p>
           ) : (
             <div className="flex flex-wrap gap-2">
-              <SaveButton isPending={mutation.isPending} />
+              <SaveButton access={canWriteSystem} isPending={mutation.isPending} />
               <InvoicePreviewButton sourcesOverride={{}} />
             </div>
           )}

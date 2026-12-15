@@ -164,6 +164,7 @@ export function ConfirmActionCard({
       {!decided && !expired && (
         <div className="flex flex-wrap justify-end gap-2 pt-1">
           <RejectButton
+            access="aiAssistant:write"
             label={t('ai.reject')}
             size="sm"
             disabled={!canDecide || busy}
@@ -171,6 +172,7 @@ export function ConfirmActionCard({
             onClick={onReject}
           />
           <ConfirmButton
+            access="aiAssistant:write"
             label={t('ai.confirm')}
             size="sm"
             disabled={!canDecide || busy}

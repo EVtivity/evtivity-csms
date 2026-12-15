@@ -118,6 +118,7 @@ export function StationUnitTree<E extends TreeEvse>({
             {canWrite && (
               <div className="flex flex-wrap items-center gap-1">
                 <AddIconButton
+                  access="stations:write"
                   title={t('stationUnits.assignEvse')}
                   disabled={unitEvses.length === evses.length}
                   onClick={() => {
@@ -132,12 +133,14 @@ export function StationUnitTree<E extends TreeEvse>({
                   }}
                 />
                 <EditIconButton
+                  access="stations:write"
                   title={t('stationUnits.editUnit')}
                   onClick={() => {
                     setRenaming(unitDraftOf(unit));
                   }}
                 />
                 <RemoveIconButton
+                  access="stations:write"
                   title={t('stationUnits.deleteUnit')}
                   onClick={() => {
                     setDeleting(unit);

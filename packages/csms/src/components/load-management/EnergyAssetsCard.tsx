@@ -126,6 +126,7 @@ export function EnergyAssetsCard({
         actions={
           canWrite ? (
             <CreateButton
+              access={canWrite}
               label={t('loadManagement.addEnergyAsset')}
               onClick={() => {
                 setEditing(undefined);
@@ -227,6 +228,7 @@ export function EnergyAssetsCard({
                     <TableCell>
                       <div className="flex items-center justify-end gap-1">
                         <EditIconButton
+                          access={canWrite}
                           title={t('loadManagement.editEnergyAssetNamed', { name: asset.name })}
                           onClick={() => {
                             setEditing(asset);
@@ -234,6 +236,7 @@ export function EnergyAssetsCard({
                           }}
                         />
                         <RemoveIconButton
+                          access={canWrite}
                           title={t('loadManagement.deleteEnergyAssetNamed', { name: asset.name })}
                           onClick={() => {
                             deleteMutation.reset();

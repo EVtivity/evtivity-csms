@@ -3,12 +3,7 @@
 
 import { randomBytes } from 'node:crypto';
 import { COMPANY_WEEK_START_KEY, WEEK_STARTS, isWeekStart } from '@evtivity/lib/report-period';
-import {
-  HUBJECT_URL_SETTING_KEYS,
-  PRIVATE_HUBJECT_URL_ERROR,
-  validateHubjectUrl,
-} from '../lib/hubject-url.js';
-import type { FastifyBaseLogger, FastifyInstance, FastifyRequest } from 'fastify';
+import type { FastifyBaseLogger, FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { AI_INSIGHT_SCOPE_SETTING_KEY } from '@evtivity/lib/ai-insights';
 import { isSessionsAtOnceValue } from '@evtivity/lib/sessions-at-once';
@@ -19,10 +14,11 @@ import {
   isEInvoiceFormat,
 } from '@evtivity/lib/einvoice-countries';
 import { invalidateAutochargeCaches } from '../lib/autocharge-invalidation.js';
-import { eq, like, inArray } from 'drizzle-orm';
+import { and, eq, like, inArray, ne } from 'drizzle-orm';
 import {
   getCurrentLegalVersions,
   db,
+  chatbotAiConfigs,
   getReservationSettings,
   isReservationEnabled,
   isSupportEnabled,
@@ -58,7 +54,6 @@ import {
   GUEST_DECLINES_PER_IP_PER_HOUR_KEY,
   MAX_GUEST_VELOCITY_LIMIT,
   clearAiSettingsCache,
-  clearPncSettingsCache,
   clearDataPlanValuesCache,
   writeAudit,
   settingAuditLog,
@@ -136,6 +131,8 @@ import {
   normalizeAiSettingValue,
   AI_NUMBER_SETTINGS,
   AI_PROVIDER_IDS,
+  aiProviderApiKeySettingKey,
+  aiProviderBaseUrlSettingKey,
   AI_EFFORTS,
   AI_SUPPORT_TONES,
   REMOVED_AI_SETTING_KEYS,
@@ -333,6 +330,10 @@ import {
 } from '@evtivity/lib/legal-documents';
 import { authorize } from '../middleware/rbac.js';
 import {
+  requireSettingKeyWritePermission,
+  settingKeyReadFilter,
+} from '../lib/setting-key-permissions.js';
+import {
   isOperationalSettingKey,
   normalizeOperationalSetting,
   operationalSettingError,
@@ -346,9 +347,10 @@ import { readDriverAiAvailability } from '../lib/driver-ai-availability.js';
 import { isSimFeatureOn, readSimSettings } from '../lib/sim.js';
 import { DRIVER_AI_NOTICE_VERSION } from '@evtivity/lib/driver-ai';
 import {
-  decryptForRead,
   encryptForWrite,
   isServerManagedSetting,
+  readSettingsWithSecretFlags,
+  settingItemForReply,
   storedSecretDecrypts,
 } from '../lib/settings-crypto.js';
 
@@ -358,6 +360,11 @@ const settingParams = z.object({
 
 const updateSettingBody = z.object({
   value: z.unknown().optional(),
+  proof: factorProof
+    .optional()
+    .describe(
+      'Fresh proof of the account, required from a signed-in session (not from an API key) when the value changes an AI provider base URL (ai.<provider>.baseUrl): a factor it holds, else its password',
+    ),
 });
 
 const COMPANY_CURRENCY_KEY = 'company.currency';
@@ -405,10 +412,6 @@ function normalizeSettingValue(key: string, value: unknown): { value: unknown } 
     if (validateDataPlanSetting(key, value) != null) return null;
     // A measurand list is stored with each item trimmed, as the station gets it.
     return { value: typeof value === 'string' ? normalizeMeasurandList(value) : value };
-  }
-  if (HUBJECT_URL_SETTING_KEYS.has(key)) {
-    const url = validateHubjectUrl(value);
-    return url != null ? { value: url } : null;
   }
   if (isAiBaseUrlSettingKey(key)) {
     // A mock provider on localhost is allowed in development only.
@@ -728,7 +731,10 @@ const serverManagedSettingError = {
  * what leaves it (`/v1/settings/ai/insights-scope`). The payment terminal
  * account (`paymentTerminals.*`) is read and written only through
  * `/v1/settings/payment-terminals`, which takes the fresh proof, refuses an
- * API key and keeps the unverified ID TECH adapter off. The legal texts
+ * API key and keeps the unverified ID TECH adapter off. The Plug and Charge
+ * settings (`pnc.*`) only through `/v1/pnc/settings`, which needs
+ * `settings.integrations:write` and clears the stored Hubject client secret on
+ * a URL change (security case 761). The legal texts
  * (`content.*`, moved into versions in v0.1.53) are published through
  * `/v1/legal-documents`.
  */
@@ -738,6 +744,7 @@ export function isDedicatedRouteSetting(key: string): boolean {
     key.startsWith('security.') ||
     key.startsWith('sim.') ||
     key.startsWith('paymentTerminals.') ||
+    key.startsWith('pnc.') ||
     key.startsWith('content.') ||
     isDataRetentionSettingKey(key) ||
     key === AI_INSIGHT_SCOPE_SETTING_KEY
@@ -746,7 +753,7 @@ export function isDedicatedRouteSetting(key: string): boolean {
 
 const dedicatedRouteSettingError = {
   error:
-    'This setting is written through /v1/sso/settings, /v1/security/*, /v1/settings/sim-providers, /v1/settings/payment-terminals, /v1/settings/data-retention, /v1/settings/ai/insights-scope or /v1/legal-documents',
+    'This setting is written through /v1/sso/settings, /v1/security/*, /v1/settings/sim-providers, /v1/settings/payment-terminals, /v1/pnc/settings, /v1/settings/data-retention, /v1/settings/ai/insights-scope or /v1/legal-documents',
   code: 'VALIDATION_ERROR',
 };
 
@@ -831,7 +838,6 @@ function invalidSettingError(key: string, value?: unknown): { error: string; cod
       code: 'VALIDATION_ERROR',
     };
   }
-  if (HUBJECT_URL_SETTING_KEYS.has(key)) return PRIVATE_HUBJECT_URL_ERROR;
   if (isStorageSettingKey(key)) return storageSettingError;
   if (isMailServerSettingKey(key)) return mailServerSettingError;
   const aiError = invalidAiSettingError(key);
@@ -987,7 +993,6 @@ function clearCachesForKey(key: string): void {
     clearGuestVelocityCache();
   }
   if (key === 'company.portalUrl') clearCompanyPortalUrlCache();
-  if (key.startsWith('pnc.')) clearPncSettingsCache();
   if (isAiSettingKey(key)) announceAiSettingsChange();
   if (isDataPlanSettingKey(key)) clearDataPlanValuesCache();
 }
@@ -995,7 +1000,14 @@ function clearCachesForKey(key: string): void {
 const settingItem = z
   .object({
     key: z.string().max(100).describe('Setting key'),
-    value: z.unknown().describe('Setting value (any JSON type)').optional(),
+    value: z
+      .unknown()
+      .describe('Setting value (any JSON type); null for a stored secret (an *Enc key)')
+      .optional(),
+    configured: z
+      .boolean()
+      .describe('Only for a stored secret (an *Enc key): a value is stored')
+      .optional(),
   })
   .loose();
 
@@ -1067,6 +1079,136 @@ async function isFileStorageConfigured(log: FastifyBaseLogger): Promise<boolean>
     log.warn({ err }, 'S3 settings read failed; file storage reported off');
     return false;
   }
+}
+
+/**
+ * Writes an AI provider base URL (`ai.<provider>.baseUrl`) for the generic
+ * PUT, PATCH and DELETE (security case 760, the case 709 rule). The base URL
+ * decides where the provider API key is sent, so a change (a new value, or a
+ * delete back to the provider default) answers 403 SESSION_REQUIRED to an API
+ * key, takes a fresh proof from a session, and clears in the same transaction
+ * the company key of that provider (`ai.<provider>.apiKeyEnc`) and every
+ * user's personal key for that provider (the assistant and support draft keys
+ * of `chatbot_ai_configs`): a stored key never follows a new destination. The
+ * writer saves a new key after the base URL. An unchanged value writes as
+ * before. Answers like the generic routes; false when a refusal was sent.
+ */
+async function writeAiBaseUrlSetting(
+  request: FastifyRequest,
+  reply: FastifyReply,
+  key: string,
+  next: string | null,
+  mode: 'upsert' | 'update' | 'delete',
+): Promise<{ key: string; value: unknown } | undefined> {
+  const provider = AI_PROVIDER_IDS.find((p) => aiProviderBaseUrlSettingKey(p) === key);
+  if (provider === undefined) throw new Error(`${key} is no AI provider base URL`);
+  const apiKeyKey = aiProviderApiKeySettingKey(provider);
+  const [before] = await db.select().from(settings).where(eq(settings.key, key));
+  if (before == null && mode !== 'upsert') {
+    await reply.status(404).send({ error: 'Setting not found', code: 'SETTING_NOT_FOUND' });
+    return undefined;
+  }
+  const storedUrl = typeof before?.value === 'string' ? before.value.trim() : '';
+  const changed = (next ?? '') !== storedUrl;
+  if (changed && isApiKeyRequest(request)) {
+    await reply.status(403).send({
+      error: 'An AI provider base URL changes only from a signed-in session',
+      code: 'SESSION_REQUIRED',
+    });
+    return undefined;
+  }
+  const { proof } = (request.body ?? {}) as { proof?: z.infer<typeof factorProof> };
+  if (changed && !(await requireSessionProof(request, reply, proof))) return undefined;
+
+  const [keyBefore] = changed
+    ? await db.select().from(settings).where(eq(settings.key, apiKeyKey))
+    : [];
+  const clearKey = typeof keyBefore?.value === 'string' && keyBefore.value !== '';
+  let personalCleared = 0;
+  const row = await db.transaction(async (tx) => {
+    let written: typeof settings.$inferSelect | undefined;
+    if (mode === 'delete') {
+      [written] = await tx.delete(settings).where(eq(settings.key, key)).returning();
+    } else {
+      [written] = await tx
+        .insert(settings)
+        .values({ key, value: next ?? '' })
+        .onConflictDoUpdate({
+          target: settings.key,
+          set: { value: next ?? '', updatedAt: new Date() },
+        })
+        .returning();
+    }
+    if (changed) {
+      if (clearKey) {
+        await tx
+          .update(settings)
+          .set({ value: '', updatedAt: new Date() })
+          .where(eq(settings.key, apiKeyKey));
+      }
+      const chatbot = await tx
+        .update(chatbotAiConfigs)
+        .set({ apiKeyEnc: '', updatedAt: new Date() })
+        .where(and(eq(chatbotAiConfigs.provider, provider), ne(chatbotAiConfigs.apiKeyEnc, '')))
+        .returning({ userId: chatbotAiConfigs.userId });
+      const support = await tx
+        .update(chatbotAiConfigs)
+        .set({ supportAiApiKeyEnc: '', updatedAt: new Date() })
+        .where(
+          and(
+            eq(chatbotAiConfigs.supportAiProvider, provider),
+            ne(chatbotAiConfigs.supportAiApiKeyEnc, ''),
+          ),
+        )
+        .returning({ userId: chatbotAiConfigs.userId });
+      personalCleared = chatbot.length + support.length;
+    }
+    return written;
+  });
+  if (row == null) throw new Error(`Writing ${key} returned no row`);
+
+  const actor = getAuditActor(request);
+  const audits: Array<{ key: string; before: unknown; after: unknown; deleted: boolean }> = [
+    {
+      key,
+      before: before ?? null,
+      after: mode === 'delete' ? null : row,
+      deleted: mode === 'delete',
+    },
+  ];
+  // The audit redacts the cleared key (an `*Enc` key).
+  if (clearKey) {
+    audits.push({
+      key: apiKeyKey,
+      before: { key: apiKeyKey, value: keyBefore.value },
+      after: { key: apiKeyKey, value: '' },
+      deleted: false,
+    });
+  }
+  for (const audit of audits) {
+    await writeAudit(
+      { table: settingAuditLog, idColumn: 'setting_key' },
+      {
+        entityId: audit.deleted ? null : audit.key,
+        entityIdSnapshot: audit.key,
+        action: audit.deleted ? 'deleted' : 'updated',
+        ...actor,
+        before: audit.before,
+        after: audit.after,
+      },
+      db,
+      request.log,
+    );
+  }
+  if (personalCleared > 0) {
+    request.log.info(
+      { provider, personalKeysCleared: personalCleared },
+      'AI provider base URL changed: personal API keys of the provider cleared',
+    );
+  }
+  clearCachesForKey(key);
+  if (clearKey) clearCachesForKey(apiKeyKey);
+  return settingItemForReply(row.key, row.value);
 }
 
 export function settingsRoutes(app: FastifyInstance): void {
@@ -1478,6 +1620,8 @@ export function settingsRoutes(app: FastifyInstance): void {
       schema: {
         tags: ['Settings'],
         summary: 'Get all settings',
+        description:
+          'Returns the stored settings this caller may read. A stored secret (an *Enc key) is never returned: its key holds null, and `<key without Enc>Configured` says whether a value is stored.',
         operationId: 'listSettings',
         security: [{ bearerAuth: [] }],
         response: { 200: itemResponse(z.record(z.string(), z.unknown())) },
@@ -1486,14 +1630,19 @@ export function settingsRoutes(app: FastifyInstance): void {
     async (request) => {
       const { userId } = request.user as { userId: string };
       const allSites = await isAllSiteUser(userId);
+      const mayReadKey = await settingKeyReadFilter(request);
       const rows = await db.select().from(settings);
-      const result: Record<string, unknown> = {};
-      for (const row of rows) {
-        if (isServerManagedSetting(row.key) || isDedicatedRouteSetting(row.key)) continue;
-        if (!allSites && !SITE_RESTRICTED_SETTING_KEYS.has(row.key)) continue;
-        result[row.key] = decryptForRead(row.key, row.value);
-      }
-      return result;
+      // A stored secret (`*Enc`) is returned as null with a `Configured` flag,
+      // never in plaintext (security case 759).
+      return readSettingsWithSecretFlags(
+        rows.filter(
+          (row) =>
+            !isServerManagedSetting(row.key) &&
+            !isDedicatedRouteSetting(row.key) &&
+            (allSites || SITE_RESTRICTED_SETTING_KEYS.has(row.key)) &&
+            mayReadKey(row.key),
+        ),
+      );
     },
   );
 
@@ -1504,6 +1653,8 @@ export function settingsRoutes(app: FastifyInstance): void {
       schema: {
         tags: ['Settings'],
         summary: 'Get a setting by key',
+        description:
+          'Returns one setting. For a stored secret (an *Enc key) the value is null and `configured` says whether a value is stored.',
         operationId: 'getSetting',
         security: [{ bearerAuth: [] }],
         params: zodSchema(settingParams),
@@ -1520,16 +1671,15 @@ export function settingsRoutes(app: FastifyInstance): void {
         isDedicatedRouteSetting(key) ||
         isStorageSettingKey(key) ||
         isMailServerSettingKey(key) ||
-        !(await mayReadSettingKey(request, key));
+        !(await mayReadSettingKey(request, key)) ||
+        !(await settingKeyReadFilter(request))(key);
       const [row] = hidden ? [] : await db.select().from(settings).where(eq(settings.key, key));
       if (row == null) {
         await reply.status(404).send({ error: 'Setting not found', code: 'SETTING_NOT_FOUND' });
         return;
       }
-      return {
-        key: row.key,
-        value: decryptForRead(row.key, row.value),
-      };
+      // A stored secret: null with `configured`, never plaintext (case 759).
+      return settingItemForReply(row.key, row.value);
     },
   );
 
@@ -1546,10 +1696,19 @@ export function settingsRoutes(app: FastifyInstance): void {
         body: zodSchema(updateSettingBody),
         response: {
           200: itemResponse(settingItem),
-          400: errorWith('Invalid setting value', [
-            ERROR_CODES.VALIDATION_ERROR,
-            ERROR_CODES.AI_BASE_URL_INVALID,
-          ]),
+          400: errorWith(
+            'Invalid setting value, or a missing or wrong proof for an AI base URL change',
+            [
+              ERROR_CODES.VALIDATION_ERROR,
+              ERROR_CODES.AI_BASE_URL_INVALID,
+              ...SESSION_PROOF_ERROR_CODES,
+            ],
+            sessionProofErrorFields,
+          ),
+          403: errorWith(
+            'Writing this key needs a further settings permission, or an API key changes an AI base URL',
+            [ERROR_CODES.INSUFFICIENT_PERMISSIONS, ERROR_CODES.SESSION_REQUIRED],
+          ),
           404: errorWith('Setting not found', [ERROR_CODES.SETTING_NOT_FOUND]),
           409: errorWith(
             'Processes older than v0.1.38 are still connected, or stations use units',
@@ -1564,6 +1723,7 @@ export function settingsRoutes(app: FastifyInstance): void {
     async (request, reply) => {
       const { key } = request.params as z.infer<typeof settingParams>;
       if (!(await requireAllSiteAccess(request, reply, settingNotFound))) return;
+      if (!(await requireSettingKeyWritePermission(request, reply, key))) return;
       const normalized = normalizeSettingValue(
         key,
         (request.body as z.infer<typeof updateSettingBody>).value,
@@ -1575,6 +1735,9 @@ export function settingsRoutes(app: FastifyInstance): void {
             invalidSettingError(key, (request.body as z.infer<typeof updateSettingBody>).value),
           );
         return;
+      }
+      if (isAiBaseUrlSettingKey(key)) {
+        return writeAiBaseUrlSetting(request, reply, key, String(normalized.value), 'update');
       }
       try {
         await assertPaymentProviderWritable(key, normalized.value);
@@ -1631,7 +1794,7 @@ export function settingsRoutes(app: FastifyInstance): void {
         request.log,
       );
       await publishOcpiTariffSettingChange(row.key, before?.value, row.value);
-      return { key: row.key, value: decryptForRead(row.key, row.value) };
+      return settingItemForReply(row.key, row.value);
     },
   );
 
@@ -1648,10 +1811,19 @@ export function settingsRoutes(app: FastifyInstance): void {
         body: zodSchema(updateSettingBody),
         response: {
           200: itemResponse(settingItem),
-          400: errorWith('Invalid setting value', [
-            ERROR_CODES.VALIDATION_ERROR,
-            ERROR_CODES.AI_BASE_URL_INVALID,
-          ]),
+          400: errorWith(
+            'Invalid setting value, or a missing or wrong proof for an AI base URL change',
+            [
+              ERROR_CODES.VALIDATION_ERROR,
+              ERROR_CODES.AI_BASE_URL_INVALID,
+              ...SESSION_PROOF_ERROR_CODES,
+            ],
+            sessionProofErrorFields,
+          ),
+          403: errorWith(
+            'Writing this key needs a further settings permission, or an API key changes an AI base URL',
+            [ERROR_CODES.INSUFFICIENT_PERMISSIONS, ERROR_CODES.SESSION_REQUIRED],
+          ),
           404: errorWith('Setting not found', [ERROR_CODES.SETTING_NOT_FOUND]),
           409: errorWith(
             'Processes older than v0.1.38 are still connected, or stations use units',
@@ -1666,6 +1838,7 @@ export function settingsRoutes(app: FastifyInstance): void {
     async (request, reply) => {
       const { key } = request.params as z.infer<typeof settingParams>;
       if (!(await requireAllSiteAccess(request, reply, settingNotFound))) return;
+      if (!(await requireSettingKeyWritePermission(request, reply, key))) return;
       const normalized = normalizeSettingValue(
         key,
         (request.body as z.infer<typeof updateSettingBody>).value,
@@ -1677,6 +1850,9 @@ export function settingsRoutes(app: FastifyInstance): void {
             invalidSettingError(key, (request.body as z.infer<typeof updateSettingBody>).value),
           );
         return;
+      }
+      if (isAiBaseUrlSettingKey(key)) {
+        return writeAiBaseUrlSetting(request, reply, key, String(normalized.value), 'upsert');
       }
       try {
         await assertPaymentProviderWritable(key, normalized.value);
@@ -1738,7 +1914,7 @@ export function settingsRoutes(app: FastifyInstance): void {
         request.log,
       );
       await publishOcpiTariffSettingChange(row.key, before?.value, row.value);
-      return { key: row.key, value: decryptForRead(row.key, row.value) };
+      return settingItemForReply(row.key, row.value);
     },
   );
 
@@ -1754,7 +1930,15 @@ export function settingsRoutes(app: FastifyInstance): void {
         params: zodSchema(settingParams),
         response: {
           200: itemResponse(settingItem),
-          400: errorWith('Setting managed by the CSMS', [ERROR_CODES.VALIDATION_ERROR]),
+          400: errorWith(
+            'Setting managed by the CSMS, or a missing or wrong proof for an AI base URL change',
+            [ERROR_CODES.VALIDATION_ERROR, ...SESSION_PROOF_ERROR_CODES],
+            sessionProofErrorFields,
+          ),
+          403: errorWith(
+            'Writing this key needs a further settings permission, or an API key changes an AI base URL',
+            [ERROR_CODES.INSUFFICIENT_PERMISSIONS, ERROR_CODES.SESSION_REQUIRED],
+          ),
           404: errorWith('Setting not found', [ERROR_CODES.SETTING_NOT_FOUND]),
         },
       },
@@ -1762,6 +1946,7 @@ export function settingsRoutes(app: FastifyInstance): void {
     async (request, reply) => {
       const { key } = request.params as z.infer<typeof settingParams>;
       if (!(await requireAllSiteAccess(request, reply, settingNotFound))) return;
+      if (!(await requireSettingKeyWritePermission(request, reply, key))) return;
       // The RFID self-service switch is set to true or false only: a delete would
       // drop the operator's stored false (security review of v0.1.51).
       if (
@@ -1781,6 +1966,9 @@ export function settingsRoutes(app: FastifyInstance): void {
             : invalidSettingError(key).error;
         await reply.status(400).send({ error, code: 'VALIDATION_ERROR' });
         return;
+      }
+      if (isAiBaseUrlSettingKey(key)) {
+        return writeAiBaseUrlSetting(request, reply, key, null, 'delete');
       }
       const [row] = await db.delete(settings).where(eq(settings.key, key)).returning();
       if (row == null) {
@@ -1808,7 +1996,7 @@ export function settingsRoutes(app: FastifyInstance): void {
       await repushStationMessagesIfChanged(row.key, row.value, undefined, request.log);
       await rescheduleReportsIfTimezoneChanged(row.key, row.value, undefined, actor, request.log);
       await publishOcpiTariffSettingChange(row.key, row.value, undefined);
-      return { key: row.key, value: decryptForRead(row.key, row.value) };
+      return settingItemForReply(row.key, row.value);
     },
   );
 

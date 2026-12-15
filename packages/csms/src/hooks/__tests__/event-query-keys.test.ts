@@ -143,6 +143,7 @@ describe('getQueryKeysForEvent', () => {
       const keys = getQueryKeysForEvent(makeEvent(type, { stationId: 'CS-1', siteId: 'S-1' }));
       expect(hasKey(keys, ['dashboard', 'session-history'])).toBe(true);
       expect(hasKey(keys, ['dashboard', 'revenue-history'])).toBe(true);
+      expect(hasKey(keys, ['finance', 'session-revenue'])).toBe(true);
       expect(hasKey(keys, ['sessions'])).toBe(true);
       expect(hasKey(keys, ['transactions'])).toBe(true);
       expect(hasKey(keys, ['stations', 'CS-1', 'sessions'])).toBe(true);
@@ -190,6 +191,7 @@ describe('getQueryKeysForEvent', () => {
   it('payment.settled refreshes financial keys and reservation fee payments', () => {
     const keys = getQueryKeysForEvent(makeEvent('payment.settled'));
     expect(hasKey(keys, ['dashboard', 'payment-breakdown'])).toBe(true);
+    expect(hasKey(keys, ['finance', 'session-revenue'])).toBe(true);
     expect(hasKey(keys, ['transactions'])).toBe(true);
     expect(hasKey(keys, ['reservation-fee-payments'])).toBe(true);
   });

@@ -33,9 +33,13 @@ vi.mock('@/lib/api', async (importOriginal) => {
 import { ApiError } from '@/lib/api';
 import { AssignStationDialog } from '../AssignStationDialog';
 import { signInReadEverything, signOutTestViewer } from '@/__tests__/helpers/auth-state';
+import { useAuth } from '@/lib/auth';
 
-// Read access to every page, so the links render as links.
-beforeEach(signInReadEverything);
+// Read access to every page, so the links render as links, and the assignment write.
+beforeEach(() => {
+  signInReadEverything();
+  useAuth.setState((s) => ({ permissions: [...s.permissions, 'loadManagement:write'] }));
+});
 afterEach(signOutTestViewer);
 
 vi.hoisted(() => {

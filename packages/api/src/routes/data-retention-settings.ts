@@ -24,6 +24,7 @@ import {
   type DataRetentionSettingKey,
 } from '@evtivity/lib';
 import { getPubSub } from '@evtivity/lib/pubsub-instance';
+import { requireSettingKeyWritePermission } from '../lib/setting-key-permissions.js';
 import { authorize } from '../middleware/rbac.js';
 import { rejectUnknownBodyKeys, zodSchema } from '../lib/zod-schema.js';
 import { errorWith, itemResponse } from '../lib/response-schemas.js';
@@ -153,7 +154,7 @@ export function dataRetentionSettingsRoutes(app: FastifyInstance): void {
         tags: ['Settings'],
         summary: 'Update data retention settings',
         description:
-          'Updates the given data retention settings; an omitted key keeps its value. Each value is a whole number of days in its range. The prune jobs use a new value at their next run. Shortening the audit history, sign-in history or security event retention takes a fresh proof from a signed-in session (400 with proofKinds otherwise) and emails a security.RetentionLowered notice to every active all-site user with settings.system:write.',
+          'Updates the given data retention settings; an omitted key keeps its value. Each value is a whole number of days in its range. The prune jobs use a new value at their next run. Changing an AI retention (ai.conversationRetentionDays, aiInsights.retentionDays) also needs settings.ai:write (403 otherwise). Shortening the audit history, sign-in history or security event retention takes a fresh proof from a signed-in session (400 with proofKinds otherwise) and emails a security.RetentionLowered notice to every active all-site user with settings.system:write.',
         operationId: 'updateDataRetentionSettings',
         security: [{ bearerAuth: [] }],
         body: zodSchema(updateDataRetentionBody),
@@ -161,6 +162,9 @@ export function dataRetentionSettingsRoutes(app: FastifyInstance): void {
           200: itemResponse(dataRetentionResponse),
           400: errorWith('Validation error, or a missing or wrong proof', [
             ERROR_CODES.VALIDATION_ERROR,
+          ]),
+          403: errorWith('Changing an AI retention needs settings.ai:write', [
+            ERROR_CODES.INSUFFICIENT_PERMISSIONS,
           ]),
           404: errorWith('Setting not found', [ERROR_CODES.SETTING_NOT_FOUND]),
         },
@@ -190,6 +194,10 @@ export function dataRetentionSettingsRoutes(app: FastifyInstance): void {
       for (const key of DATA_RETENTION_KEYS) {
         const value = body[key];
         if (value !== undefined && stored.get(key) !== value) changed.push({ key, value });
+      }
+      // An AI retention key needs settings.ai:write too, as on the generic settings routes.
+      for (const { key } of changed) {
+        if (!(await requireSettingKeyWritePermission(request, reply, key))) return;
       }
 
       const shortened = changed

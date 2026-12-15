@@ -224,6 +224,7 @@ export function DriverCreate(): React.JSX.Element {
               />
               <CreateButton
                 label={t('common.create')}
+                access="drivers:write"
                 type="submit"
                 disabled={createMutation.isPending}
               />

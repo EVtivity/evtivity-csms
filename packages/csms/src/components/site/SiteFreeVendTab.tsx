@@ -9,9 +9,10 @@ import { TabPanel } from '@/components/ui/tab-panel';
 import { TabsContent } from '@/components/ui/tabs';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { api } from '@/lib/api';
-import { useHasPermission } from '@/lib/auth';
+import { useHasAllSiteAccess, useHasPermission } from '@/lib/auth';
 import { SaveError } from '@/components/ui/field-error';
 import { SettingToggleRow } from '@/components/ui/setting-toggle-row';
+import { InfoNote } from '@/components/ui/info-note';
 
 interface Site {
   id: string;
@@ -20,6 +21,8 @@ interface Site {
   freeVendTemplateId16: string | null;
   freeVendRestoreTemplateId21?: string | null;
   freeVendRestoreTemplateId16?: string | null;
+  /** Present with payments:read. */
+  platformFeePercent?: number;
 }
 
 export interface SiteFreeVendTabProps {
@@ -34,6 +37,11 @@ export function SiteFreeVendTab({ site, siteId }: SiteFreeVendTabProps): React.J
   const canWriteSite = useHasPermission('sites:write');
   const canWritePayments = useHasPermission('payments:write');
   const canWrite = canWriteSite && canWritePayments;
+  // Free vend zeroes the site's platform fee: only an all-site user turns it on while the
+  // site has one (the API answers others 403).
+  const hasAllSiteAccess = useHasAllSiteAccess();
+  const feeBlocksEnable =
+    !site.freeVendEnabled && !hasAllSiteAccess && (site.platformFeePercent ?? 0) > 0;
   // Free vend changes what every driver at the site pays: confirm both ways.
   const [confirmOpen, setConfirmOpen] = useState(false);
   const enabling = !site.freeVendEnabled;
@@ -55,6 +63,9 @@ export function SiteFreeVendTab({ site, siteId }: SiteFreeVendTabProps): React.J
         title={t('sites.freeVend')}
         description={showDisabledNote ? t('sites.freeVendDisabledNote') : undefined}
       >
+        {canWrite && feeBlocksEnable && (
+          <InfoNote className="mb-3">{t('sites.freeVendPlatformFeeAllSites')}</InfoNote>
+        )}
         <SettingToggleRow
           id="sites-free-vend"
           confirm={false}
@@ -65,7 +76,7 @@ export function SiteFreeVendTab({ site, siteId }: SiteFreeVendTabProps): React.J
             freeVendMutation.reset();
             setConfirmOpen(true);
           }}
-          disabled={!canWrite || freeVendMutation.isPending}
+          disabled={!canWrite || feeBlocksEnable || freeVendMutation.isPending}
         />
         {freeVendMutation.isError && !confirmOpen && (
           <SaveError error={freeVendMutation.error} className="mt-3" />

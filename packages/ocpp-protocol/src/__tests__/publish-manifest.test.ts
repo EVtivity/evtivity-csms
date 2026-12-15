@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  missingPackageFiles,
   publishManifestViolations,
   publishTag,
   stagedManifest,
@@ -84,6 +85,23 @@ describe('shared package manifests', () => {
     expect(staged.dependencies).toEqual(source['dependencies']);
     expect(staged).not.toHaveProperty('scripts');
     expect(staged).not.toHaveProperty('devDependencies');
+  });
+
+  // GitHub Packages shows the README of the published tarball on the package page.
+  it.each(PACKAGES)('%s has a README for its package page', (pkg) => {
+    const readme = readFileSync(path.join(ROOT, 'packages', pkg, 'README.md'), 'utf8');
+    expect(readme.startsWith(`# @evtivity/${pkg}\n`)).toBe(true);
+  });
+
+  it('names each required root file a packed file list misses', () => {
+    const packed = ['package.json', 'README.md', 'LICENSE.md', 'dist/index.js'];
+    expect(missingPackageFiles(packed)).toEqual([]);
+    expect(missingPackageFiles(packed.filter((f) => f !== 'README.md'))).toEqual(['README.md']);
+    expect(missingPackageFiles(['dist/index.js'])).toEqual([
+      'package.json',
+      'README.md',
+      'LICENSE.md',
+    ]);
   });
 
   it('tags a beta as beta and a stable release as latest, and refuses anything else', () => {

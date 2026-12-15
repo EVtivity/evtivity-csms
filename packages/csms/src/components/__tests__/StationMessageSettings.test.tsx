@@ -26,7 +26,11 @@ vi.mock('@/components/EntityHistoryTab', () => ({
   ),
 }));
 
-vi.mock('@/lib/auth', () => ({ useHasCompanyWidePermission: () => access.canWrite }));
+vi.mock('@/lib/auth', async () => {
+  const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
+  const mocked = { useHasCompanyWidePermission: () => access.canWrite };
+  return { ...mocked, useAuth: mockUseAuth(mocked) };
+});
 
 vi.mock('@/lib/api', () => ({
   api: { get: getMock, put: putMock, post: postMock, delete: deleteMock },
@@ -140,13 +144,14 @@ describe('StationMessageSettings', () => {
     });
   });
 
-  it('hides the template Save and Reset for a site-restricted user', async () => {
+  it('hides every Save and the template Reset for a site-restricted user', async () => {
     access.canWrite = false;
     renderSettings({ 'stationMessage.language': 'en' });
     await waitFor(() => {
       expect(body().value).toBe('EN available');
     });
-    expect(screen.getAllByRole('button', { name: /common.save|save/i })).toHaveLength(1);
+    // The settings save through PUT /v1/settings/:key, which needs every site too.
+    expect(screen.queryAllByRole('button', { name: /common.save|save/i })).toHaveLength(0);
     expect(screen.queryByRole('button', { name: /messages.resetToDefault/ })).toBeNull();
   });
 
@@ -171,6 +176,17 @@ describe('StationMessageSettings', () => {
     for (const name of ['pricesIncludeTax', 'energyPrice', 'timePrice', 'sessionFee', 'idleFee']) {
       expect(screen.getByText(`{{${name}}}`)).toBeTruthy();
     }
+  });
+
+  it('keeps the station OCPP ID in the variable list for the available and occupied states', async () => {
+    renderSettings({});
+    await waitFor(() => {
+      expect(screen.getByText('{{stationOcppId}}')).toBeTruthy();
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'messages.stateOccupied' }));
+    await waitFor(() => {
+      expect(screen.getByText('{{stationOcppId}}')).toBeTruthy();
+    });
   });
 
   it('lists the payment terminal states with their variables', async () => {

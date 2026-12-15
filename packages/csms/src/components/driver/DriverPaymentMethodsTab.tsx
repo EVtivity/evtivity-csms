@@ -21,6 +21,8 @@ import {
 import { PaymentMethodForm } from '@/components/PaymentMethodForm';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { api } from '@/lib/api';
+import { useHasPermission } from '@/lib/auth';
+import { useRoleCeilingAllows } from '@/lib/permission-ceiling';
 import { formatDateTime } from '@/lib/timezone';
 import { providerLabel } from '@/payments/provider-label';
 import { RemoveIconButton } from '@/components/remove-icon-button';
@@ -62,6 +64,11 @@ export function DriverPaymentMethodsTab({
     queryFn: () => api.get<DriverPaymentMethod[]>(`/v1/drivers/${driverId}/payment-methods`),
   });
 
+  // The payment method routes take payments:write within a ceiling that reaches driver accounts.
+  const hasPaymentsWrite = useHasPermission('payments:write');
+  const ceilingReachesDrivers = useRoleCeilingAllows('drivers:write');
+  const canWrite = hasPaymentsWrite && ceilingReachesDrivers;
+
   const deletePaymentMethodMutation = useMutation({
     mutationFn: (pmId: string) =>
       api.delete(`/v1/drivers/${driverId}/payment-methods/${encodeURIComponent(pmId)}`),
@@ -85,6 +92,7 @@ export function DriverPaymentMethodsTab({
         actions={
           !addingPaymentMethod ? (
             <CreateButton
+              access={canWrite}
               label={t('payments.createPaymentMethod')}
               onClick={() => {
                 setAddingPaymentMethod(true);
@@ -148,7 +156,7 @@ export function DriverPaymentMethodsTab({
                     <TableCell>
                       {pm.isDefault ? (
                         <Badge variant="default">{t('payments.default')}</Badge>
-                      ) : (
+                      ) : canWrite ? (
                         <Button
                           variant="outline"
                           size="sm"
@@ -159,11 +167,12 @@ export function DriverPaymentMethodsTab({
                         >
                           {t('payments.setAsDefault')}
                         </Button>
-                      )}
+                      ) : null}
                     </TableCell>
                     <TableCell>{formatDateTime(pm.createdAt, timezone)}</TableCell>
                     <TableCell>
                       <RemoveIconButton
+                        access={canWrite}
                         title={t('common.delete')}
                         onClick={() => {
                           setDeletePaymentMethodId(pm.id);

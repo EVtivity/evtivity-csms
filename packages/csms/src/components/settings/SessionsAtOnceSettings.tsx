@@ -101,7 +101,7 @@ export function SessionsAtOnceSettings({ settings }: Props): React.JSX.Element {
               />
             </FormField>
 
-            {canWrite && <SaveButton isPending={mutation.isPending} />}
+            {canWrite && <SaveButton access={canWrite} isPending={mutation.isPending} />}
 
             {mutation.isSuccess && <SavedMessage>{t('common.saved')}</SavedMessage>}
             {mutation.isError && (

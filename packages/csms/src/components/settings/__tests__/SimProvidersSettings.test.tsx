@@ -24,11 +24,15 @@ vi.mock('react-i18next', () => ({
     i18n: { language: 'en' },
   }),
 }));
-vi.mock('@/lib/auth', () => ({
-  useHasPermission: (p: string) => perms.has(p),
-  useHasAllSiteAccess: () => access.allSites,
-  useHasCompanyWidePermission: (p: string) => access.allSites && perms.has(p),
-}));
+vi.mock('@/lib/auth', async () => {
+  const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
+  const mocked = {
+    useHasPermission: (p: string) => perms.has(p),
+    useHasAllSiteAccess: () => access.allSites,
+    useHasCompanyWidePermission: (p: string) => access.allSites && perms.has(p),
+  };
+  return { ...mocked, useAuth: mockUseAuth(mocked) };
+});
 vi.mock('@/lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/api')>();
   return { ...actual, api: apiMock };
@@ -156,7 +160,7 @@ describe('SimProvidersSettings', () => {
     expect(apiMock.put).not.toHaveBeenCalled();
   });
 
-  it('keeps a stored API key hidden from a user without settings.system:read', async () => {
+  it('keeps a stored API key hidden and untouched on save', async () => {
     renderSettings({
       ...SETTINGS,
       hologram: { enabled: true, orgId: '7', apiKey: null, apiKeyConfigured: true },
@@ -234,7 +238,8 @@ describe('SimProvidersSettings', () => {
           hologram: {
             enabled: stored.enabled,
             orgId: stored.orgId,
-            apiKey: perms.has('settings.system:read') ? stored.apiKey : null,
+            // No GET returns a stored secret (case 759).
+            apiKey: null,
             apiKeyConfigured: stored.apiKey != null,
           },
         }),
@@ -272,20 +277,7 @@ describe('SimProvidersSettings', () => {
     for (const reloadFirst of [false, true]) {
       const when = reloadFirst ? 'when the reload lands first' : 'when the save answers first';
 
-      it(`keeps the key and enables Test Connection for a user who reads secrets, ${when}`, async () => {
-        perms.add('settings.system:read');
-        renderStatefulServer();
-        await saveFirstKey(reloadFirst);
-        await waitFor(() => {
-          expect(screen.getByLabelText<HTMLInputElement>('settings.sim.hologramApiKey').value).toBe(
-            'key-1',
-          );
-        });
-        expect(screen.queryByText('settings.unsavedChanges')).toBeNull();
-        expect(testButton().disabled).toBe(false);
-      });
-
-      it(`empties the field and enables Test Connection without settings.system:read, ${when}`, async () => {
+      it(`empties the field and enables Test Connection for every user (case 759), ${when}`, async () => {
         renderStatefulServer();
         await saveFirstKey(reloadFirst);
         expect(await screen.findByText('settings.secretStoredHint')).toBeTruthy();
@@ -301,7 +293,7 @@ describe('SimProvidersSettings', () => {
   it('tests the stored connection and names other organizations with SIMs', async () => {
     renderSettings({
       ...SETTINGS,
-      hologram: { enabled: true, orgId: '7', apiKey: 'k', apiKeyConfigured: true },
+      hologram: { enabled: true, orgId: '7', apiKey: null, apiKeyConfigured: true },
     });
     apiMock.post.mockResolvedValue({
       provider: 'hologram',
@@ -324,7 +316,7 @@ describe('SimProvidersSettings', () => {
   it('shows no organization warning when the stored organization has SIMs', async () => {
     renderSettings({
       ...SETTINGS,
-      hologram: { enabled: true, orgId: '7', apiKey: 'k', apiKeyConfigured: true },
+      hologram: { enabled: true, orgId: '7', apiKey: null, apiKeyConfigured: true },
     });
     apiMock.post.mockResolvedValue({
       provider: 'hologram',
@@ -339,7 +331,7 @@ describe('SimProvidersSettings', () => {
   it('shows the translated error of a failed connection test', async () => {
     renderSettings({
       ...SETTINGS,
-      hologram: { enabled: true, orgId: '7', apiKey: 'k', apiKeyConfigured: true },
+      hologram: { enabled: true, orgId: '7', apiKey: null, apiKeyConfigured: true },
     });
     apiMock.post.mockRejectedValue(
       new ApiError(502, { error: 'x', code: 'SIM_PROVIDER_ERROR', kind: 'auth' }),
@@ -351,7 +343,7 @@ describe('SimProvidersSettings', () => {
   it('shows the wait of a rate limited connection test', async () => {
     renderSettings({
       ...SETTINGS,
-      hologram: { enabled: true, orgId: '7', apiKey: 'k', apiKeyConfigured: true },
+      hologram: { enabled: true, orgId: '7', apiKey: null, apiKeyConfigured: true },
     });
     apiMock.post.mockRejectedValue(
       new ApiError(429, { error: 'x', code: 'SIM_PROVIDER_RATE_LIMITED', retryAfter: 20 }),
@@ -363,7 +355,7 @@ describe('SimProvidersSettings', () => {
   it('reloads the feature flags after a save, so the station pages follow the switches', async () => {
     renderSettings({
       ...SETTINGS,
-      hologram: { enabled: false, orgId: '7', apiKey: 'k', apiKeyConfigured: true },
+      hologram: { enabled: false, orgId: '7', apiKey: null, apiKeyConfigured: true },
     });
     const invalidate = vi.spyOn(client, 'invalidateQueries');
     fireEvent.click(await screen.findByRole('switch', { name: 'settings.sim.hologramEnabled' }));
@@ -376,7 +368,7 @@ describe('SimProvidersSettings', () => {
   it('tests only the saved values', async () => {
     renderSettings({
       ...SETTINGS,
-      hologram: { enabled: true, orgId: '7', apiKey: 'k', apiKeyConfigured: true },
+      hologram: { enabled: true, orgId: '7', apiKey: null, apiKeyConfigured: true },
     });
     fireEvent.change(await screen.findByLabelText('settings.sim.hologramOrgId'), {
       target: { value: '8' },

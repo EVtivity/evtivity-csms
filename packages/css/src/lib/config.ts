@@ -2,6 +2,29 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { z } from 'zod';
+import { tryParseJson } from '@evtivity/lib/safe-json';
+import { BOOT_SIM_FIELD_MAX_LENGTH, type StationSim } from '../boot-sim.js';
+
+const simValue = z.string().trim().min(1).max(BOOT_SIM_FIELD_MAX_LENGTH);
+
+// A JSON object of station id to the SIM it reports: {"CS-0001":{"iccid":"...","imsi":"..."}}.
+const stationSims = z
+  .string()
+  .transform((text, ctx) => {
+    const parsed = tryParseJson(text);
+    if (parsed === undefined) {
+      ctx.issues.push({
+        code: 'custom',
+        message: 'CSS_STATION_SIMS is not valid JSON',
+        input: text,
+      });
+      return z.NEVER;
+    }
+    return parsed;
+  })
+  .pipe(
+    z.record(z.string().min(1), z.strictObject({ iccid: simValue, imsi: simValue.optional() })),
+  );
 
 const schema = z.object({
   DATABASE_URL: z.url().default('postgres://evtivity:evtivity@localhost:5433/evtivity'),
@@ -43,6 +66,8 @@ const schema = z.object({
   // The SFTP server host key a station verifies (OpenSSH SHA256 fingerprint) while it
   // verifies servers (TLS_REJECT_UNAUTHORIZED not false). Unset: sftp fails closed then.
   CSS_SFTP_HOST_KEY_SHA256: z.string().optional(),
+  // The SIM a station reports in BootNotification when the CSMS does not know it yet.
+  CSS_STATION_SIMS: stationSims.default({}),
 });
 
 export type SimulatorConfig = z.infer<typeof schema>;
@@ -68,4 +93,11 @@ export function fileTransferAllowedHosts(): string[] {
   return config.CSS_FILE_TRANSFER_ALLOWED_HOSTS.split(',')
     .map((h) => h.trim())
     .filter((h) => h !== '');
+}
+
+/** The SIM CSS_STATION_SIMS sets for a station, if any. */
+export function stationSimOverride(stationId: string): StationSim | undefined {
+  const entry = config.CSS_STATION_SIMS[stationId];
+  if (entry == null) return undefined;
+  return { iccid: entry.iccid, ...(entry.imsi != null ? { imsi: entry.imsi } : {}) };
 }

@@ -4,8 +4,10 @@
 import { Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
+import { useWriteAllowed, type WriteAccess } from '@/lib/write-access';
 
 interface CreateButtonProps {
+  access: WriteAccess;
   label: string;
   onClick?: () => void;
   /** Defaults to button, so the button never submits a form it sits in. */
@@ -38,6 +40,7 @@ interface CreateButtonProps {
  * label about 2 px above the button center.
  */
 export function CreateButton({
+  access,
   label,
   onClick,
   type = 'button',
@@ -48,7 +51,9 @@ export function CreateButton({
   testId,
   fullWidth = false,
   pending = false,
-}: CreateButtonProps): React.JSX.Element {
+}: CreateButtonProps): React.JSX.Element | null {
+  const allowed = useWriteAllowed(access);
+  if (!allowed) return null;
   return (
     <Button
       type={type}

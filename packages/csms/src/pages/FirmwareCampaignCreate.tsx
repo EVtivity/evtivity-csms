@@ -200,6 +200,7 @@ export function FirmwareCampaignCreate(): React.JSX.Element {
               />
               <CreateButton
                 label={t('common.create')}
+                access="settings.firmware:write"
                 type="submit"
                 disabled={createMutation.isPending}
               />

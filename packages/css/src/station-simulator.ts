@@ -45,6 +45,7 @@ import { computeCompositeSchedule, limitNow, limitNowW } from '@evtivity/lib/com
 import { CSS_MANUFACTURER_ROOT_CA_PEM, parseFirmwareImage } from './lib/manufacturer-root.js';
 import { PersistedCache } from './lib/persisted-cache.js';
 import { endedTriggerFor2x, faultStopReason, isStopReasonFor } from './lib/stop-reasons.js';
+import { bootSimFields } from './boot-sim.js';
 import {
   checkIso2Response,
   checkIso20Response,
@@ -214,6 +215,13 @@ export interface StationConfig {
    * the specification of the station's OCPP version.
    */
   deviceProfile?: string;
+  /**
+   * The SIM card the modem holds, reported in BootNotification (2.x
+   * `chargingStation.modem`, 1.6 `iccid` and `imsi`). SimulatorManager sets it
+   * with `resolveStationSim`; unset sends none.
+   */
+  iccid?: string;
+  imsi?: string;
   evses: Array<{
     evseId: number;
     connectorId: number;
@@ -3004,12 +3012,15 @@ export class StationSimulator {
 
   async sendBootNotification(reason: string = 'PowerUp'): Promise<Record<string, unknown>> {
     this.clearBootRetry();
+    const sim = bootSimFields({ iccid: this.config.iccid, imsi: this.config.imsi });
+    const hasSim = sim.iccid != null || sim.imsi != null;
     const payload = this.is16
       ? {
           chargePointVendor: this.config.vendorName,
           chargePointModel: this.config.model,
           chargePointSerialNumber: this.config.serialNumber,
           firmwareVersion: this.config.firmwareVersion,
+          ...sim,
         }
       : {
           chargingStation: {
@@ -3017,6 +3028,7 @@ export class StationSimulator {
             model: this.config.model,
             serialNumber: this.config.serialNumber,
             firmwareVersion: this.config.firmwareVersion,
+            ...(hasSim ? { modem: sim } : {}),
           },
           reason,
         };

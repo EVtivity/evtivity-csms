@@ -147,8 +147,8 @@ describe('Site detail AI tab (plan v0.1.45, section 6)', () => {
     expect(screen.queryByTestId('site-ai-card')).toBeNull();
   });
 
-  it('TC-UI-LY-03 shows the AI tab to an all-site user with sites:write', async () => {
-    renderSite(['sites:read', 'sites:write'], true);
+  it('TC-UI-LY-03 shows the AI tab to an all-site user with sites:write and settings.ai:write', async () => {
+    renderSite(['sites:read', 'sites:write', 'settings.ai:write'], true);
     const tab = await screen.findByRole('tab', { name: 'sites.tabs.ai' });
     expect(screen.queryByTestId('site-ai-card')).toBeNull();
     fireEvent.click(tab);
@@ -171,6 +171,15 @@ describe('Site detail AI tab (plan v0.1.45, section 6)', () => {
       expect(screen.getByTestId('site-details')).toBeTruthy();
       cleanup();
     }
+  });
+
+  it('shows no AI tab to an all-site writer without settings.ai:write or aiUsage:read', async () => {
+    renderSite(['sites:read', 'sites:write'], true);
+    await screen.findByRole('tab', { name: 'common.details' });
+    expect(screen.queryByRole('tab', { name: 'sites.tabs.ai' })).toBeNull();
+    cleanup();
+    renderSite(['sites:read', 'sites:write', 'settings.ai:write'], true);
+    expect(await screen.findByRole('tab', { name: 'sites.tabs.ai' })).toBeTruthy();
   });
 
   it('TC-UI-LY-04 the Details tab no longer renders the AI card', async () => {

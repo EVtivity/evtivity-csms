@@ -715,8 +715,9 @@ export function SiteLayout({ siteId }: SiteLayoutProps): React.JSX.Element {
               noValidate
               className="grid grid-cols-2 gap-2 [&>*:last-child:nth-child(odd)]:col-span-2 sm:flex"
             >
-              <ResetButton onClick={handleReset} disabled={!hasPending} />
+              <ResetButton access="local" onClick={handleReset} disabled={!hasPending} />
               <SaveButton
+                access="sites:write"
                 isPending={saveMutation.isPending}
                 disabled={saveMutation.isPending || settingsInvalid || lotTooSmall}
               />

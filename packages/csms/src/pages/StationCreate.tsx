@@ -258,6 +258,7 @@ export function StationCreate(): React.JSX.Element {
                 }}
               />
               <CreateButton
+                access="stations:write"
                 label={t('common.create')}
                 type="submit"
                 disabled={createMutation.isPending}

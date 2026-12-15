@@ -155,6 +155,7 @@ export const AI_TOOL_POLICY: Readonly<Record<string, ToolPolicy>> = {
   updateApiKey: N,
   // Access Logs
   createAccessLog: N,
+  createOwnAccessLog: N,
   listAccessLogs: R,
   listWorkerLogs: R,
   // Audit
@@ -439,6 +440,7 @@ export const AI_TOOL_POLICY: Readonly<Record<string, ToolPolicy>> = {
   // Finance figures (read only)
   getFinanceOutstandingByAge: R,
   getFinanceRevenue: R,
+  getFinanceSessionRevenue: R,
   getFinanceSummary: R,
   listFinancePayments: R,
   listFinancePaymentsToAssign: R,
@@ -1551,6 +1553,7 @@ export const AI_MCP_EXPOSURE: Readonly<Record<string, boolean>> = {
   // Finance figures
   getFinanceOutstandingByAge: false,
   getFinanceRevenue: false,
+  getFinanceSessionRevenue: false,
   getFinanceSummary: false,
   listFinancePayments: false,
   listFinancePaymentsToAssign: false,

@@ -210,10 +210,15 @@ export function FirmwareCampaignDetailsTab({ campaign }: Props): React.JSX.Eleme
         actions={
           <div className="flex flex-wrap gap-2 *:grow sm:*:grow-0">
             {campaign.status === 'draft' && !editing && canEditCampaign && (
-              <EditButton label={t('common.edit')} onClick={startEdit} />
+              <EditButton
+                access="settings.firmware:write"
+                label={t('common.edit')}
+                onClick={startEdit}
+              />
             )}
             {campaign.status === 'draft' && !editing && (
               <StartButton
+                access="settings.firmware:write"
                 label={t('firmwareCampaigns.startCampaign')}
                 onClick={() => {
                   setStartOpen(true);
@@ -222,6 +227,7 @@ export function FirmwareCampaignDetailsTab({ campaign }: Props): React.JSX.Eleme
             )}
             {campaign.status === 'draft' && !editing && (
               <RemoveButton
+                access="settings.firmware:write"
                 label={t('common.delete')}
                 onClick={() => {
                   setDeleteOpen(true);
@@ -336,7 +342,7 @@ export function FirmwareCampaignDetailsTab({ campaign }: Props): React.JSX.Eleme
                   setHasSubmitted(false);
                 }}
               />
-              <SaveButton isPending={updateMutation.isPending} />
+              <SaveButton access="settings.firmware:write" isPending={updateMutation.isPending} />
             </div>
           </form>
         ) : (

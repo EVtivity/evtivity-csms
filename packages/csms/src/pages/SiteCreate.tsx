@@ -273,6 +273,7 @@ export function SiteCreate(): React.JSX.Element {
                 }}
               />
               <CreateButton
+                access="sites:write"
                 label={t('common.create')}
                 type="submit"
                 disabled={createMutation.isPending}

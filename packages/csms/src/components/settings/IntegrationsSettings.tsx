@@ -15,7 +15,6 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { DecimalInput } from '@/components/ui/decimal-input';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
-import { PasswordInput } from '@/components/ui/password-input';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Select } from '@/components/ui/select';
 import { api } from '@/lib/api';
@@ -35,10 +34,13 @@ import { OcppDataPlanSettings } from '@/components/settings/OcppDataPlanSettings
 import { StorageSettings, STORAGE_TAB_PARAM } from '@/components/settings/StorageSettings';
 import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
 import { SavedMessage, StatusMessage } from '@/components/saved-message';
-import { isEditedField, useLoadedValues } from '@/hooks/use-loaded-values';
+import { useLoadedValues } from '@/hooks/use-loaded-values';
+import { StoredSecretInput } from './StoredSecretInput';
+import { secretChange, secretField, settingSecret } from './stored-secret';
 import { SettingToggleRow } from '@/components/ui/setting-toggle-row';
 import { SaveError } from '@/components/ui/field-error';
 import { FormField } from '@/components/ui/form-field';
+import { useHasCompanyWidePermission } from '@/lib/auth';
 
 // A bus depot system opened in place belongs to its sub tab; another sub tab drops it.
 const SUB_TAB_CLEARS = ['depotSystem', 'depotTab', STORAGE_TAB_PARAM];
@@ -73,6 +75,10 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const { toast } = useToast();
+  // Most cards save through PUT /v1/settings/:key (settings.system:write); Plug
+  // and Charge through /v1/pnc/settings (settings.integrations:write). Both need every site.
+  const canWriteSystem = useHasCompanyWidePermission('settings.system:write');
+  const canWriteIntegrations = useHasCompanyWidePermission('settings.integrations:write');
 
   const [subTabParam, setIntegrationsSubTab] = useTab('ocppDefaults', 'sub', SUB_TAB_CLEARS);
   // The Storage tab had the id s3 (S3 Bucket); old links still open it.
@@ -104,7 +110,7 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
     host: str('ftp.host'),
     port: str('ftp.port'),
     username: str('ftp.username'),
-    password: str('ftp.passwordEnc'),
+    password: '',
     path: str('ftp.path'),
   });
   const {
@@ -119,6 +125,10 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
   const setFtpUsername = field(setFtp, 'username');
   const setFtpPassword = field(setFtp, 'password');
   const setFtpPath = field(setFtp, 'path');
+  // The GET never returns a stored secret (security case 759): a stored one
+  // shows as configured, typing replaces it, and Remove clears it on save.
+  const ftpSecret = settingSecret(settings, 'ftp.passwordEnc');
+  const [ftpRemoving, setFtpRemoving] = useState(false);
 
   // Feature toggles: each saves at once, and shows the new state while its save runs.
   const [features, setFeatures] = useLoadedValues({
@@ -176,9 +186,10 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
   const setSplitBillingEnabled = field(setPricing, 'splitBilling');
 
   // Google Maps
-  const storedMapsKey = settings?.['googleMaps.apiKeyEnc'];
+  const mapsSecret = settingSecret(settings, 'googleMaps.apiKeyEnc');
+  const [mapsRemoving, setMapsRemoving] = useState(false);
   const [maps, setMaps, takeMapsLoad, mapsTaken] = useLoadedValues({
-    apiKey: typeof storedMapsKey === 'string' ? storedMapsKey : '',
+    apiKey: '',
     lat: textOr('googleMaps.defaultLat', '39.8283'),
     lng: textOr('googleMaps.defaultLng', '-98.5795'),
     zoom: textOr('googleMaps.defaultZoom', '4'),
@@ -239,11 +250,11 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
     const v = pncSettings?.[key];
     return typeof v === 'string' || typeof v === 'number' ? String(v) : '';
   };
-  const [pnc, setPnc, takePncLoad, pncTaken] = useLoadedValues({
+  const [pnc, setPnc, takePncLoad] = useLoadedValues({
     provider: pncStr('pnc.provider') || 'manual',
     hubjectBaseUrl: pncStr('pnc.hubject.baseUrl'),
     hubjectClientId: pncStr('pnc.hubject.clientId'),
-    hubjectClientSecret: pncStr('pnc.hubject.clientSecretEnc'),
+    hubjectClientSecret: '',
     hubjectTokenUrl: pncStr('pnc.hubject.tokenUrl'),
     warningDays: pncStr('pnc.expirationWarningDays') || '30',
     criticalDays: pncStr('pnc.expirationCriticalDays') || '7',
@@ -578,6 +589,7 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
                 label={t('settings.ocppApprovalRequired')}
                 description={t('settings.ocppApprovalRequiredHelp')}
                 checked={ocppApprovalRequired}
+                disabled={!canWriteSystem}
                 onCheckedChange={() => {
                   setOcppApprovalRequired(!ocppApprovalRequired);
                 }}
@@ -587,6 +599,7 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
         </Card>
 
         <SaveButton
+          access={canWriteSystem}
           isPending={ocppDefaultsMutation.isPending}
           type="button"
           onClick={() => {
@@ -626,10 +639,14 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
               label={t('settings.roamingEnabled')}
               offDescription={t('settings.roamingOffDescription')}
               checked={roamingEnabled}
-              onCheckedChange={() => {
-                roamingMutation.mutate(!roamingEnabled);
-              }}
-              disabled={roamingMutation.isPending}
+              onCheckedChange={
+                canWriteSystem
+                  ? () => {
+                      roamingMutation.mutate(!roamingEnabled);
+                    }
+                  : undefined
+              }
+              disabled={!canWriteSystem || roamingMutation.isPending}
             />
           </CardContent>
         </Card>
@@ -646,10 +663,14 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
               label={t('settings.pncEnabled')}
               offDescription={t('settings.pncOffDescription')}
               checked={pncEnabled}
-              onCheckedChange={() => {
-                pncToggleMutation.mutate(!pncEnabled);
-              }}
-              disabled={pncToggleMutation.isPending}
+              onCheckedChange={
+                canWriteIntegrations
+                  ? () => {
+                      pncToggleMutation.mutate(!pncEnabled);
+                    }
+                  : undefined
+              }
+              disabled={!canWriteIntegrations || pncToggleMutation.isPending}
             />
 
             {pncEnabled && (
@@ -748,17 +769,15 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
                       id="pnc-hubject-client-secret"
                       label={t('settings.pncHubjectClientSecret')}
                     >
-                      <PasswordInput
+                      <StoredSecretInput
                         id="pnc-hubject-client-secret"
                         value={pncHubjectClientSecret}
-                        onChange={(e) => {
-                          setPncHubjectClientSecret(e.target.value);
-                        }}
-                        placeholder={
-                          pncSettings['pnc.hubject.clientSecretConfigured'] === true
-                            ? '********'
-                            : ''
-                        }
+                        onChange={setPncHubjectClientSecret}
+                        secret={settingSecret(pncSettings, 'pnc.hubject.clientSecretEnc')}
+                        removing={false}
+                        onRemovingChange={() => undefined}
+                        removable={false}
+                        canWrite={canWriteIntegrations}
                       />
                     </FormField>
 
@@ -777,6 +796,7 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
 
                 <div className="flex justify-start gap-2">
                   <SaveButton
+                    access={canWriteIntegrations}
                     isPending={pncSaveMutation.isPending}
                     type="button"
                     onClick={() => {
@@ -785,12 +805,10 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
                           provider: pncProvider,
                           hubjectBaseUrl: pncHubjectBaseUrl,
                           hubjectClientId: pncHubjectClientId,
-                          // Sent only when edited in this form: the GET returns
-                          // the stored secret only with settings.system:read
-                          // (P12), and a secret another user rotated since this
-                          // form loaded is not put back.
-                          ...(isEditedField(pnc, pncTaken, 'hubjectClientSecret')
-                            ? { hubjectClientSecret: pncHubjectClientSecret }
+                          // Sent only when typed: the GET never returns the
+                          // stored secret (case 759), and an empty field keeps it.
+                          ...(pncHubjectClientSecret.trim() !== ''
+                            ? { hubjectClientSecret: pncHubjectClientSecret.trim() }
                             : {}),
                           hubjectTokenUrl: pncHubjectTokenUrl,
                           expirationWarningDays: Number(pncWarningDays),
@@ -808,24 +826,27 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
                         },
                         {
                           onSuccess: () => {
-                            takePncLoad(pnc);
+                            takePncLoad({ ...pnc, hubjectClientSecret: '' });
+                            setPncHubjectClientSecret('');
                           },
                         },
                       );
                     }}
                   />
-                  <Button
-                    variant="outline"
-                    onClick={() => {
-                      pncTestMutation.mutate();
-                    }}
-                    disabled={pncTestMutation.isPending}
-                    className="relative"
-                  >
-                    <ButtonPendingLabel pending={pncTestMutation.isPending}>
-                      {t('settings.pncTestConnection')}
-                    </ButtonPendingLabel>
-                  </Button>
+                  {canWriteIntegrations && (
+                    <Button
+                      variant="outline"
+                      onClick={() => {
+                        pncTestMutation.mutate();
+                      }}
+                      disabled={pncTestMutation.isPending}
+                      className="relative"
+                    >
+                      <ButtonPendingLabel pending={pncTestMutation.isPending}>
+                        {t('settings.pncTestConnection')}
+                      </ButtonPendingLabel>
+                    </Button>
+                  )}
                 </div>
                 {pncSaveMutation.isSuccess && <SavedMessage>{t('settings.pncSaved')}</SavedMessage>}
                 {pncSaveMutation.isError && <SaveError>{t('settings.pncSaveFailed')}</SaveError>}
@@ -848,11 +869,15 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
               label={t('settings.reservationEnabled')}
               description={t('settings.reservationEnabledDesc')}
               checked={reservationEnabled}
-              onCheckedChange={() => {
-                setReservationEnabled(!reservationEnabled);
-                reservationMutation.mutate(!reservationEnabled);
-              }}
-              disabled={reservationMutation.isPending}
+              onCheckedChange={
+                canWriteSystem
+                  ? () => {
+                      setReservationEnabled(!reservationEnabled);
+                      reservationMutation.mutate(!reservationEnabled);
+                    }
+                  : undefined
+              }
+              disabled={!canWriteSystem || reservationMutation.isPending}
             />
             <div className="mt-4">
               <ReservationSettings settings={settings} />
@@ -870,11 +895,15 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
               label={t('settings.supportEnabled')}
               description={t('settings.supportEnabledDesc')}
               checked={supportEnabled}
-              onCheckedChange={() => {
-                setSupportEnabled(!supportEnabled);
-                supportMutation.mutate(!supportEnabled);
-              }}
-              disabled={supportMutation.isPending}
+              onCheckedChange={
+                canWriteSystem
+                  ? () => {
+                      setSupportEnabled(!supportEnabled);
+                      supportMutation.mutate(!supportEnabled);
+                    }
+                  : undefined
+              }
+              disabled={!canWriteSystem || supportMutation.isPending}
             />
           </CardContent>
         </Card>
@@ -896,11 +925,15 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
               label={t('settings.fleetEnabled')}
               description={t('settings.fleetEnabledDesc')}
               checked={fleetEnabled}
-              onCheckedChange={() => {
-                setFleetEnabled(!fleetEnabled);
-                fleetMutation.mutate(!fleetEnabled);
-              }}
-              disabled={fleetMutation.isPending}
+              onCheckedChange={
+                canWriteSystem
+                  ? () => {
+                      setFleetEnabled(!fleetEnabled);
+                      fleetMutation.mutate(!fleetEnabled);
+                    }
+                  : undefined
+              }
+              disabled={!canWriteSystem || fleetMutation.isPending}
             />
             <SettingToggleRow
               rowClassName="mt-4"
@@ -908,11 +941,15 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
               description={t('settings.fleetChargingEnabledDesc')}
               offDescription={t('settings.fleetChargingEnabledOff')}
               checked={fleetChargingEnabled}
-              onCheckedChange={() => {
-                setFleetChargingEnabled(!fleetChargingEnabled);
-                fleetChargingMutation.mutate(!fleetChargingEnabled);
-              }}
-              disabled={fleetChargingMutation.isPending}
+              onCheckedChange={
+                canWriteSystem
+                  ? () => {
+                      setFleetChargingEnabled(!fleetChargingEnabled);
+                      fleetChargingMutation.mutate(!fleetChargingEnabled);
+                    }
+                  : undefined
+              }
+              disabled={!canWriteSystem || fleetChargingMutation.isPending}
             />
             <div className="mt-4">
               <FleetCreditReservationSettings settings={settings} />
@@ -936,11 +973,15 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
               label={t('settings.guestChargingEnabled')}
               description={t('settings.guestChargingEnabledDesc')}
               checked={guestChargingEnabled}
-              onCheckedChange={() => {
-                setGuestChargingEnabled(!guestChargingEnabled);
-                guestChargingMutation.mutate(!guestChargingEnabled);
-              }}
-              disabled={guestChargingMutation.isPending}
+              onCheckedChange={
+                canWriteSystem
+                  ? () => {
+                      setGuestChargingEnabled(!guestChargingEnabled);
+                      guestChargingMutation.mutate(!guestChargingEnabled);
+                    }
+                  : undefined
+              }
+              disabled={!canWriteSystem || guestChargingMutation.isPending}
             />
             <div className="mt-4 space-y-4">
               <p className="text-sm text-muted-foreground">
@@ -983,6 +1024,7 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
                 </FormField>
               </div>
               <SaveButton
+                access={canWriteSystem}
                 isPending={guestLimitsMutation.isPending}
                 type="button"
                 onClick={() => {
@@ -1031,6 +1073,7 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
               />
             </FormField>
             <SaveButton
+              access={canWriteSystem}
               isPending={idlingGracePeriodMutation.isPending}
               type="button"
               onClick={() => {
@@ -1073,6 +1116,7 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
               />
             </FormField>
             <SaveButton
+              access={canWriteSystem}
               isPending={staleSessionTimeoutMutation.isPending}
               type="button"
               onClick={() => {
@@ -1105,6 +1149,7 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
               />
             </FormField>
             <SaveButton
+              access={canWriteSystem}
               isPending={evConnectionTimeoutMutation.isPending}
               type="button"
               onClick={() => {
@@ -1140,6 +1185,7 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
             />
 
             <SaveButton
+              access={canWriteSystem}
               isPending={pricingSettingsMutation.isPending}
               type="button"
               onClick={() => {
@@ -1182,13 +1228,14 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
                   label={t('settings.googleMapsApiKey')}
                   help={t('settings.googleMapsApiKeyHint')}
                 >
-                  <PasswordInput
+                  <StoredSecretInput
                     id="google-maps-api-key"
-                    placeholder={t('settings.googleMapsApiKeyPlaceholder')}
                     value={googleMapsApiKey}
-                    onChange={(e) => {
-                      setGoogleMapsApiKey(e.target.value);
-                    }}
+                    onChange={setGoogleMapsApiKey}
+                    secret={mapsSecret}
+                    removing={mapsRemoving}
+                    onRemovingChange={setMapsRemoving}
+                    canWrite={canWriteSystem}
                   />
                 </FormField>
 
@@ -1243,21 +1290,25 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
             </div>
 
             <SaveButton
+              access={canWriteSystem}
               isPending={googleMapsMutation.isPending}
               type="button"
               onClick={() => {
                 googleMapsMutation.mutate(
                   {
-                    ...(isEditedField(maps, mapsTaken, 'apiKey')
-                      ? { apiKey: googleMapsApiKey.trim() }
-                      : {}),
+                    ...secretField(
+                      'apiKey',
+                      secretChange(googleMapsApiKey, mapsSecret, mapsRemoving, mapsTaken.apiKey),
+                    ),
                     defaultLat: googleMapsDefaultLat,
                     defaultLng: googleMapsDefaultLng,
                     defaultZoom: googleMapsDefaultZoom,
                   },
                   {
                     onSuccess: () => {
-                      takeMapsLoad(maps);
+                      takeMapsLoad({ ...maps, apiKey: '' });
+                      setMapsRemoving(false);
+                      setGoogleMapsApiKey('');
                     },
                   },
                 );
@@ -1314,12 +1365,14 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
               </FormField>
 
               <FormField id="ftp-password" label={t('settings.ftpPassword')}>
-                <PasswordInput
+                <StoredSecretInput
                   id="ftp-password"
                   value={ftpPassword}
-                  onChange={(e) => {
-                    setFtpPassword(e.target.value);
-                  }}
+                  onChange={setFtpPassword}
+                  secret={ftpSecret}
+                  removing={ftpRemoving}
+                  onRemovingChange={setFtpRemoving}
+                  canWrite={canWriteSystem}
                 />
               </FormField>
 
@@ -1335,6 +1388,7 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
             </div>
 
             <SaveButton
+              access={canWriteSystem}
               isPending={ftpMutation.isPending}
               type="button"
               onClick={() => {
@@ -1343,14 +1397,19 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
                     host: ftpHost,
                     port: ftpPort,
                     username: ftpUsername,
-                    // An untouched password is left out, so a password another
+                    // Sent only when typed or removed, so a password another
                     // user rotated since this form loaded is not put back.
-                    ...(isEditedField(ftp, ftpTaken, 'password') ? { password: ftpPassword } : {}),
+                    ...secretField(
+                      'password',
+                      secretChange(ftpPassword, ftpSecret, ftpRemoving, ftpTaken.password),
+                    ),
                     path: ftpPath,
                   },
                   {
                     onSuccess: () => {
-                      takeFtpLoad(ftp);
+                      takeFtpLoad({ ...ftp, password: '' });
+                      setFtpRemoving(false);
+                      setFtpPassword('');
                     },
                   },
                 );
@@ -1410,6 +1469,7 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
             </div>
 
             <SaveButton
+              access={canWriteSystem}
               isPending={sentryMutation.isPending}
               type="button"
               onClick={() => {

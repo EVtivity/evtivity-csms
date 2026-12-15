@@ -98,6 +98,7 @@ export function PricingGroupCreate(): React.JSX.Element {
                 }}
               />
               <CreateButton
+                access="pricing:write"
                 label={t('common.create')}
                 type="submit"
                 disabled={createMutation.isPending}

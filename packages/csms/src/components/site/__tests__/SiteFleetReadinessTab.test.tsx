@@ -40,8 +40,8 @@ vi.mock('@/lib/api', () => {
 vi.mock('@/lib/auth', () => ({
   useHasPermission: (p: string) => perms.has(p),
   useHasCompanyWidePermission: (p: string) => perms.has(p),
-  useAuth: (select: (s: { theme: string; timezone: string }) => unknown) =>
-    select({ theme: 'light', timezone: 'UTC' }),
+  useAuth: (select: (s: { theme: string; timezone: string; permissions: string[] }) => unknown) =>
+    select({ theme: 'light', timezone: 'UTC', permissions: [...perms] }),
 }));
 vi.mock('@/lib/timezone', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/timezone')>()),

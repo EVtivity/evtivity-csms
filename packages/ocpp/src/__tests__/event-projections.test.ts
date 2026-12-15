@@ -59,6 +59,20 @@ class MockPostgresError extends Error {
 // Jobs the projections add to the worker queues themselves (station screens,
 // maintenance re-assert, station-watch alerts), kept as [job name, JSON data]
 // rows in add order.
+// The inventory report requester has its own tests; here only its triggers.
+const inventoryReports = vi.hoisted(() => ({
+  request: vi.fn(),
+  recordAnswer: vi.fn(),
+  recordPart: vi.fn(),
+}));
+vi.mock('../server/inventory-report.js', () => ({
+  InventoryReportRequester: class {
+    request = inventoryReports.request;
+    stop = vi.fn();
+  },
+  recordInventoryReportAnswer: inventoryReports.recordAnswer,
+  recordInventoryReportPart: inventoryReports.recordPart,
+}));
 const queuedJobs = vi.hoisted(() => [] as Array<[string, string]>);
 vi.mock('@evtivity/lib/job-queues', () => ({
   jobQueue: () => ({
@@ -440,6 +454,7 @@ describe('Event projections', () => {
         makeDomainEvent('station.Ready', 'CS-READY', {
           ocppProtocol: 'ocpp2.1',
           stationDbId: 'sta_ready_test1',
+          afterBoot: true,
         }),
       );
 
@@ -448,6 +463,10 @@ describe('Event projections', () => {
       );
       expect(channels).toContain('ocpp_commands');
       expect(jobsNamed('station-message-refresh')).toHaveLength(1);
+      // After a boot the render sends every display slot again.
+      expect(JSON.parse(jobsNamed('station-message-refresh')[0]?.[1] ?? '{}')).toMatchObject({
+        afterBoot: true,
+      });
       // The sent command leaves the queue: the message log stops showing it as Queued.
       const events = (mockPubSub.publish as ReturnType<typeof vi.fn>).mock.calls
         .filter((c: unknown[]) => c[0] === 'csms_events')
@@ -1380,7 +1399,6 @@ describe('Event projections', () => {
         [], // SELECT charging_stations FOR UPDATE (availability lock)
         [], // UPDATE charging_stations (connector fault reconciliation)
         [{ site_id: null }], // resolveSiteId
-        [{ ocpp_protocol: 'ocpp2.1' }], // SELECT ocpp_protocol (auto-discovery GetBaseReport branch)
         [{ ocpp_protocol: 'ocpp2.1' }], // SELECT ocpp_protocol (station screen refresh branch)
       );
 

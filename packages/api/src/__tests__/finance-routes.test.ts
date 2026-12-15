@@ -21,6 +21,7 @@ const service = vi.hoisted(() => ({
   paymentsToAssign: vi.fn(),
   listRefunds: vi.fn(),
   listFinancePayments: vi.fn(),
+  financeSessionRevenue: vi.fn(),
 }));
 
 vi.mock('@evtivity/services/finance-summary.service', async (importOriginal) => ({
@@ -31,6 +32,10 @@ vi.mock('@evtivity/services/finance-summary.service', async (importOriginal) => 
 vi.mock('@evtivity/services/finance-payments.service', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@evtivity/services/finance-payments.service')>()),
   listFinancePayments: service.listFinancePayments,
+}));
+
+vi.mock('@evtivity/services/finance-session-revenue.service', () => ({
+  financeSessionRevenue: service.financeSessionRevenue,
 }));
 
 vi.mock('../lib/payment-site-scope.js', () => ({
@@ -91,6 +96,19 @@ const SUMMARY = {
   refunds: null,
 };
 
+const SESSION_REVENUE = {
+  currency: 'EUR',
+  revenueCents: 30_000,
+  revenuePerSessionCents: 3_000,
+  transactions: 10,
+  netRevenueCents: 25_000,
+  taxCents: 5_000,
+  electricityCostCents: 6_000,
+  profitCents: 18_000,
+  costMissingSessionCount: 1,
+  costMissingRevenueCents: 1_200,
+};
+
 describe('finance routes', () => {
   let app: FastifyInstance;
   let token = '';
@@ -126,6 +144,7 @@ describe('finance routes', () => {
     });
     service.listRefunds.mockResolvedValue({ data: [], total: 0 });
     service.listFinancePayments.mockResolvedValue({ data: [], total: 0 });
+    service.financeSessionRevenue.mockResolvedValue(SESSION_REVENUE);
   });
 
   const get = (url: string) =>
@@ -135,6 +154,7 @@ describe('finance routes', () => {
     it.each([
       ['/finance/summary', 'invoices:read'],
       ['/finance/revenue', 'invoices:read'],
+      ['/finance/session-revenue', 'payments:read'],
       ['/finance/outstanding-by-age', 'invoices:read'],
       ['/finance/payments-to-assign', 'payments:read'],
       ['/finance/refunds', 'payments:read'],
@@ -149,6 +169,7 @@ describe('finance routes', () => {
     it.each([
       '/finance/summary',
       '/finance/revenue',
+      '/finance/session-revenue',
       '/finance/outstanding-by-age',
       '/finance/payments-to-assign',
       '/finance/refunds',
@@ -252,6 +273,56 @@ describe('finance routes', () => {
 
     it('refuses an inverted range', async () => {
       expect((await get('/finance/revenue?from=2026-03-01&to=2026-01-01')).statusCode).toBe(400);
+    });
+  });
+
+  describe('GET /finance/session-revenue', () => {
+    it('turns the period into instants and echoes it', async () => {
+      const res = await get('/finance/session-revenue?from=2026-01-01&to=2026-01-31');
+      expect(res.statusCode).toBe(200);
+      expect(res.json()).toEqual({ ...SESSION_REVENUE, from: '2026-01-01', to: '2026-01-31' });
+      expect(service.financeSessionRevenue).toHaveBeenCalledWith({
+        since: new Date('2026-01-01T00:00:00Z'),
+        until: new Date('2026-02-01T00:00:00Z'),
+        currency: 'EUR',
+      });
+    });
+
+    it('covers a one-day period whole', async () => {
+      await get('/finance/session-revenue?from=2026-03-29&to=2026-03-29');
+      expect(service.financeSessionRevenue.mock.calls[0]?.[0]).toMatchObject({
+        since: new Date('2026-03-29T00:00:00Z'),
+        until: new Date('2026-03-30T00:00:00Z'),
+      });
+    });
+
+    it('defaults to the last 30 days up to today', async () => {
+      vi.useFakeTimers({ now: new Date('2026-12-12T10:00:00Z'), toFake: ['Date'] });
+      try {
+        const res = await get('/finance/session-revenue');
+        expect(res.json()).toMatchObject({ from: '2026-11-13', to: '2026-12-12' });
+        expect(service.financeSessionRevenue.mock.calls[0]?.[0]).toMatchObject({
+          since: new Date('2026-11-13T00:00:00Z'),
+          until: new Date('2026-12-13T00:00:00Z'),
+        });
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('refuses an inverted range with 400 VALIDATION_ERROR and asks nothing', async () => {
+      const res = await get('/finance/session-revenue?from=2026-02-01&to=2026-01-31');
+      expect(res.statusCode).toBe(400);
+      expect(res.json()).toMatchObject({ code: 'VALIDATION_ERROR' });
+      expect(service.financeSessionRevenue).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['an impossible date', '?from=2026-02-30&to=2026-03-01'],
+      ['a non-date', '?to=yesterday'],
+    ])('refuses %s with 400', async (_label, query) => {
+      expect((await get(`/finance/session-revenue${query}`)).statusCode).toBe(400);
+      expect(service.financeSessionRevenue).not.toHaveBeenCalled();
     });
   });
 

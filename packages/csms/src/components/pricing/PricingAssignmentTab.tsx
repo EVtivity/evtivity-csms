@@ -13,7 +13,7 @@ import { TabPanel } from '@/components/ui/tab-panel';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { PricingScheduleCard } from '@/components/pricing-schedule-card';
 import { api } from '@/lib/api';
-import { useHasCompanyWidePermission } from '@/lib/auth';
+import { useHasCompanyWidePermission, useHasPermission } from '@/lib/auth';
 import type { PricingGroup } from '@/lib/types';
 import { StatusDot } from '@/components/ui/status-dot';
 import { Tooltip } from '@/components/ui/tooltip';
@@ -81,8 +81,16 @@ export function PricingAssignmentTab({
   const keys = I18N_KEYS[resourceType];
   // A driver's or fleet's pricing group bills them at every site, so the API
   // lets only a user with access to all sites change it.
+  // A site's or station's pricing group needs only its write permission.
   const companyWideWrite = useHasCompanyWidePermission(`${plural}:write`);
-  const canEdit = resourceType === 'driver' || resourceType === 'fleet' ? companyWideWrite : true;
+  const canWriteSites = useHasPermission('sites:write');
+  const canWriteStations = useHasPermission('stations:write');
+  const canEdit =
+    resourceType === 'driver' || resourceType === 'fleet'
+      ? companyWideWrite
+      : resourceType === 'site'
+        ? canWriteSites
+        : canWriteStations;
 
   const {
     data: pricingGroup,
@@ -116,12 +124,14 @@ export function PricingAssignmentTab({
           pricingGroup != null && canEdit ? (
             <div className="flex flex-wrap gap-2 *:grow sm:*:grow-0">
               <EditButton
+                access={canEdit}
                 label={t(keys.change)}
                 onClick={() => {
                   void navigate(assignUrl);
                 }}
               />
               <RemoveButton
+                access={canEdit}
                 label={t('common.remove')}
                 onClick={() => {
                   setRemovePricingOpen(true);

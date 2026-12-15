@@ -178,6 +178,7 @@ export function Conformance({ embedded }: { embedded?: boolean } = {}): React.JS
       </Select>
       <StartButton
         label={t('conformance.runTests')}
+        access={canRun}
         disabled={hasRunningRun === true}
         pending={triggerRun.isPending}
         onClick={() => {

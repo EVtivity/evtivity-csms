@@ -21,7 +21,7 @@ import { UserAccessCards } from '@/components/user/UserAccessCards';
 import { SsoLinkCard } from '@/components/user/SsoLinkCard';
 import { api } from '@/lib/api';
 import { isSubsetOf } from '@evtivity/lib/permissions';
-import { useAuth } from '@/lib/auth';
+import { useAuth, useHasPermission } from '@/lib/auth';
 import { LoadingLogo } from '@/components/loading-logo';
 import { AccountAvatar } from '@/components/AccountAvatar';
 
@@ -31,6 +31,7 @@ export function UserDetail(): React.JSX.Element {
   const navigate = useNavigate();
   const currentUserId = useAuth((s) => s.user?.id);
   const ownPermissions = useAuth((s) => s.permissions);
+  const canWriteUsers = useHasPermission('users:write');
   const [activeTab, setActiveTab] = useTab('details');
   const queryClient = useQueryClient();
   const { data: securityPublic } = useQuery({
@@ -71,6 +72,8 @@ export function UserDetail(): React.JSX.Element {
   // access, phone) need every permission of the user: the API answers 404
   // otherwise.
   const canAdminister = isSubsetOf(user.permissions ?? [], ownPermissions);
+  // The password reset and the SSO link changes also need users:write.
+  const canWriteAccount = canAdminister && canWriteUsers;
 
   return (
     <div className="space-y-6">
@@ -122,31 +125,39 @@ export function UserDetail(): React.JSX.Element {
 
         {canAdminister && (
           <TabsContent value="security">
-            <UserSecurityTab userId={user.id} />
+            {canWriteAccount && <UserSecurityTab userId={user.id} />}
             <UserAccessCards
               userId={user.id}
               mfaEnabled={user.mfaEnabled === true}
               mfaMethod={user.mfaMethod ?? null}
             />
-            {ssoEnabled && (
-              <SsoLinkCard
-                linked={user.ssoLinked === true}
-                allowed={user.ssoLinkAllowed === true}
-                allow={(proof) =>
-                  api.patch(`/v1/users/${user.id}`, {
-                    ssoLinkAllowed: true,
-                    ...(proof != null ? { proof } : {}),
-                  })
-                }
-                withdraw={() => api.patch(`/v1/users/${user.id}`, { ssoLinkAllowed: false })}
-                unlink={(proof) =>
-                  api.delete(`/v1/users/${user.id}/sso-link`, proof != null ? { proof } : {})
-                }
-                onChanged={() => {
-                  void queryClient.invalidateQueries({ queryKey: ['users', user.id] });
-                }}
-              />
-            )}
+            {/* Readers see the link state; changing it needs users:write. */}
+            {ssoEnabled &&
+              (canWriteAccount ? (
+                <SsoLinkCard
+                  linked={user.ssoLinked === true}
+                  allowed={user.ssoLinkAllowed === true}
+                  allow={(proof) =>
+                    api.patch(`/v1/users/${user.id}`, {
+                      ssoLinkAllowed: true,
+                      ...(proof != null ? { proof } : {}),
+                    })
+                  }
+                  withdraw={() => api.patch(`/v1/users/${user.id}`, { ssoLinkAllowed: false })}
+                  unlink={(proof) =>
+                    api.delete(`/v1/users/${user.id}/sso-link`, proof != null ? { proof } : {})
+                  }
+                  onChanged={() => {
+                    void queryClient.invalidateQueries({ queryKey: ['users', user.id] });
+                  }}
+                />
+              ) : (
+                <SsoLinkCard
+                  linked={user.ssoLinked === true}
+                  allowed={user.ssoLinkAllowed === true}
+                  onChanged={() => undefined}
+                />
+              ))}
           </TabsContent>
         )}
 

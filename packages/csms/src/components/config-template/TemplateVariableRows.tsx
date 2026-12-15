@@ -127,6 +127,7 @@ export function TemplateVariableRows({
               }}
             />
             <RemoveIconButton
+              access="local"
               title={t('common.delete')}
               onClick={() => {
                 remove(i);

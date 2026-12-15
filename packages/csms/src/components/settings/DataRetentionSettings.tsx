@@ -7,6 +7,7 @@ import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle } from 'lucide-react';
+import { isAiSettingKey } from '@evtivity/lib/ai-config';
 import {
   DATA_RETENTION_GROUPS,
   DATA_RETENTION_KEYS,
@@ -28,6 +29,7 @@ import {
   type ProofRejection,
 } from '@/components/FactorProofField';
 import { useMfaStatus } from '@/components/profile/mfa-status';
+import { useHasPermission } from '@/lib/auth';
 import { LoadingLogo } from '@/components/loading-logo';
 import { useLoadedValues, useSavedBaseline } from '@/hooks/use-loaded-values';
 import { api } from '@/lib/api';
@@ -100,12 +102,15 @@ function RetentionGroupCard({
   values,
   errors,
   canWrite,
+  canWriteAi,
   onChange,
 }: {
   group: DataRetentionGroup;
   values: FormValues;
   errors: Partial<Record<DataRetentionSettingKey, string>>;
   canWrite: boolean;
+  /** AI retention rows also need settings.ai:write, as the API. */
+  canWriteAi: boolean;
   onChange: (key: DataRetentionSettingKey, text: string) => void;
 }): React.JSX.Element {
   const { t } = useTranslation();
@@ -137,7 +142,7 @@ function RetentionGroupCard({
                   min={def.min}
                   max={def.max}
                   step={1}
-                  disabled={!canWrite}
+                  disabled={!canWrite || (isAiSettingKey(key) && !canWriteAi)}
                   value={values[key]}
                   onChange={(e) => {
                     onChange(key, e.target.value);
@@ -173,6 +178,7 @@ function DataRetentionForm({
 }): React.JSX.Element {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
+  const canWriteAi = useHasPermission('settings.ai:write');
   const loaded = toForm(data);
   const [hasSubmitted, setHasSubmitted] = useState(false);
   const [values, setValues] = useLoadedValues<FormValues>(loaded, () => {
@@ -256,6 +262,7 @@ function DataRetentionForm({
           values={values}
           errors={shownErrors}
           canWrite={canWrite}
+          canWriteAi={canWriteAi}
           onChange={handleChange}
         />
       ))}
@@ -283,6 +290,7 @@ function DataRetentionForm({
             <p className="text-sm text-muted-foreground">{t('settings.unsavedChanges')}</p>
           )}
           <SaveButton
+            access={canWrite}
             isPending={mutation.isPending}
             disabled={mutation.isPending || changedKeys.length === 0}
           />

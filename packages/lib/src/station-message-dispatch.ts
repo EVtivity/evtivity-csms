@@ -21,7 +21,7 @@ const logger = createLogger('station-message-dispatch');
 // `station_message_templates` and edited by operators in
 // Settings -> Integration -> Station Messages.
 //
-// On OCPP 2.1 the command is SetDisplayMessage with priority AlwaysFront and
+// On OCPP 2.x the command is SetDisplayMessage with priority AlwaysFront and
 // an endDateTime so the station auto-clears the message after the TTL. On
 // OCPP 1.6 (no native SetDisplayMessage) the helper falls back to a
 // DataTransfer on the com.evtivity vendor channel. The template renders in
@@ -29,25 +29,25 @@ const logger = createLogger('station-message-dispatch');
 // setting.
 // Either path can opt into a defensive in-process clear by passing
 // `autoClearMs` - the helper schedules a follow-up ClearDisplayMessage /
-// DataTransfer-clear after the delay, so 1.6 stations and any 2.1 firmware
+// DataTransfer-clear after the delay, so 1.6 stations and any 2.x firmware
 // that ignores endDateTime still get the message removed on time.
 
 export interface OneShotStationMessageOptions {
   /** Display slot id. Default 9010 (outside the 9000-9005 state range). */
   slotId?: number;
-  /** OCPP 2.1 MessagePriorityEnum. Default AlwaysFront so it overrides the
+  /** OCPP 2.x MessagePriorityEnum. Default AlwaysFront so it overrides the
    *  station's state-bound message immediately. */
   priority?: 'AlwaysFront' | 'InFront' | 'NormalCycle';
-  /** TTL in seconds for the OCPP 2.1 endDateTime field. Default 30. The
-   *  station SHOULD auto-clear at this time per OCPP 2.1, but real
+  /** TTL in seconds for the OCPP 2.x endDateTime field. Default 30. The
+   *  station SHOULD auto-clear at this time per OCPP 2.x, but real
    *  firmwares sometimes ignore endDateTime - pair with autoClearMs for a
    *  defensive in-process ClearDisplayMessage. */
   ttlSeconds?: number;
   /** OCPP 1.6 DataTransfer messageId for the SET. Default 'OneShotMessage'. */
   dataTransferMessageId?: string;
-  /** When set, schedules a follow-up ClearDisplayMessage (2.1) /
+  /** When set, schedules a follow-up ClearDisplayMessage (2.x) /
    *  DataTransfer-clear (1.6) after this many milliseconds. Use to
-   *  guarantee clearing on OCPP 1.6 (no native TTL) and as defense on 2.1
+   *  guarantee clearing on OCPP 1.6 (no native TTL) and as defense on 2.x
    *  stations that ignore endDateTime. Typically set to ttlSeconds*1000. */
   autoClearMs?: number;
   /** OCPP 1.6 DataTransfer messageId for the CLEAR scheduled via autoClearMs.

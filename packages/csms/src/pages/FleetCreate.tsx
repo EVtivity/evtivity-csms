@@ -90,6 +90,7 @@ export function FleetCreate(): React.JSX.Element {
               />
               <CreateButton
                 label={t('common.create')}
+                access="fleets:write"
                 type="submit"
                 disabled={createMutation.isPending}
               />

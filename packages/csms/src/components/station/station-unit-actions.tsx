@@ -264,7 +264,11 @@ export function StationUnitNameDialog({
                 onDraftChange(null);
               }}
             />
-            <SaveButton isPending={save.isPending} disabled={(draft?.name.trim() ?? '') === ''} />
+            <SaveButton
+              access="stations:write"
+              isPending={save.isPending}
+              disabled={(draft?.name.trim() ?? '') === ''}
+            />
           </DialogFooter>
         </form>
       </DialogContent>
@@ -408,7 +412,11 @@ export function StationUnitAssignDialog({
           </FormField>
           <DialogFooter>
             <CancelButton onClick={close} />
-            <SaveButton isPending={assign.isPending} disabled={evseId === ''} />
+            <SaveButton
+              access="stations:write"
+              isPending={assign.isPending}
+              disabled={evseId === ''}
+            />
           </DialogFooter>
         </form>
       </DialogContent>
@@ -487,7 +495,11 @@ export function StationUnitRemoveEvseDialog({
           </FormField>
           <DialogFooter>
             <CancelButton onClick={close} />
-            <SaveButton isPending={assign.isPending} disabled={evseId === ''} />
+            <SaveButton
+              access="stations:write"
+              isPending={assign.isPending}
+              disabled={evseId === ''}
+            />
           </DialogFooter>
         </form>
       </DialogContent>
@@ -511,6 +523,7 @@ export function StationCreateUnitButton({
   return (
     <>
       <CreateButton
+        access="stations:write"
         label={t('stationUnits.createUnit')}
         variant="outline"
         onClick={() => {

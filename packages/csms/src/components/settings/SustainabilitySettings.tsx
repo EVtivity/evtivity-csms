@@ -11,6 +11,7 @@ import { useLoadedValues } from '@/hooks/use-loaded-values';
 import { api } from '@/lib/api';
 import { SavedMessage } from '@/components/saved-message';
 import { FormField } from '@/components/ui/form-field';
+import { useHasCompanyWidePermission } from '@/lib/auth';
 
 interface SustainabilitySettingsProps {
   settings: Record<string, unknown> | undefined;
@@ -20,6 +21,7 @@ export function SustainabilitySettings({
   settings,
 }: SustainabilitySettingsProps): React.JSX.Element {
   const { t } = useTranslation();
+  const canWriteSystem = useHasCompanyWidePermission('settings.system:write');
   const queryClient = useQueryClient();
 
   const loaded = useMemo(() => {
@@ -114,6 +116,7 @@ export function SustainabilitySettings({
           </FormField>
         </div>
         <SaveButton
+          access={canWriteSystem}
           isPending={sustainabilityMutation.isPending}
           type="button"
           onClick={() => {

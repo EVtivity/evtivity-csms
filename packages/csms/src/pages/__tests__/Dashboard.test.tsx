@@ -192,6 +192,7 @@ async function renderDashboard(
   permissions: string[] = ['dashboard:read', 'payments:read'],
   hasAllSiteAccess = true,
   accessScope: 'sites' | 'fleets' = 'sites',
+  waitForCharts = true,
 ): Promise<void> {
   useAuth.setState({ role, permissions, hasAllSiteAccess, accessScope });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -202,7 +203,8 @@ async function renderDashboard(
       </MemoryRouter>
     </QueryClientProvider>,
   );
-  await screen.findByTestId('dashboard-charts');
+  // A user without charging content or finance items has no panel grid to wait for.
+  await screen.findByTestId(waitForCharts ? 'dashboard-charts' : 'list-page-header');
 }
 
 /** True when `a` comes before `b` in the document. */
@@ -1046,12 +1048,12 @@ describe('Dashboard fleet items', () => {
     expect(screen.queryByText('dashboard.fleet.picker')).toBeNull();
     expect(screen.queryByText('dashboard.fleet.sessions')).toBeNull();
     expect(screen.queryByText('dashboard.fleet.creditUsed')).toBeNull();
-    // Hidden by default for operators: shown from Customize, and nothing fetched.
+    // The fleet charts are the Fleet Manager's only (owner 2026-12-13): nothing fetched.
     expect(screen.queryByText('INV-202610-0001')).toBeNull();
     expect(requested.some((p) => p.startsWith(SUMMARY_PATH))).toBe(false);
   });
 
-  it('shows an operator the fleet charts it picked over all fleets, each with its own date range', async () => {
+  it('gives an admin no fleet chart its saved layout lists, offers none in Customize and asks no fleet summary (owner 2026-12-13)', async () => {
     featureFlagsState.fleetEnabled = true;
     answers.set(SUMMARY_PATH, () => Promise.resolve(summary));
     const layout = defaultDashboardLayout({});
@@ -1069,14 +1071,60 @@ describe('Dashboard fleet items', () => {
       }),
     );
     await renderDashboard('admin', ['dashboard:read', 'payments:read', 'fleets:read'], true);
-    expect(await screen.findByText('INV-202610-0001')).toBeTruthy();
-    // Every fleet's invoices: no single page lists them, so no View All.
-    expect(screen.queryByTestId('fleet-invoices-view-all')).toBeNull();
+    expect(await screen.findByText('dashboard.totalStations')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'dashboard.customize' }));
+    await act(async () => {
+      for (let i = 0; i < 10; i += 1) await Promise.resolve();
+    });
+    const charts = screen.getByTestId('dashboard-charts');
+    for (const id of [
+      'chart.fleetEnergy',
+      'chart.fleetSessions',
+      'chart.fleetCost',
+      'chart.fleetInvoices',
+    ]) {
+      expect(charts.querySelector(`[data-widget="${id}"]`), id).toBeNull();
+    }
+    // Neither shown from the saved layout nor offered back in the Customize hidden list.
+    for (const key of [
+      'dashboard.fleet.energyChart',
+      'dashboard.fleet.sessionsChart',
+      'dashboard.fleet.costChart',
+      'dashboard.fleet.invoicesChart',
+    ]) {
+      expect(screen.queryByText(key), key).toBeNull();
+    }
+    expect(screen.queryByText('INV-202610-0001')).toBeNull();
     expect(screen.queryByTestId('dashboard-fleet-cards')).toBeNull();
-    expect(screen.queryByText('dashboard.fleet.picker')).toBeNull();
+    expect(requested.some((p) => p.startsWith(SUMMARY_PATH))).toBe(false);
+  });
+
+  it('shows a fleet user its four fleet charts from the fleet summary it shares with its cards', async () => {
+    featureFlagsState.fleetEnabled = true;
+    answers.set(SUMMARY_PATH, () => Promise.resolve(summary));
+    answers.set(LAYOUT_PATH, () =>
+      Promise.resolve({ layout: defaultDashboardLayout({ fleetUser: true }), customized: false }),
+    );
+    await renderDashboard(
+      'fleet_manager',
+      ['fleets:read', 'sessions:read', 'payments:read', 'invoices:read'],
+      false,
+      'fleets',
+    );
+    await screen.findByText('INV-202610-0001');
+    const charts = screen.getByTestId('dashboard-charts');
+    for (const id of [
+      'chart.fleetEnergy',
+      'chart.fleetSessions',
+      'chart.fleetCost',
+      'chart.fleetInvoices',
+    ]) {
+      expect(charts.querySelector(`[data-widget="${id}"]`), id).not.toBeNull();
+    }
+    // One summary for the cards and the charts: the fleet picker and range they share.
     const summaryCalls = requested.filter((p) => p.startsWith(SUMMARY_PATH));
     expect(summaryCalls.length).toBeGreaterThan(0);
-    expect(summaryCalls.every((p) => !p.includes('fleetId='))).toBe(true);
+    expect(new Set(summaryCalls).size).toBe(1);
   });
 
   it('shows 10,000 kWh and more in MWh, so the value fits a card two across at 375 px', async () => {
@@ -1123,11 +1171,10 @@ describe('Dashboard finance items (discussion 80, D11)', () => {
   }
 
   /**
-   * Charging data a Finance Manager must never request. The money row figures
-   * (`/v1/dashboard/financial-stats`, money fields only) are its own (owner 2026-12-13).
+   * Charging data a Finance Manager must never request, the operator money row
+   * (`/v1/dashboard/financial-stats`) and the fleet summary included (owner 2026-12-13).
    */
-  const CHARGING_PATH =
-    /^\/v1\/(dashboard\/(?!financial-stats)|sessions|stations|sites|fleets|ai|load-management)/;
+  const CHARGING_PATH = /^\/v1\/(dashboard\/|sessions|stations|sites|fleets|ai|load-management)/;
 
   it('gives a Finance Manager the finance cards and panels only, with no charging request', async () => {
     await renderFinance(FINANCE_DEFAULTS);
@@ -1149,10 +1196,19 @@ describe('Dashboard finance items (discussion 80, D11)', () => {
     expect(before(screen.getByTestId('dashboard-finance'), charts)).toBe(true);
     expect(screen.getByRole('button', { name: 'dashboard.customize' })).toBeTruthy();
     expect(screen.queryByText('dashboard.totalStations')).toBeNull();
-    // The money row of the operator Dashboard, before the finance section (owner 2026-12-13).
-    const totalRevenue = await screen.findByText('dashboard.totalRevenue');
-    expect(before(totalRevenue, screen.getByTestId('dashboard-finance'))).toBe(true);
-    expect(requested).toContain('/v1/dashboard/financial-stats');
+    // Its own session revenue cards in the finance section, above Invoiced, never the
+    // operator money row (owner 2026-12-13).
+    const revenueCards = within(screen.getByTestId('dashboard-finance')).getByTestId(
+      'finance-revenue-cards',
+    );
+    const invoiced = within(screen.getByTestId('dashboard-finance')).getAllByText(
+      'dashboard.finance.invoiced',
+    )[0];
+    expect(invoiced).toBeDefined();
+    expect(before(revenueCards, invoiced as Element)).toBe(true);
+    expect(requested.some((p) => p.startsWith('/v1/finance/session-revenue?from='))).toBe(true);
+    expect(screen.queryByText('dashboard.totalRevenue')).toBeNull();
+    expect(requested).not.toContain('/v1/dashboard/financial-stats');
     expect(screen.queryByText('dashboard.live')).toBeNull();
     expect(screen.queryByTestId('active-insights')).toBeNull();
     expect(requested.filter((p) => CHARGING_PATH.test(p))).toEqual([]);
@@ -1162,20 +1218,31 @@ describe('Dashboard finance items (discussion 80, D11)', () => {
     expect(requested.some((p) => p.startsWith('/v1/finance/payments-to-assign'))).toBe(true);
   });
 
-  it('offers a Finance Manager the fleet charts of its fleets:read while Fleets is on, all hidden', async () => {
-    // As before the finance cards: fleet charts need fleets:read only, hidden by default.
+  it('offers a Finance Manager no fleet chart in Customize while Fleets is on (owner 2026-12-13)', async () => {
+    // The fleet charts are the Fleet Manager's only, whatever fleets:read the role holds.
     featureFlagsState.fleetEnabled = true;
+    expect(FINANCE_DEFAULTS).toContain('fleets:read');
     await renderFinance(FINANCE_DEFAULTS);
     await waitFor(() => {
       expect(requested).toContain('/v1/finance/outstanding-by-age');
     });
-    expect(screen.getByTestId('dashboard-charts')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'dashboard.customize' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'dashboard.customize' }));
+    await act(async () => {
+      for (let i = 0; i < 10; i += 1) await Promise.resolve();
+    });
+    for (const key of [
+      'dashboard.fleet.energyChart',
+      'dashboard.fleet.sessionsChart',
+      'dashboard.fleet.costChart',
+      'dashboard.fleet.invoicesChart',
+    ]) {
+      expect(screen.queryByText(key), key).toBeNull();
+    }
     expect(screen.queryByText('dashboard.totalStations')).toBeNull();
     expect(requested.filter((p) => CHARGING_PATH.test(p))).toEqual([]);
   });
 
-  it('reads only the fleet summary for a Finance Manager whose saved layout shows fleet charts', async () => {
+  it('shows a Finance Manager no fleet chart its saved layout shows and asks no fleet summary (owner 2026-12-13)', async () => {
     // A user moved from an operator role keeps the layout saved back then.
     featureFlagsState.fleetEnabled = true;
     answers.set(LAYOUT_PATH, () =>
@@ -1192,10 +1259,15 @@ describe('Dashboard finance items (discussion 80, D11)', () => {
     );
     await renderFinance(FINANCE_DEFAULTS);
     await waitFor(() => {
-      expect(requested.some((p) => p.startsWith('/v1/fleets/metrics-summary'))).toBe(true);
+      expect(requested.some((p) => p.startsWith('/v1/finance/summary'))).toBe(true);
     });
-    const charging = requested.filter((p) => CHARGING_PATH.test(p));
-    expect(charging.every((p) => p.startsWith('/v1/fleets/metrics-summary'))).toBe(true);
+    await act(async () => {
+      for (let i = 0; i < 10; i += 1) await Promise.resolve();
+    });
+    const charts = screen.getByTestId('dashboard-charts');
+    expect(charts.querySelector('[data-widget="chart.fleetEnergy"]')).toBeNull();
+    expect(charts.querySelector('[data-widget="chart.fleetCost"]')).toBeNull();
+    expect(requested.filter((p) => CHARGING_PATH.test(p))).toEqual([]);
   });
 
   it('keeps every charging card of an operator with invoices:read and gives it no finance item (owner 2026-12-13)', async () => {
@@ -1366,9 +1438,9 @@ describe('Dashboard finance items (discussion 80, D11)', () => {
     expect(requested.filter((p) => p.startsWith('/v1/finance'))).toEqual([]);
   });
 
-  it('gives a Finance Manager the money row, the finance cards and the finance panels, no figure twice (owner 2026-12-13)', async () => {
+  it('gives a Finance Manager its revenue cards, the finance cards and the finance panels, no figure twice (owner 2026-12-13)', async () => {
     await renderFinance(FINANCE_DEFAULTS);
-    await screen.findByText('dashboard.totalRevenue');
+    await screen.findByText('dashboard.finance.sessionRevenue.revenue');
     await waitFor(() => {
       expect(screen.getByTestId('dashboard-charts').querySelectorAll('[data-widget]').length).toBe(
         4,
@@ -1382,21 +1454,14 @@ describe('Dashboard finance items (discussion 80, D11)', () => {
       titles.push(node.textContent?.trim() ?? '');
     }
     const cards = [
-      // The money row (session revenue, tax, electricity cost and profit).
-      'dashboard.totalRevenue',
-      'dashboard.todayRevenue',
-      'dashboard.revenuePerSession',
-      'dashboard.totalTransactions',
-      'dashboard.netRevenue',
-      'dashboard.todayNetRevenue',
-      'dashboard.taxCollected',
-      'dashboard.todayTaxCollected',
-      'dashboard.electricityCost',
-      'dashboard.dayElectricityCost',
-      'dashboard.profit',
-      'dashboard.dayProfit',
-      'dashboard.billedOnAccount',
-      'dashboard.billedOnAccountSessions',
+      // The session revenue totals of the period (revenue, tax, electricity cost and profit).
+      'dashboard.finance.sessionRevenue.revenue',
+      'dashboard.finance.sessionRevenue.revenuePerSession',
+      'dashboard.finance.sessionRevenue.transactions',
+      'dashboard.finance.sessionRevenue.netRevenue',
+      'dashboard.finance.sessionRevenue.tax',
+      'dashboard.finance.sessionRevenue.electricityCost',
+      'dashboard.finance.sessionRevenue.profit',
       // The finance section (invoices and payments).
       'dashboard.finance.invoiced',
       'dashboard.finance.received',
@@ -1412,9 +1477,19 @@ describe('Dashboard finance items (discussion 80, D11)', () => {
       'dashboard.finance.overdueInvoices',
       'dashboard.finance.paymentsToAssign',
     ];
+    expect(cards).toHaveLength(19);
     const shownCards = titles.filter((text) => cards.includes(text));
     expect(new Set(shownCards).size).toBe(shownCards.length);
     expect([...shownCards].sort()).toEqual([...cards].sort());
+    // None of the operator money row: those figures are all time and today, not the period.
+    for (const key of [
+      'dashboard.totalRevenue',
+      'dashboard.todayRevenue',
+      'dashboard.billedOnAccount',
+      'dashboard.billedOnAccountSessions',
+    ]) {
+      expect(titles).not.toContain(key);
+    }
   });
 });
 
@@ -1475,6 +1550,8 @@ describe('Dashboard views unchanged for existing users (discussion 80)', () => {
     scope?: 'sites' | 'fleets';
     fleets?: boolean;
     layout?: () => DashboardLayout;
+    /** No charging content and no finance items: no panel grid renders. */
+    noCharts?: boolean;
   }> = [
     { name: 'admin defaults', role: 'admin', permissions: catalog.defaultsFor('admin') },
     { name: 'operator defaults', role: 'operator', permissions: catalog.defaultsFor('operator') },
@@ -1504,6 +1581,7 @@ describe('Dashboard views unchanged for existing users (discussion 80)', () => {
       permissions: ['fleets:read', 'payments:read', 'sessions:read'],
       fleets: true,
       layout: fleetChartsLayout,
+      noCharts: true,
     },
     {
       name: 'fleet manager defaults',
@@ -1824,6 +1902,8 @@ describe('Dashboard views unchanged for existing users (discussion 80)', () => {
       customize: true,
     },
     'operator defaults with Fleets on and fleet charts shown': {
+      // The fleet charts are the Fleet Manager's only (owner 2026-12-13): a saved layout
+      // that shows them shows nothing and asks no fleet summary.
       texts: [
         'dashboard.activeSessions',
         'dashboard.billedOnAccount',
@@ -1835,7 +1915,6 @@ describe('Dashboard views unchanged for existing users (discussion 80)', () => {
         'dashboard.electricityCost',
         'dashboard.energyDelivered',
         'dashboard.faults',
-        'dashboard.fleet.invoicesChart',
         'dashboard.historical',
         'dashboard.live',
         'dashboard.netRevenue',
@@ -1872,7 +1951,6 @@ describe('Dashboard views unchanged for existing users (discussion 80)', () => {
         '/v1/dashboard/stats',
         '/v1/dashboard/uptime',
         '/v1/dashboard/utilization',
-        '/v1/fleets/metrics-summary',
         '/v1/portal/branding',
         '/v1/sessions',
         '/v1/users/me/dashboard-layout',
@@ -1880,34 +1958,11 @@ describe('Dashboard views unchanged for existing users (discussion 80)', () => {
       customize: true,
     },
     'no dashboard:read, fleets:read with Fleets on and fleet charts shown': {
-      // payments:read on every site without dashboard:read now opens the money row, as the
-      // Finance Manager's Dashboard (owner 2026-12-13).
-      texts: [
-        'dashboard.billedOnAccount',
-        'dashboard.billedOnAccountSessions',
-        'dashboard.dayElectricityCost',
-        'dashboard.dayProfit',
-        'dashboard.dnd.instructions',
-        'dashboard.electricityCost',
-        'dashboard.fleet.invoicesChart',
-        'dashboard.netRevenue',
-        'dashboard.profit',
-        'dashboard.revenuePerSession',
-        'dashboard.taxCollected',
-        'dashboard.title',
-        'dashboard.todayNetRevenue',
-        'dashboard.todayRevenue',
-        'dashboard.todayTaxCollected',
-        'dashboard.totalRevenue',
-        'dashboard.totalTransactions',
-      ],
-      paths: [
-        '/v1/dashboard/financial-stats',
-        '/v1/fleets/metrics-summary',
-        '/v1/portal/branding',
-        '/v1/users/me/dashboard-layout',
-      ],
-      customize: true,
+      // The money row needs dashboard:read again and the fleet charts are the Fleet
+      // Manager's only (owner 2026-12-13): no card, panel or Customize is left.
+      texts: ['dashboard.title'],
+      paths: ['/v1/portal/branding', '/v1/users/me/dashboard-layout'],
+      customize: false,
     },
     'fleet manager defaults': {
       // The fleet controls lost their visible Date Range label (one section header with
@@ -1950,7 +2005,13 @@ describe('Dashboard views unchanged for existing users (discussion 80)', () => {
       const layout = c.layout();
       answers.set(LAYOUT_PATH, () => Promise.resolve({ layout, customized: true }));
     }
-    await renderDashboard(c.role, c.permissions, c.allSites ?? true, c.scope ?? 'sites');
+    await renderDashboard(
+      c.role,
+      c.permissions,
+      c.allSites ?? true,
+      c.scope ?? 'sites',
+      c.noCharts !== true,
+    );
     const seen = await view();
     expect(seen).toEqual(BEFORE[c.name]);
   });
@@ -1986,8 +2047,8 @@ describe('every Dashboard card of a row has one height (owner 2026-12-12)', () =
       await screen.findByTestId('dashboard-finance');
       // The finance panels render once the saved layout loaded.
       await screen.findByTestId('dashboard-charts');
-      // The money row (owner 2026-12-13).
-      await screen.findAllByText('dashboard.totalRevenue');
+      // Its session revenue cards (owner 2026-12-13).
+      await screen.findAllByText('dashboard.finance.sessionRevenue.revenue');
     },
     fleetUser: async () => {
       featureFlagsState.fleetEnabled = true;

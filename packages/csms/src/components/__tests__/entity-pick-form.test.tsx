@@ -56,7 +56,7 @@ function Harness({ onAdd }: { onAdd: (id: string) => void }): React.JSX.Element 
       onSubmit={() => {
         if (vehicle != null) onAdd(vehicle.id);
       }}
-      action={<CreateButton type="submit" label="Add Vehicle" />}
+      action={<CreateButton access="local" type="submit" label="Add Vehicle" />}
       error="Refused"
     >
       {(field) => (

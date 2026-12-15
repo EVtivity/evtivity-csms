@@ -28,6 +28,7 @@ import { SettingToggleRow } from '@/components/ui/setting-toggle-row';
 import { SaveError } from '@/components/ui/field-error';
 import { FormField } from '@/components/ui/form-field';
 import { SectionHeading } from '@/components/ui/section-heading';
+import { settingSecret } from './stored-secret';
 
 interface Props {
   settings: Record<string, unknown> | undefined;
@@ -126,13 +127,14 @@ function ssoFormFrom(s: Record<string, unknown> | undefined): SsoForm {
     mapping = rawMapping as Record<string, string>;
   }
   const rawDomains = s?.['sso.allowedDomains'];
-  const certVal = s?.['sso.certEnc'];
   return {
     enabled: s?.['sso.enabled'] === true,
     provider: str('sso.provider', ''),
     entryPoint: str('sso.entryPoint', ''),
     issuer: str('sso.issuer', 'evtivity-csms'),
-    cert: typeof certVal === 'string' && certVal !== '""' ? certVal : '',
+    // No GET returns the stored certificate (security case 759): the field
+    // starts empty and sso.certConfigured says whether one is stored.
+    cert: '',
     autoProvision: s?.['sso.autoProvision'] === true,
     defaultRoleId: str('sso.defaultRoleId', ''),
     attrEmail: mapping['email'] ?? 'email',
@@ -216,7 +218,7 @@ export function SecuritySsoSettings({ settings }: Props): React.JSX.Element {
   const setAttrLastName = setField('attrLastName');
   const setAllowedDomains = setField('allowedDomains');
   // The saved values, to tell whether the form changed what needs a fresh proof.
-  const certSet = loaded.cert !== '';
+  const certSet = settingSecret(stored, 'sso.certEnc').configured;
   // The certificate goes only when edited in this form, so one another user
   // rotated since this form loaded is not put back.
   const certEdited = cert !== '' && isEditedField(form, taken, 'cert');
@@ -266,7 +268,9 @@ export function SecuritySsoSettings({ settings }: Props): React.JSX.Element {
     const sent = form;
     mutation.mutate(payload, {
       onSuccess: () => {
-        takeNextLoad(sent);
+        // The reload never returns the certificate: clear what was typed.
+        takeNextLoad({ ...sent, cert: '' });
+        setCert('');
       },
     });
   }
@@ -457,7 +461,7 @@ export function SecuritySsoSettings({ settings }: Props): React.JSX.Element {
             />
           )}
 
-          <SaveButton isPending={mutation.isPending} />
+          <SaveButton access="settings.security:write" isPending={mutation.isPending} />
 
           {mutation.isSuccess && <SavedMessage>{t('settings.ssoSaved')}</SavedMessage>}
           {mutation.isError && (

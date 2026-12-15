@@ -79,6 +79,7 @@ export function InvoiceTemplateDetail(): React.JSX.Element {
               <MakeDefaultButton
                 size="header"
                 label={t('invoiceTemplates.makeDefault')}
+                access="settings.invoiceTemplates:write"
                 disabled={action.isPending}
                 onClick={() => {
                   action.mutate('default');

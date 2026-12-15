@@ -284,8 +284,11 @@ export function StationInfoTab({
         title={t('common.details')}
         actions={
           <div className="flex flex-wrap gap-2 *:grow sm:*:grow-0">
-            {!editing && <EditButton label={t('common.edit')} onClick={startEdit} />}
+            {!editing && (
+              <EditButton access="stations:write" label={t('common.edit')} onClick={startEdit} />
+            )}
             <RemoveButton
+              access="stations:write"
               label={t('common.remove')}
               onClick={() => {
                 setDeleteConfirmOpen(true);
@@ -427,7 +430,7 @@ export function StationInfoTab({
                   setEditing(false);
                 }}
               />
-              <SaveButton isPending={updateMutation.isPending} />
+              <SaveButton access="stations:write" isPending={updateMutation.isPending} />
             </div>
           </form>
         ) : (

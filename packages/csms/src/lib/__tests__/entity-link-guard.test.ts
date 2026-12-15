@@ -101,7 +101,17 @@ export function findRawEntityLinks(file: string, text: string): string[] {
   return found;
 }
 
+// The whole-app scan parses every CSMS page: it runs once and both checks read it.
+let scanned: string[] | undefined;
 function findings(): string[] {
+  scanned ??= scanFindings();
+  return scanned;
+}
+
+// Whole-app scans parse every file, which takes several seconds under the coverage run.
+const FULL_SCAN_TIMEOUT_MS = 30_000;
+
+function scanFindings(): string[] {
   const out: string[] = [];
   for (const [path, text] of Object.entries(SOURCES)) {
     const file = path.replace(/^\.\.\/\.\.\//, '');
@@ -118,11 +128,11 @@ describe('entity link guard', () => {
     expect(PAGE_PREFIXES.length).toBeGreaterThan(20);
   });
 
-  it('links to a CSMS page only through EntityLink', () => {
+  it('links to a CSMS page only through EntityLink', { timeout: FULL_SCAN_TIMEOUT_MS }, () => {
     expect(findings().filter((f) => !(f in ALLOWED))).toEqual([]);
   });
 
-  it('keeps no stale ALLOWED entry', () => {
+  it('keeps no stale ALLOWED entry', { timeout: FULL_SCAN_TIMEOUT_MS }, () => {
     const all = new Set(findings());
     expect(Object.keys(ALLOWED).filter((k) => !all.has(k))).toEqual([]);
   });

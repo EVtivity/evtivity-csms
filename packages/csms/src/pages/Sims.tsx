@@ -346,6 +346,7 @@ function SimsList(): React.JSX.Element {
             )}
             {canImport && (
               <ImportButton
+                access={canImport}
                 label={t('sites.importCsv')}
                 pending={importMutation.isPending}
                 onClick={() => {

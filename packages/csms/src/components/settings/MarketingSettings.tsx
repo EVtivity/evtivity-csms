@@ -12,6 +12,7 @@ import { SavedMessage } from '@/components/saved-message';
 import { api } from '@/lib/api';
 import { SaveError } from '@/components/ui/field-error';
 import { FormField } from '@/components/ui/form-field';
+import { useHasCompanyWidePermission } from '@/lib/auth';
 
 interface MarketingSettingsProps {
   settings: Record<string, unknown> | undefined;
@@ -19,6 +20,7 @@ interface MarketingSettingsProps {
 
 export function MarketingSettings({ settings }: MarketingSettingsProps): React.JSX.Element {
   const { t } = useTranslation();
+  const canWriteSystem = useHasCompanyWidePermission('settings.system:write');
   const queryClient = useQueryClient();
 
   const loaded = useMemo(() => {
@@ -86,6 +88,7 @@ export function MarketingSettings({ settings }: MarketingSettingsProps): React.J
         </div>
 
         <SaveButton
+          access={canWriteSystem}
           isPending={marketingMutation.isPending}
           type="button"
           onClick={() => {

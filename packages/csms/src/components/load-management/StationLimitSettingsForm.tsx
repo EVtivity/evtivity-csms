@@ -315,6 +315,7 @@ export function StationLimitSettingsForm({
         )}
         <div className="flex flex-wrap items-center justify-end gap-2">
           <StartButton
+            access="loadManagement:read"
             label={canWrite ? t('loadManagement.runCheck') : t('loadManagement.viewCheck')}
             onClick={() => {
               setCheckOpen(true);
@@ -322,7 +323,9 @@ export function StationLimitSettingsForm({
             testId="circuit-station-run-limit-check"
             ariaLabel={t('loadManagement.limitCheckFor', { stationId: station.stationId })}
           />
-          {canWrite && <SaveButton isPending={balancingMethodMutation.isPending} />}
+          {canWrite && (
+            <SaveButton access={canWrite} isPending={balancingMethodMutation.isPending} />
+          )}
         </div>
       </form>
       {checkOpen && (

@@ -14,12 +14,12 @@ const svc = vi.hoisted(() => ({
 
 vi.mock('../middleware/rbac.js', () => ({
   authorize:
-    (permission: string) =>
+    (...permissions: string[]) =>
     async (
       _req: unknown,
       reply: { status: (n: number) => { send: (b: unknown) => Promise<void> } },
     ) => {
-      if (!access.permissions.has(permission)) {
+      if (!permissions.every((p) => access.permissions.has(p))) {
         await reply.status(403).send({ error: 'Forbidden', code: 'INSUFFICIENT_PERMISSIONS' });
       }
     },
@@ -67,7 +67,11 @@ async function build(): Promise<FastifyInstance> {
 beforeEach(() => {
   vi.clearAllMocks();
   access.allSites = true;
-  access.permissions = new Set(['settings.system:read', 'settings.system:write']);
+  access.permissions = new Set([
+    'settings.system:read',
+    'settings.system:write',
+    'settings.ai:write',
+  ]);
   svc.readAiInsightScope.mockResolvedValue(SCOPE);
 });
 
@@ -96,6 +100,18 @@ describe('AI insights scope routes', () => {
 
   it('needs settings.system:write to change it', async () => {
     access.permissions = new Set(['settings.system:read']);
+    const app = await build();
+    const res = await app.inject({
+      method: 'PUT',
+      url: '/settings/ai/insights-scope',
+      payload: { mode: 'selected' },
+    });
+    expect(res.statusCode).toBe(403);
+    expect(svc.updateAiInsightScope).not.toHaveBeenCalled();
+  });
+
+  it('needs settings.ai:write to change it, settings.system:write alone is refused', async () => {
+    access.permissions = new Set(['settings.system:read', 'settings.system:write']);
     const app = await build();
     const res = await app.inject({
       method: 'PUT',

@@ -62,6 +62,20 @@ class MockPostgresError extends Error {
 // Jobs the projections add to the worker queues themselves (station screens,
 // maintenance re-assert, station-watch alerts), kept as [job name, JSON data]
 // rows in add order.
+// The inventory report requester has its own tests; here only its triggers.
+const inventoryReports = vi.hoisted(() => ({
+  request: vi.fn(),
+  recordAnswer: vi.fn(),
+  recordPart: vi.fn(),
+}));
+vi.mock('../server/inventory-report.js', () => ({
+  InventoryReportRequester: class {
+    request = inventoryReports.request;
+    stop = vi.fn();
+  },
+  recordInventoryReportAnswer: inventoryReports.recordAnswer,
+  recordInventoryReportPart: inventoryReports.recordPart,
+}));
 const queuedJobs = vi.hoisted(() => [] as Array<[string, string]>);
 vi.mock('@evtivity/lib/job-queues', () => ({
   jobQueue: () => ({
@@ -1251,6 +1265,46 @@ describe('Event projections - coverage round 2', () => {
   });
 
   // ---- ocpp.NotifyReport ----
+
+  describe('inventory report triggers', () => {
+    it('records every NotifyReport part, also a last part without data', async () => {
+      await setup();
+      setupSqlResults(STA);
+      await emit('ocpp.NotifyReport', 'CS-1', { requestId: 7, seqNo: 2, tbc: false });
+      expect(inventoryReports.recordPart).toHaveBeenCalledWith(
+        expect.anything(),
+        'sta_0001',
+        7,
+        false,
+      );
+    });
+
+    it('records a GetBaseReport answer', async () => {
+      await setup();
+      setupSqlResults(STA);
+      const request = { requestId: 3, reportBase: 'FullInventory' };
+      await emit('command.GetBaseReport', 'CS-1', {
+        request,
+        response: { status: 'NotSupported' },
+      });
+      expect(inventoryReports.recordAnswer).toHaveBeenCalledWith(
+        expect.anything(),
+        'sta_0001',
+        request,
+        { status: 'NotSupported' },
+      );
+    });
+
+    it('asks again after a boot, not after a reconnect without one', async () => {
+      await setup();
+      setupSqlResults(STA);
+      await emit('station.Ready', 'CS-1', { stationDbId: 'sta_0001', afterBoot: false });
+      expect(inventoryReports.request).not.toHaveBeenCalled();
+      setupSqlResults(STA);
+      await emit('station.Ready', 'CS-1', { stationDbId: 'sta_0001', afterBoot: true });
+      expect(inventoryReports.request).toHaveBeenCalledWith('sta_0001', 'boot');
+    });
+  });
 
   describe('ocpp.NotifyReport', () => {
     it('returns early when reportData is empty', async () => {
@@ -2506,7 +2560,6 @@ describe('Event projections - coverage round 2', () => {
         [{ id: 'evs_new' }], // INSERT evses RETURNING
         [{ id: 'con_new' }], // INSERT connectors RETURNING
         [{ site_id: null }], // resolveSiteId
-        [{ ocpp_protocol: 'ocpp1.6' }], // didAutoCreate GetBaseReport check (1.6, no publish)
       );
       await emit('ocpp.StatusNotification', 'CS-1', {
         evseId: 2,
@@ -2523,17 +2576,16 @@ describe('Event projections - coverage round 2', () => {
       expect(cmds.length).toBe(0);
     });
 
-    it('auto-create publishes GetBaseReport for OCPP 2.1 station', async () => {
+    it('auto-create asks the requester for the inventory report', async () => {
       await setup();
       setupSqlResults(
         STA,
         [], // SELECT evses
-        [{ id: 'evs_new' }], // INSERT evses
-        [{ id: 'con_new' }], // INSERT connectors RETURNING
-        [], // SELECT charging_stations FOR UPDATE (availability lock)
-        [], // availability recompute (unchanged)
-        [{ site_id: null }], // resolveSiteId
-        [{ ocpp_protocol: 'ocpp2.1' }], // GetBaseReport branch
+        [{ id: 'evs_new' }],
+        [{ id: 'con_new' }],
+        [],
+        [],
+        [{ site_id: null }],
         [{ ocpp_protocol: 'ocpp2.1' }], // station screen refresh branch
       );
       await emit('ocpp.StatusNotification', 'CS-1', {
@@ -2541,40 +2593,27 @@ describe('Event projections - coverage round 2', () => {
         connectorId: 1,
         connectorStatus: 'Available',
       });
+      expect(inventoryReports.request).toHaveBeenCalledWith(STA[0]?.id, 'discovered');
       const cmds = (mockPubSub.publish as ReturnType<typeof vi.fn>).mock.calls.filter(
         (c) => c[0] === 'ocpp_commands',
       );
-      expect(cmds.length).toBe(1);
-      expect(cmds[0]?.[1]).toContain('GetBaseReport');
+      expect(cmds).toHaveLength(0);
     });
 
-    it('auto-create publishes GetBaseReport for OCPP 2.0.1 station', async () => {
+    it('a status of a known connector asks for no inventory report', async () => {
       await setup();
       setupSqlResults(
         STA,
-        [],
-        [{ id: 'evs_new' }],
-        [{ id: 'con_new' }],
-        [],
-        [],
+        [{ id: 'evs_1' }],
+        [{ previous_status: 'available', applied: true }],
         [{ site_id: null }],
-        [{ ocpp_protocol: 'ocpp2.0.1' }], // GetBaseReport branch
-        [{ ocpp_protocol: 'ocpp2.0.1' }], // station screen refresh branch
       );
       await emit('ocpp.StatusNotification', 'CS-1', {
-        evseId: 3,
+        evseId: 1,
         connectorId: 1,
         connectorStatus: 'Available',
       });
-      const cmds = (mockPubSub.publish as ReturnType<typeof vi.fn>).mock.calls.filter(
-        (c) => c[0] === 'ocpp_commands',
-      );
-      expect(cmds).toHaveLength(1);
-      expect(JSON.parse(cmds[0]?.[1] as string)).toMatchObject({
-        action: 'GetBaseReport',
-        payload: { reportBase: 'ConfigurationInventory' },
-        version: 'ocpp2.0.1',
-      });
+      expect(inventoryReports.request).not.toHaveBeenCalled();
     });
 
     it('returns when auto-create EVSE insert hits stale station (WHERE EXISTS 0)', async () => {
@@ -2620,7 +2659,6 @@ describe('Event projections - coverage round 2', () => {
         [], // guarded UPDATE connectors -> no row (length 0)
         [{ id: 'con_2' }], // INSERT connectors RETURNING
         [{ site_id: null }], // resolveSiteId
-        [{ ocpp_protocol: 'ocpp1.6' }], // GetBaseReport check (1.6)
       );
       await emit('ocpp.StatusNotification', 'CS-1', {
         evseId: 1,

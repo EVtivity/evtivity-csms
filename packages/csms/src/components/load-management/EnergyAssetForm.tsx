@@ -538,7 +538,7 @@ export function EnergyAssetForm({
 
           <DialogFooter>
             <CancelButton onClick={onClose} />
-            <SaveButton isPending={mutation.isPending} />
+            <SaveButton access="loadManagement:write" isPending={mutation.isPending} />
           </DialogFooter>
         </DialogForm>
       </DialogContent>

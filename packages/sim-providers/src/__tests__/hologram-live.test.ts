@@ -11,6 +11,7 @@ import {
   HOLOGRAM_ALERT_TOPICS,
   HOLOGRAM_HISTORY_DAYS,
   HologramProvider,
+  hologramUsageEarliestStart,
 } from '../hologram/adapter.js';
 import { HOLOGRAM_BASE_URL } from '../hologram/client.js';
 import { SimProviderError } from '../types.js';
@@ -111,6 +112,10 @@ describe.skipIf(!live)('Hologram live API (opt-in)', { timeout: 60_000 }, () => 
     const status = await provider.getStatus(ref);
     expect(status.providerState).not.toBe('');
     expect(status.state).not.toBe('unknown');
+    // data_limit_bytes is the documented total limit the adapter reads first.
+    if (typeof link['data_limit_bytes'] === 'number') {
+      expect(status.usage?.limitBytes).toBe(link['data_limit_bytes']);
+    }
     const present = UNDOCUMENTED_LINK_FIELDS.filter((f) => f in link || f in device);
     console.info(
       `status: ${status.state} (${status.providerState}), in session ${String(status.inSession)}; undocumented link fields present: ${present.length > 0 ? present.join(', ') : 'none'}`,
@@ -135,6 +140,20 @@ describe.skipIf(!live)('Hologram live API (opt-in)', { timeout: 60_000 }, () => 
     });
     expect(alertsRaw.status).toBe(200);
     expectListShape(alertsRaw.body);
+    // The clamped start is the oldest the adapter asks for: Hologram must accept it, and a
+    // range older than three months reads through the clamp instead of a 400.
+    const now = new Date();
+    const clamped = await raw('/usage/data/', {
+      orgid: orgId,
+      linkid: String(ref.linkId),
+      limit: '1',
+      timestart: String(Math.floor(hologramUsageEarliestStart(now).getTime() / 1000)),
+      timeend: String(Math.floor(now.getTime() / 1000)),
+    });
+    expect(clamped.status, JSON.stringify(clamped.body['error'] ?? null)).toBe(200);
+    await provider.listSessions(ref, {
+      range: { from: new Date(Date.now() - 365 * DAY_MS), to: new Date() },
+    });
     const sessions = await provider.listSessions(ref, { range });
     const alerts = await provider.listAlerts(ref, { range });
     const oldest = sessions.items.at(-1)?.startedAt;

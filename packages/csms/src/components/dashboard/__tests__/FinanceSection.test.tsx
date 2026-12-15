@@ -88,6 +88,8 @@ import {
   FinancePaymentsToAssignWidget,
   PAYMENTS_TO_ASSIGN_URL,
 } from '../FinancePaymentsToAssignWidget';
+import { sessionRevenueUrl, type FinanceSessionRevenue } from '../FinanceRevenueCards';
+import { statGridClass } from '@/components/dashboard/StatCard';
 import { presetRange } from '@/lib/date-range';
 import { financeLinks, previousPeriod } from '@/lib/finance-dashboard';
 import { formatCents } from '@/lib/formatting';
@@ -96,6 +98,24 @@ const period = presetRange(30);
 const before = previousPeriod(period.from, period.to);
 const CURRENT_URL = `/v1/finance/summary?from=${period.from}&to=${period.to}`;
 const PREVIOUS_URL = `/v1/finance/summary?from=${before.from}&to=${before.to}`;
+const SESSION_REVENUE_URL = `/v1/finance/session-revenue?from=${period.from}&to=${period.to}`;
+
+const SESSION_REVENUE: FinanceSessionRevenue = {
+  currency: 'EUR',
+  revenueCents: 30_000,
+  revenuePerSessionCents: 3_000,
+  transactions: 10,
+  netRevenueCents: 25_000,
+  taxCents: 5_000,
+  electricityCostCents: 6_000,
+  profitCents: 18_000,
+};
+
+/** The revenue card keys per row: the money flow, then the result and volume. */
+const REVENUE_CARD_ROWS = [
+  ['revenue', 'tax', 'netRevenue', 'electricityCost'],
+  ['profit', 'transactions', 'revenuePerSession'],
+];
 
 function summary(over: Partial<FinanceSummary> = {}): FinanceSummary {
   return {
@@ -181,6 +201,7 @@ function answerAll(over: Record<string, () => Promise<unknown>> = {}): void {
     if (path === '/v1/finance/outstanding-by-age') return Promise.resolve(ageReply);
     if (path === OVERDUE_INVOICES_URL) return Promise.resolve(overdueRows);
     if (path === PAYMENTS_TO_ASSIGN_URL) return Promise.resolve(toAssignReply);
+    if (path === SESSION_REVENUE_URL) return Promise.resolve(SESSION_REVENUE);
     return Promise.reject(new Error(`unexpected ${path}`));
   };
 }
@@ -434,6 +455,57 @@ describe('FinanceSection', () => {
     expect(within(header).getByRole('heading', { name: 'dashboard.finance.title' })).toBeTruthy();
     const controls = within(header).getByTestId('dashboard-section-controls');
     expect(within(controls).getByTestId('date-range-control')).toBeTruthy();
+  });
+
+  it('shows the seven session revenue totals in two stat rows above Invoiced', async () => {
+    answerAll();
+    renderSection(true);
+    const cards = await screen.findByTestId('finance-revenue-cards');
+    expect(sessionRevenueUrl(period.from, period.to)).toBe(SESSION_REVENUE_URL);
+    expect(requested).toContain(SESSION_REVENUE_URL);
+    // Two full rows, no stretched card: four money flow cards, then three result cards.
+    const grids = within(cards).getAllByTestId('stat-grid');
+    expect(grids).toHaveLength(REVENUE_CARD_ROWS.length);
+    REVENUE_CARD_ROWS.forEach((keys, row) => {
+      const grid = grids[row] as HTMLElement;
+      expect(grid.children).toHaveLength(keys.length);
+      expect(grid.className).toBe(statGridClass(keys.length));
+      keys.forEach((key, i) => {
+        const tile = grid.children[i] as HTMLElement;
+        expect(within(tile).getByText(`dashboard.finance.sessionRevenue.${key}`)).toBeTruthy();
+      });
+    });
+    // Above the Invoiced card, inside the finance section that owns the period.
+    const section = screen.getByTestId('dashboard-finance');
+    expect(section.contains(cards)).toBe(true);
+    const invoiced = within(section).getAllByText('dashboard.finance.invoiced')[0] as Element;
+    expect(cards.compareDocumentPosition(invoiced) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+    await waitFor(() => {
+      expect(cards.textContent).toContain(formatCents(30_000, 'EUR'));
+    });
+    expect(cards.textContent).toContain(formatCents(25_000, 'EUR'));
+    expect(cards.textContent).toContain(formatCents(18_000, 'EUR'));
+    // Session revenue cards lead nowhere: only the invoice and payment cards are links.
+    expect(within(cards).queryAllByRole('link')).toHaveLength(0);
+  });
+
+  it('shows no session revenue card and asks for none without payments:read', async () => {
+    answerAll();
+    renderSection(false);
+    await screen.findByTestId('finance-invoiced-change');
+    expect(screen.queryByTestId('finance-revenue-cards')).toBeNull();
+    expect(requested.filter((p) => p.startsWith('/v1/finance/session-revenue'))).toEqual([]);
+  });
+
+  it('shows the load error with Retry on the revenue cards when their figures fail', async () => {
+    answerAll({ [SESSION_REVENUE_URL]: () => Promise.reject(new Error('down')) });
+    renderSection(true);
+    const cards = await screen.findByTestId('finance-revenue-cards');
+    await waitFor(() => {
+      expect(within(cards).getAllByText('common.loadError')).toHaveLength(7);
+    });
+    // The invoice figures answer on their own.
+    expect(await screen.findByTestId('finance-invoiced-change')).toBeTruthy();
   });
 
   it('shows the load error with Retry when the figures fail', async () => {

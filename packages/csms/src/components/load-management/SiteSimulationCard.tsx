@@ -172,6 +172,7 @@ export function SiteSimulationCard({ siteId }: { siteId: string }): React.JSX.El
               })}
             </p>
             <StopButton
+              access={['stations:write', 'loadManagement:write']}
               label={t('loadManagement.simulation.stop')}
               onClick={() => {
                 setConfirmStop(true);
@@ -265,6 +266,7 @@ export function SiteSimulationCard({ siteId }: { siteId: string }): React.JSX.El
               </FormField>
             </div>
             <StartButton
+              access={['stations:write', 'loadManagement:write', 'drivers:read']}
               type="submit"
               label={t('loadManagement.simulation.start')}
               onClick={() => {

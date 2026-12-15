@@ -60,6 +60,7 @@ export function Fleets(): React.JSX.Element {
         actions={
           <CreateButton
             label={t('fleets.createFleet')}
+            access="fleets:write"
             onClick={() => {
               void navigate('/fleets/new');
             }}

@@ -166,6 +166,7 @@ export function ConfigTemplateCreate(): React.JSX.Element {
                   label={t('configTemplates.addVariable')}
                   variant="outline"
                   size="sm"
+                  access="local"
                   onClick={addVariable}
                 />
               </div>
@@ -198,6 +199,7 @@ export function ConfigTemplateCreate(): React.JSX.Element {
               />
               <CreateButton
                 label={t('common.create')}
+                access="settings.stationConfig:write"
                 type="submit"
                 disabled={createMutation.isPending}
               />

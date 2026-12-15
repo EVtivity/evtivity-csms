@@ -94,6 +94,7 @@ export function SimDetailsTab({
   };
   const deleteButton = (
     <RemoveButton
+      access={canManage}
       label={t('common.delete')}
       disabled={sim.attachment != null}
       onClick={() => {
@@ -110,11 +111,12 @@ export function SimDetailsTab({
           <div className="flex flex-wrap gap-2 *:grow sm:*:grow-0">
             {canManage &&
               (active ? (
-                <DisableButton label={statusAction} onClick={openStatus} />
+                <DisableButton access={canManage} label={statusAction} onClick={openStatus} />
               ) : (
-                <EnableButton label={statusAction} onClick={openStatus} />
+                <EnableButton access={canManage} label={statusAction} onClick={openStatus} />
               ))}
             <EditButton
+              access="sims:write"
               label={t('common.edit')}
               onClick={() => {
                 setEditOpen(true);

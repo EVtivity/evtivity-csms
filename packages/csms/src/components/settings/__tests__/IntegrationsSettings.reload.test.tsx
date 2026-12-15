@@ -17,11 +17,15 @@ vi.mock('react-i18next', async (importOriginal) => ({
     i18n: { language: 'en' },
   }),
 }));
-vi.mock('@/lib/auth', () => ({
-  useHasPermission: () => true,
-  useHasAllSiteAccess: () => true,
-  useHasCompanyWidePermission: () => true,
-}));
+vi.mock('@/lib/auth', async () => {
+  const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
+  const mocked = {
+    useHasPermission: () => true,
+    useHasAllSiteAccess: () => true,
+    useHasCompanyWidePermission: () => true,
+  };
+  return { ...mocked, useAuth: mockUseAuth(mocked) };
+});
 vi.mock('@/lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/api')>();
   return { ...actual, api: apiMock };
@@ -102,8 +106,11 @@ interface CardCase {
 const S3_BASE = {
   's3.bucket': 'bucket',
   's3.region': 'us-east-1',
-  's3.accessKeyIdEnc': 'AKIA',
-  's3.secretAccessKeyEnc': 'secret',
+  // No GET returns a stored key (security case 759): null plus a Configured flag.
+  's3.accessKeyIdEnc': null,
+  's3.accessKeyIdConfigured': true,
+  's3.secretAccessKeyEnc': null,
+  's3.secretAccessKeyConfigured': true,
 };
 
 const CASES: CardCase[] = [
@@ -313,15 +320,17 @@ describe('IntegrationsSettings secrets after a reload of a dirty card', () => {
   const FTP = {
     'ftp.host': 'ftp.example.com',
     'ftp.port': 21,
-    'ftp.passwordEnc': 'loaded-password',
+    'ftp.passwordEnc': null,
+    'ftp.passwordConfigured': true,
   };
 
   it('leaves out an FTP password the user did not edit, so a rotated one stays', async () => {
     const { reload } = setup('ftp', FTP);
     type('ftp-host', 'ftp.new.example.com');
     // Another user rotates the password while this card is dirty.
-    reload({ ...FTP, 'ftp.passwordEnc': 'rotated-password' });
-    expect(input('ftp-password').value).toBe('loaded-password');
+    reload({ ...FTP, 'ftp.port': 21 });
+    expect(input('ftp-password').value).toBe('');
+    expect(input('ftp-password').placeholder).toBe('settings.secretStoredPlaceholder');
     fireEvent.click(screen.getByRole('button', { name: /save/i }));
     await saved();
     expect(putKeys()).toContain('/v1/settings/ftp.host');
@@ -331,7 +340,7 @@ describe('IntegrationsSettings secrets after a reload of a dirty card', () => {
   it('sends an FTP password the user edited', async () => {
     const { reload } = setup('ftp', FTP);
     type('ftp-password', 'typed-password');
-    reload({ ...FTP, 'ftp.passwordEnc': 'rotated-password' });
+    reload({ ...FTP });
     fireEvent.click(screen.getByRole('button', { name: /save/i }));
     await saved();
     expect(apiMock.put).toHaveBeenCalledWith('/v1/settings/ftp.passwordEnc', {
@@ -339,10 +348,18 @@ describe('IntegrationsSettings secrets after a reload of a dirty card', () => {
     });
   });
 
+  it('clears a stored FTP password only on an explicit remove', async () => {
+    setup('ftp', FTP);
+    fireEvent.click(screen.getByRole('button', { name: 'settings.secretRemove' }));
+    fireEvent.click(screen.getByRole('button', { name: /save/i }));
+    await saved();
+    expect(apiMock.put).toHaveBeenCalledWith('/v1/settings/ftp.passwordEnc', { value: '' });
+  });
+
   it('leaves out storage keys the user did not edit, and sends an edited one', async () => {
     const { reload } = setup('storage', S3_BASE);
     type('storage-aws-bucket', 'new-bucket');
-    reload({ ...S3_BASE, 's3.secretAccessKeyEnc': 'rotated-secret' });
+    reload({ ...S3_BASE });
     fireEvent.click(screen.getAllByRole('button', { name: /save/i })[0] as HTMLElement);
     await saved();
     const body = apiMock.put.mock.calls[0]?.[1] as Record<string, unknown>;
@@ -369,14 +386,15 @@ describe('IntegrationsSettings secrets after a reload of a dirty card', () => {
     pncData = {
       'pnc.enabled': true,
       'pnc.expirationWarningDays': 30,
-      'pnc.hubject.clientSecretEnc': 'loaded-secret',
+      'pnc.hubject.clientSecretEnc': null,
+      'pnc.hubject.clientSecretConfigured': true,
     };
     const { client } = setup('pnc', {});
     await waitFor(() => {
       expect(input('pnc-warning-days').value).toBe('30');
     });
     type('pnc-warning-days', '45');
-    pncData = { ...pncData, 'pnc.hubject.clientSecretEnc': 'rotated-secret' };
+    pncData = { ...pncData };
     await act(async () => {
       await client.refetchQueries({ queryKey: ['pnc-settings'] });
       await new Promise((resolve) => setTimeout(resolve, 0));

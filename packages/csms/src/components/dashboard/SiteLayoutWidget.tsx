@@ -132,6 +132,7 @@ export function SiteLayoutWidget({
       />
       {webgl && view.stations.length > 0 && (
         <ResetButton
+          access="local"
           label={t('dashboard.siteLayout.resetView')}
           onClick={() => {
             setFitKey((k) => k + 1);

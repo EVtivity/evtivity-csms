@@ -151,13 +151,16 @@ export function ProfilePersonalInfo({ user }: ProfilePersonalInfoProps): React.J
       <CardHeader
         variant="actions"
         title={t('profile.personalInfo')}
-        actions={!editing && <EditButton label={t('common.edit')} onClick={startEdit} />}
+        actions={
+          !editing && <EditButton access="self" label={t('common.edit')} onClick={startEdit} />
+        }
       />
       <CardContent className="space-y-4">
         <AvatarField
           avatar={user.avatar}
           firstName={user.firstName}
           lastName={user.lastName}
+          access="self"
           {...(editing ? { onSave: saveAvatar } : {})}
         />
         {editing ? (
@@ -237,7 +240,7 @@ export function ProfilePersonalInfo({ user }: ProfilePersonalInfoProps): React.J
                   setEditing(false);
                 }}
               />
-              <SaveButton isPending={updateMutation.isPending} />
+              <SaveButton access="self" isPending={updateMutation.isPending} />
             </div>
           </form>
         ) : (

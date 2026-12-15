@@ -20,10 +20,14 @@ vi.mock('@/lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/api')>()),
   api: { get: getMock, post: postMock, patch: vi.fn(), delete: vi.fn() },
 }));
-vi.mock('@/lib/auth', () => ({
-  useHasPermission: () => false,
-  useHasAllSiteAccess: () => false,
-}));
+vi.mock('@/lib/auth', async () => {
+  const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
+  const mocked = {
+    useHasPermission: (p: string) => p === 'stations:write',
+    useHasAllSiteAccess: () => false,
+  };
+  return { ...mocked, useAuth: mockUseAuth(mocked) };
+});
 vi.mock('@/hooks/use-feature-flags', () => ({
   useFeatureFlags: () => ({ flags: { fileStorageEnabled: storage.enabled } }),
 }));

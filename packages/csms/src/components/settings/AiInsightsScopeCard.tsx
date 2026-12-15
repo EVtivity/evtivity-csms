@@ -356,6 +356,7 @@ export function AiInsightsScopeCard({
               <p className="text-sm text-muted-foreground">{t('settings.unsavedChanges')}</p>
             )}
             <SaveButton
+              access={canWrite}
               isPending={save.isPending}
               disabled={!dirty || opsOff}
               onClick={() => {

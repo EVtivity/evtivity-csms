@@ -16,7 +16,11 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
 }));
 vi.mock('@/lib/api', () => ({ api: { get: getMock, post: vi.fn() } }));
-vi.mock('@/lib/auth', () => ({ useHasAllSiteAccess: () => access.allSites }));
+vi.mock('@/lib/auth', async () => {
+  const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
+  const mocked = { useHasAllSiteAccess: () => access.allSites, useHasPermission: () => true };
+  return { ...mocked, useAuth: mockUseAuth(mocked) };
+});
 vi.mock('@/lib/timezone', () => ({
   useUserTimezone: () => 'UTC',
   formatDateTime: (value: string) => value,

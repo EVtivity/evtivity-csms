@@ -62,6 +62,7 @@ export function Drivers(): React.JSX.Element {
         actions={
           <CreateButton
             label={t('drivers.addDriver')}
+            access="drivers:write"
             onClick={() => {
               void navigate('/drivers/new');
             }}

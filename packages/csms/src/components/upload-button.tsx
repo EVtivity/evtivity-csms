@@ -6,8 +6,10 @@ import { Button } from '@/components/ui/button';
 import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
 import { COMPACT_BUTTON_LABEL } from '@/components/compact-button-label';
 import { cn } from '@/lib/utils';
+import { useWriteAllowed, type WriteAccess } from '@/lib/write-access';
 
 interface UploadButtonProps {
+  access: WriteAccess;
   /** Defaults to button, so the button never submits a form it sits in. */
   type?: 'button' | 'submit';
   label: string;
@@ -36,6 +38,7 @@ interface UploadButtonProps {
  * letterhead): an upload icon. The icon and label sit in one `flex` row inside `ButtonPendingLabel`.
  */
 export function UploadButton({
+  access,
   label,
   onClick,
   variant = 'outline',
@@ -46,7 +49,9 @@ export function UploadButton({
   title,
   compact = false,
   className,
-}: UploadButtonProps): React.JSX.Element {
+}: UploadButtonProps): React.JSX.Element | null {
+  const allowed = useWriteAllowed(access);
+  if (!allowed) return null;
   return (
     <Button
       type={type}

@@ -18,6 +18,7 @@ import {
 import { CardSection } from '@/components/ui/card-section';
 import { SaveError } from '@/components/ui/field-error';
 import { FormField } from '@/components/ui/form-field';
+import { useHasCompanyWidePermission } from '@/lib/auth';
 
 const RESERVATION_KEY = 'fleet.creditReservationCents';
 // DEFAULT_FLEET_CREDIT_RESERVATION_CENTS in @evtivity/database.
@@ -37,6 +38,7 @@ interface Props {
 export function FleetCreditReservationSettings({ settings }: Props): React.JSX.Element {
   const { t, i18n } = useTranslation();
   const queryClient = useQueryClient();
+  const canWriteSystem = useHasCompanyWidePermission('settings.system:write');
   const { currency } = useCompanyCurrency();
   // Typed in the currency (major units), stored in cents.
   const storedAmount = settings?.[RESERVATION_KEY];
@@ -120,7 +122,7 @@ export function FleetCreditReservationSettings({ settings }: Props): React.JSX.E
           />
         </FormField>
 
-        <SaveButton isPending={mutation.isPending} />
+        <SaveButton access={canWriteSystem} isPending={mutation.isPending} />
 
         {mutation.isSuccess && (
           <SavedMessage>{t('settings.fleetCreditReservationSaved')}</SavedMessage>

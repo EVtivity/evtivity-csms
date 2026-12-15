@@ -282,6 +282,7 @@ export function StationMessageSettings({
   const { toast } = useToast();
   // Template writes are company-wide: the API answers 404 to a site-restricted user.
   const canWriteTemplates = useHasCompanyWidePermission('settings.integrations:write');
+  const canWriteSystem = useHasCompanyWidePermission('settings.system:write');
 
   // Settings keys
   const loaded = useMemo(() => stationMessageValuesFrom(settings), [settings]);
@@ -600,7 +601,7 @@ export function StationMessageSettings({
               />
             </FormField>
 
-            <SaveButton isPending={settingsMutation.isPending} />
+            <SaveButton access={canWriteSystem} isPending={settingsMutation.isPending} />
           </form>
         </CardContent>
       </Card>
@@ -689,6 +690,7 @@ export function StationMessageSettings({
               {canWriteTemplates && (
                 <div className="flex justify-end flex-wrap items-center gap-3">
                   <SaveButton
+                    access={canWriteTemplates}
                     isPending={saveMutation.isPending}
                     type="button"
                     disabled={bodyDraft === originalBody}
@@ -705,6 +707,7 @@ export function StationMessageSettings({
                     }}
                   />
                   <ResetButton
+                    access={canWriteTemplates}
                     label={t('messages.resetToDefault')}
                     onClick={() => {
                       setResetOpen(true);

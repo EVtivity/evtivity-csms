@@ -781,6 +781,22 @@
         "received": "收款日期",
         "payer": "付款人",
         "unassigned": "未分配"
+      },
+      "sessionRevenue": {
+        "revenue": "收入（含稅）",
+        "revenueInfo": "該期間充電工作階段和預約費用的收入，扣除退款，含稅。",
+        "revenuePerSession": "每次收入",
+        "revenuePerSessionInfo": "該期間每個已完成充電工作階段的平均收入，含稅。",
+        "transactions": "交易",
+        "transactionsInfo": "該期間已計費的充電工作階段和預約費用收費。",
+        "netRevenue": "收入（未稅）",
+        "netRevenueInfo": "該期間的未稅收入。每個工作階段的收費金額按其費率的稅率拆分。",
+        "tax": "已收稅額",
+        "taxInfo": "該期間收入中包含的稅款。稅款應繳納給稅務機關，不屬於利潤。",
+        "electricityCost": "電費",
+        "electricityCostInfo": "該期間開始的工作階段的批發電費，按已設定的充電站費率計算。",
+        "profit": "利潤",
+        "profitInfo": "該期間未稅收入減去其電費。沒有電費的工作階段，以及發票付清前未付款的記帳工作階段，不計算在內。"
       }
     }
   },
@@ -1223,7 +1239,8 @@
     "picker": {
       "noSitesPicked": "尚未新增充電站。請在下方搜尋充電站並新增。",
       "removeSite": "移除 {{name}}"
-    }
+    },
+    "freeVendPlatformFeeAllSites": "此充電站收取平台費，只有可存取所有充電站的使用者才能在此開啟免費充電。"
   },
   "stations": {
     "title": "充電樁",
@@ -2623,6 +2640,7 @@
     "ssoLinkDescription": "只有在允許連結後，SSO 才會登入現有的密碼帳戶。之後第一次 SSO 登入會將帳戶綁定到其身分識別提供者使用者。",
     "ssoLinked": "已連結：此帳戶使用其身分識別提供者使用者登入。",
     "ssoLinkPending": "已允許：下一次 SSO 登入將連結此帳戶。",
+    "ssoLinkNotAllowed": "未允許：單一登入不能以此帳戶登入。",
     "ssoLinkAllow": "允許 SSO 登入",
     "ssoLinkWithdraw": "撤回",
     "ssoLinkProofHint": "請確認您的身分，以允許單一登入以此帳戶登入。",
@@ -2916,7 +2934,7 @@
     },
     "invoices": {
       "unbilledTitle": "未開立發票的工作階段",
-      "unbilledDescription": "記帳至此車隊、尚未開立發票且在月底前結束的工作階段。之後結束的工作階段計入下一張發票。",
+      "unbilledDescription": "記帳至此車隊、尚未列入任何發票的工作階段。",
       "period": "月份",
       "sessions": "工作階段",
       "energy": "電量",
@@ -2932,7 +2950,9 @@
         "zero_cost": "無費用",
         "uncosted": "無最終費用"
       },
-      "existingInvoice": "本月已有發票。請先開立貸項通知單再重新開立：",
+      "monthInvoiced": "{{month}} 已開立發票：<invoice>{{number}}</invoice>。下方列出的工作階段不在該發票中，將計入下一張發票。",
+      "monthNotInvoiced": "{{month}} 尚未開立發票。",
+      "nothingToInvoice": "{{month}} 沒有需要開立發票的內容。",
       "generate": "產生發票",
       "generateTitle": "產生車隊發票",
       "generateConfirm": "開立 {{period}} 金額為 {{total}} 的發票，並將 PDF 以電子郵件寄送給帳單聯絡人？已開立的發票只能以貸項通知單更正。",
@@ -3405,7 +3425,8 @@
     "deactivationReason": "停用原因",
     "fleet": "車隊",
     "noFleet": "無車隊",
-    "fleetHint": "擁有此 RFID 卡的車隊。沒有成員持有的卡記入車隊帳戶，也可以將卡交給車隊成員。"
+    "fleetHint": "擁有此 RFID 卡的車隊。沒有成員持有的卡記入車隊帳戶，也可以將卡交給車隊成員。",
+    "driverNeedsDriversWrite": "只有可以編輯駕駛員的使用者才能將 RFID 卡連結到駕駛員。"
   },
   "commands": {
     "advancedCommand": "高階命令",
@@ -3770,6 +3791,7 @@
     "webhookSigningSecretFailed": "簽章密鑰未變更。",
     "smtpSaveFailed": "SMTP 設定儲存失敗。",
     "smtpProofHint": "主機和連接埠決定 SMTP 密碼和每封郵件傳送到哪裡，因此變更它們需要重新確認。",
+    "smtpPasswordClearedOnMove": "變更主機或連接埠會刪除已儲存的密碼。請重新輸入密碼以繼續傳送電子郵件。",
     "twilio": "Twilio 簡訊",
     "twilioDescription": "設定 Twilio 以傳送簡訊通知。",
     "twilioAccountSid": "Account SID",
@@ -4376,8 +4398,8 @@
     "adyenWebhookNoEndpoints": "此商家帳戶中沒有此 URL 上的 EVtivity Webhook。",
     "adyenWebhookNotConfigured": "請先儲存 API 金鑰和商家帳戶，才能建立或列出 Webhook。",
     "adyenWebhookLoadFailed": "無法從 Adyen 讀取 Webhook。",
-    "secretStoredPlaceholder": "已儲存的值已隱藏",
-    "secretStoredHint": "已儲存一個值。檢視該值需要「Settings - System」讀取權限。將欄位留空可保留該值，輸入新值可取代它。",
+    "secretStoredPlaceholder": "已設定",
+    "secretStoredHint": "已儲存一個值。將欄位留空可保留該值，輸入新值可取代它。",
     "secretRemove": "移除已儲存的值",
     "secretRemovePending": "儲存時將移除已儲存的值。",
     "secretRemoveUndo": "保留",
@@ -4389,6 +4411,9 @@
     "aiApiKey": "API 金鑰",
     "aiBaseUrl": "基礎 URL（選填）",
     "aiBaseUrlHint": "留空則使用官方端點。必須是公開主機上的 https URL。",
+    "aiBaseUrlKeyCleared": "變更基礎 URL 會刪除此提供者已儲存的 API 金鑰，以及使用者為其儲存的個人金鑰。請在此表單中重新輸入金鑰，讓此提供者繼續運作。",
+    "aiBaseUrlPersonalKeysCleared": "變更基礎 URL 會刪除使用者為此提供者儲存的個人 API 金鑰。您在此輸入的金鑰會在新的基礎 URL 之後儲存。",
+    "aiBaseUrlProofHint": "基礎 URL 決定 API 金鑰傳送到哪裡，因此變更它需要重新確認。",
     "aiProvider": "供應商",
     "aiProviderNone": "未設定",
     "aiProviderNoKey": "此供應商尚未設定 API 金鑰。",
@@ -5268,7 +5293,7 @@
     "FLEET_BILLING_OLD_PODS_CONNECTED": "仍有舊版本的處理程序處於連線狀態。請完成升級後再變更車隊計費。",
     "FLEET_BILLING_VERSION_CHECK_STALE": "Worker 最近未執行版本檢查，無法確認升級。請檢查 Worker 是否正在執行，然後再變更車隊計費。",
     "FLEET_BILLING_CONTACT_REQUIRED": "自動開立發票和寄送發票電子郵件需要車隊至少有一個帳單聯絡人。",
-    "FLEET_INVOICE_PERIOD_EXISTS": "該車隊在此帳期已有發票。請先開立貸項通知單，再重新為該帳期開立發票。",
+    "FLEET_INVOICE_PERIOD_EXISTS": "本月已有發票。",
     "FLEET_INVOICE_NOTHING_TO_BILL": "該車隊在此帳期沒有可開立發票的未計費且有費用的工作階段。",
     "FLEET_HAS_OPEN_BILLING": "此車隊有記帳到其帳戶的工作階段，無法刪除。請改為關閉記帳計費。",
     "FLEET_HAS_RESERVATIONS": "此車隊有車隊預約，無法刪除。預約將作為歷史記錄保留。",
@@ -6043,7 +6068,6 @@
     "createVehicle": "建立車輛",
     "vehicleDetails": "車輛詳細資料",
     "confirmDeleteDesc": "此車輛將被永久刪除。",
-    "editVehicle": "編輯車輛",
     "deleteVehicle": "刪除車輛",
     "noVehicles": "尚無車輛",
     "make": "品牌",
@@ -7199,13 +7223,13 @@
     "saveFailed": "儲存範本失敗。",
     "resetSuccess": "範本已重設。",
     "enabled": "啟用充電樁訊息",
-    "enabledDesc": "向所有狀態下的 OCPP 2.1 充電樁推送顯示內容的主開關。",
+    "enabledDesc": "為 OCPP 2.x 充電樁在所有充電樁狀態下開啟顯示訊息。",
     "pricingFormat": "價格格式",
     "pricingFormatDesc": "可用範本中 pricingDisplay 變數使用的格式。",
     "refreshSeconds": "充電重新整理間隔 (秒)",
     "refreshSecondsDesc": "充電狀態訊息在工作階段期間的重新整理頻率。較低的值會增加 OCPP 流量。",
     "eventMessageTtlSeconds": "事件訊息 TTL（秒）",
-    "eventMessageTtlSecondsDesc": "事件驅動的一次性訊息（付款失敗、需要授權）在自動清除前在充電樁螢幕上停留的時間。用作 OCPP 2.1 的 endDateTime 以及 OCPP 1.6 的程序內後備清除。",
+    "eventMessageTtlSecondsDesc": "事件驅動的一次性訊息（付款失敗、需要授權）在自動清除前在充電樁螢幕上停留的時間。用作 OCPP 2.x 的 endDateTime 以及 OCPP 1.6 的程序內後備清除。",
     "brandLine": "品牌行",
     "brandLineDesc": "brandLine 變數使用的選用文字。為空時改用公司名稱。",
     "displayLanguage": "顯示語言",
@@ -9773,7 +9797,7 @@
     },
     "payments": {
       "title": "付款",
-      "subtitle": "所有付款：已記錄的付款、充電工作階段和預約的信用卡付款，以及退款。 支付了發票的信用卡付款也會顯示為付款方式為「支付服務商」的已記錄付款；依來源篩選可只查看其中一種。",
+      "subtitle": "所有付款和退款。依來源篩選可縮小清單範圍。",
       "search": "搜尋",
       "searchPlaceholder": "付款人或參考號",
       "recordPayment": "記錄付款",

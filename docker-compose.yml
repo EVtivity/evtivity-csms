@@ -298,6 +298,7 @@ services:
       # download firmware from on their private addresses.
       CSS_FILE_TRANSFER_ALLOWED_HOSTS: ${CSS_FILE_TRANSFER_ALLOWED_HOSTS:-ftp,sftp,file-receiver}
       CSS_SFTP_HOST_KEY_SHA256: ${CSS_SFTP_HOST_KEY_SHA256:-}
+      CSS_STATION_SIMS: ${CSS_STATION_SIMS:-{}}
     depends_on:
       ocpp:
         condition: service_healthy

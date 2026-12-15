@@ -437,7 +437,7 @@ describe('Station message template routes', () => {
       });
       expect(res.statusCode).toBe(200);
       expect(res.json().rendered).toBe(
-        'EVtivity\nCS-1234\n0,357\u00a0€/kWh + 0,0238\u00a0€/Min. + 0,119\u00a0€/Min. Standzeit\ninkl. 19 % MwSt.\nZum Starten einstecken',
+        'EVtivity\n0,357\u00a0€/kWh + 0,0238\u00a0€/Min. + 0,119\u00a0€/Min. Standzeit\ninkl. 19 % MwSt.\nZum Starten einstecken',
       );
     });
 
@@ -455,7 +455,7 @@ describe('Station message template routes', () => {
       });
       expect(res.statusCode).toBe(200);
       expect(res.json().rendered).toBe(
-        'EVtivity\nCS-1234\n€0.30/kWh + €0.02/min + €0.10/min idle\nexcl. 19% tax\nPlug in to start',
+        'EVtivity\n€0.30/kWh + €0.02/min + €0.10/min idle\nexcl. 19% tax\nPlug in to start',
       );
     });
 

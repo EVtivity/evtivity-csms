@@ -164,6 +164,7 @@ export function Tokens(): React.JSX.Element {
             </Button>
             {canWrite && (
               <ImportButton
+                access="tokens:write"
                 label={t('tokens.importCsv')}
                 pending={importMutation.isPending}
                 onClick={() => {
@@ -182,6 +183,7 @@ export function Tokens(): React.JSX.Element {
             />
             {canWrite && (
               <CreateButton
+                access="tokens:write"
                 label={t('tokens.addToken')}
                 onClick={() => {
                   void navigate('/tokens/new');

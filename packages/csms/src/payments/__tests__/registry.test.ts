@@ -3,6 +3,21 @@
 
 import { describe, it, expect, vi } from 'vitest';
 
+// The auth store the shared write buttons read resolves the theme with matchMedia on load.
+vi.hoisted(() => {
+  Object.defineProperty(window, 'matchMedia', {
+    writable: true,
+    value: (query: string) => ({
+      matches: false,
+      media: query,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+      addListener: () => undefined,
+      removeListener: () => undefined,
+    }),
+  });
+});
+
 vi.mock('@stripe/stripe-js/pure', () => ({ loadStripe: vi.fn(() => Promise.resolve(null)) }));
 vi.mock('@adyen/adyen-web', () => ({ AdyenCheckout: vi.fn(), Card: vi.fn() }));
 

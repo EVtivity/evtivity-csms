@@ -76,9 +76,12 @@ export function DriverDetail(): React.JSX.Element {
   // Invoices are company-wide: the API answers 404 to a site-restricted user.
   const hasAllSiteAccess = useHasAllSiteAccess();
   const canReadInvoices = useHasPermission('invoices:read') && hasAllSiteAccess;
-  // The RFID cards and the Authorize log of the driver need tokens:read, a new card tokens:write.
+  // The RFID cards and the Authorize log of the driver need tokens:read; a new card linked to
+  // the driver needs tokens:write and drivers:write.
   const canReadTokens = useHasPermission('tokens:read');
   const canWriteTokens = useHasPermission('tokens:write');
+  const canWriteDrivers = useHasPermission('drivers:write');
+  const canCreateDriverCard = canWriteTokens && canWriteDrivers;
   const canReadLegal = useHasPermission('legalDocuments:read');
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
@@ -206,9 +209,10 @@ export function DriverDetail(): React.JSX.Element {
             <TabPanel
               title={t('tokens.title')}
               actions={
-                canWriteTokens ? (
+                canCreateDriverCard ? (
                   <CreateButton
                     label={t('tokens.createToken')}
+                    access={['tokens:write', 'drivers:write']}
                     onClick={() => {
                       void navigate(`/drivers/${id ?? ''}/tokens/new`);
                     }}
@@ -242,6 +246,7 @@ export function DriverDetail(): React.JSX.Element {
             actions={
               <CreateButton
                 label={t('vehicles.createVehicle')}
+                access="drivers:write"
                 onClick={() => {
                   void navigate(`/drivers/${id ?? ''}/vehicles/new`);
                 }}

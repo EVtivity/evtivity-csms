@@ -419,7 +419,14 @@ export function AiPanel({ onClose }: AiPanelProps): React.JSX.Element {
             setView((v) => (v === 'history' ? 'chat' : 'history'));
           }}
         />
-        {canWrite && <AddIconButton title={t('ai.newChat')} disabled={busy} onClick={newChat} />}
+        {canWrite && (
+          <AddIconButton
+            access={canWrite}
+            title={t('ai.newChat')}
+            disabled={busy}
+            onClick={newChat}
+          />
+        )}
         <CloseIconButton
           title={t('common.close')}
           onClick={() => {

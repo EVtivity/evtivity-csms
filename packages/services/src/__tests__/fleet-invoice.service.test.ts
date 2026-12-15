@@ -831,7 +831,7 @@ describe('createMemberInvoice', () => {
     await expect(createMemberInvoice('flt_1', 'drv_a', '2026-09', now)).rejects.toMatchObject({
       code: 'FLEET_INVOICE_PERIOD_EXISTS',
       statusCode: 409,
-      message: expect.stringContaining('The driver already has invoice INV-202610-0001'),
+      message: 'The driver already has invoice INV-202610-0001 for this month',
     });
     const lookup = h.state.statements.find((s) => s.includes('FROM invoices WHERE fleet_id'));
     expect(lookup).toContain('AND driver_id = $2');

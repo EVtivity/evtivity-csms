@@ -14,7 +14,6 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
-import { PasswordInput } from '@/components/ui/password-input';
 import { Select } from '@/components/ui/select';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Collapsible } from '@/components/ui/collapsible';
@@ -57,11 +56,14 @@ import {
 } from '@/components/FactorProofField';
 import { useMfaStatus } from '@/components/profile/mfa-status';
 import { isEditedField, useLoadedValues } from '@/hooks/use-loaded-values';
+import { StoredSecretInput } from './StoredSecretInput';
+import { settingSecret } from './stored-secret';
 import { CheckboxField } from '@/components/ui/checkbox-field';
 import { SectionHeading } from '@/components/ui/section-heading';
 import { SavedMessage, StatusMessage } from '@/components/saved-message';
 import { FieldHint, SaveError } from '@/components/ui/field-error';
 import { FormField } from '@/components/ui/form-field';
+import { useHasCompanyWidePermission } from '@/lib/auth';
 
 /** The URL parameter of the provider tab inside Settings > Integrations & Features > Storage. */
 export const STORAGE_TAB_PARAM = 'storage';
@@ -343,8 +345,9 @@ function loadedValues(
   return {
     bucket: mine ? str('s3.bucket') : '',
     region: wasabiRegion ?? (mine && tab !== 'r2' ? str('s3.region') : ''),
-    accessKeyId: mine ? str('s3.accessKeyIdEnc') : '',
-    secretAccessKey: mine ? str('s3.secretAccessKeyEnc') : '',
+    // No GET returns a stored key (security case 759): the fields start empty.
+    accessKeyId: '',
+    secretAccessKey: '',
     endpoint: mine && tab === 'compatible' ? stored.endpoint : '',
     // Most MinIO setups need path-style requests, and a path-style Wasabi
     // bucket loads images from the service URL, so a new setup starts with it.
@@ -370,6 +373,7 @@ function StorageProviderForm({
   stored,
 }: StorageProviderFormProps): React.JSX.Element {
   const { t } = useTranslation();
+  const canWriteSystem = useHasCompanyWidePermission('settings.system:write');
   const queryClient = useQueryClient();
   const [values, setValues, takeLoad, base] = useLoadedValues(loadedValues(tab, settings, stored));
   const setBucket = field(setValues, 'bucket');
@@ -413,6 +417,16 @@ function StorageProviderForm({
     mutationFn: () => api.post('/v1/settings/s3/test', {}),
   });
 
+  // A stored key of this tab's provider, kept by an empty field unless the
+  // provider or endpoint changes (a stored key never follows a new destination).
+  const mine = stored.tab === tab;
+  const accessKeySecret = mine
+    ? settingSecret(settings, 's3.accessKeyIdEnc')
+    : { value: null, configured: false };
+  const secretKeySecret = mine
+    ? settingSecret(settings, 's3.secretAccessKeyEnc')
+    : { value: null, configured: false };
+  const keyKept = (configured: boolean): boolean => configured && !destinationChanged;
   const accountIdShown = values.accountId.trim() !== '';
   const accountIdValid = isR2AccountId(values.accountId);
   const missing =
@@ -420,13 +434,8 @@ function StorageProviderForm({
     ((tab === 'aws' || tab === 'wasabi') && values.region.trim() === '') ||
     (tab === 'r2' && !accountIdValid) ||
     (tab === 'compatible' && values.endpoint.trim() === '') ||
-    values.accessKeyId === '' ||
-    values.secretAccessKey === '';
-
-  const storedSecret =
-    stored.tab === tab &&
-    typeof settings?.['s3.secretAccessKeyEnc'] === 'string' &&
-    settings['s3.secretAccessKeyEnc'] !== '';
+    (values.accessKeyId === '' && !keyKept(accessKeySecret.configured)) ||
+    (values.secretAccessKey === '' && !keyKept(secretKeySecret.configured));
 
   const endpoint = storageEndpointOf(tab, values, stored);
   const imageOrigin =
@@ -446,7 +455,10 @@ function StorageProviderForm({
     const body = storageSaveBody(tab, values, base, stored, needsProof ? proof : null);
     saveMutation.mutate(body, {
       onSuccess: () => {
-        takeLoad(values);
+        // The reload never returns the keys: clear what was typed.
+        takeLoad({ ...values, accessKeyId: '', secretAccessKey: '' });
+        setAccessKeyId('');
+        setSecretAccessKey('');
       },
     });
   };
@@ -592,23 +604,27 @@ function StorageProviderForm({
         )}
 
         <FormField id={id('access-key')} label={t('settings.storage.accessKeyId')}>
-          <Input
+          <StoredSecretInput
             id={id('access-key')}
             value={values.accessKeyId}
-            onChange={(e) => {
-              setAccessKeyId(e.target.value);
-            }}
-            autoComplete="off"
+            onChange={setAccessKeyId}
+            secret={accessKeySecret}
+            removing={false}
+            onRemovingChange={() => undefined}
+            removable={false}
+            canWrite={canWriteSystem}
           />
         </FormField>
         <FormField id={id('secret-key')} label={t('settings.storage.secretAccessKey')}>
-          <PasswordInput
+          <StoredSecretInput
             id={id('secret-key')}
             value={values.secretAccessKey}
-            onChange={(e) => {
-              setSecretAccessKey(e.target.value);
-            }}
-            placeholder={storedSecret ? '********' : ''}
+            onChange={setSecretAccessKey}
+            secret={secretKeySecret}
+            removing={false}
+            onRemovingChange={() => undefined}
+            removable={false}
+            canWrite={canWriteSystem}
           />
         </FormField>
         <p className="text-xs text-muted-foreground sm:col-span-2">
@@ -683,6 +699,7 @@ function StorageProviderForm({
 
       <div className="flex flex-wrap justify-end gap-2">
         <SaveButton
+          access={canWriteSystem}
           isPending={saveMutation.isPending}
           type="button"
           disabled={missing}
@@ -693,6 +710,7 @@ function StorageProviderForm({
         />
         {isActive && (
           <SendButton
+            access={canWriteSystem}
             variant="outline"
             label={t('settings.storage.test')}
             onClick={() => {

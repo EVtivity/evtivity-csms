@@ -26,9 +26,11 @@ vi.mock('@/hooks/use-paginated-query', () => ({
     setSearch: vi.fn(),
   }),
 }));
-vi.mock('@/lib/auth', () => ({
-  useHasPermission: (permission: string) => perms.set.has(permission),
-}));
+vi.mock('@/lib/auth', async () => {
+  const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
+  const mocked = { useHasPermission: (permission: string) => perms.set.has(permission) };
+  return { ...mocked, useAuth: mockUseAuth(mocked) };
+});
 vi.mock('@/lib/timezone', () => ({ useUserTimezone: () => 'UTC' }));
 vi.mock('@/components/TokensTable', () => ({
   TokensTable: () => null,

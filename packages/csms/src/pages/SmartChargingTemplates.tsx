@@ -80,6 +80,7 @@ export function SmartChargingTemplates({
 
   const createBtn = (
     <CreateButton
+      access="smartCharging:write"
       label={t('smartCharging.createTemplate')}
       onClick={() => {
         void navigate('/smart-charging/new');

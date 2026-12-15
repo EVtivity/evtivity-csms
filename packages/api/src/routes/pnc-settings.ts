@@ -17,10 +17,7 @@ import {
   parseAllowedPrivateHosts,
   MAX_ALLOWED_PRIVATE_HOSTS,
 } from '@evtivity/lib';
-import {
-  readSettingsWithSecrets,
-  SECRET_SETTINGS_READ_PERMISSION,
-} from '../lib/settings-crypto.js';
+import { readSettingsWithSecretFlags } from '../lib/settings-crypto.js';
 import { PRIVATE_HUBJECT_URL_ERROR, validateHubjectUrl } from '../lib/hubject-url.js';
 import { zodSchema } from '../lib/zod-schema.js';
 import {
@@ -30,7 +27,7 @@ import {
   badRequestWith,
 } from '../lib/response-schemas.js';
 import { ERROR_CODES } from '../lib/error-codes.generated.js';
-import { authorize, requestHasPermission } from '../middleware/rbac.js';
+import { authorize } from '../middleware/rbac.js';
 import { getAuditActor } from '../lib/audit-actor.js';
 import { config as apiConfig } from '../lib/config.js';
 import { requireAllSiteAccess } from '../lib/site-access.js';
@@ -139,7 +136,7 @@ export function pncSettingsRoutes(app: FastifyInstance): void {
         tags: ['PnC'],
         summary: 'Get Plug and Charge settings',
         description:
-          'Returns the stored pnc.* settings. pnc.hubject.clientSecretEnc is decrypted only when the caller also holds settings.system:read (for an API key, when its scope includes it), otherwise null; pnc.hubject.clientSecretConfigured says whether it is stored.',
+          'Returns the stored pnc.* settings. The Hubject client secret is never returned: pnc.hubject.clientSecretEnc is null and pnc.hubject.clientSecretConfigured says whether it is stored.',
         operationId: 'getPncSettings',
         security: [{ bearerAuth: [] }],
         response: {
@@ -156,13 +153,9 @@ export function pncSettingsRoutes(app: FastifyInstance): void {
         .select()
         .from(settings)
         .where(inArray(settings.key, [...PNC_KEYS]));
-      // The Hubject client secret is returned decrypted only with
-      // settings.system:read (P12), else null; pnc.hubject.clientSecretConfigured
-      // says whether it is stored.
-      return readSettingsWithSecrets(
-        rows,
-        await requestHasPermission(request, SECRET_SETTINGS_READ_PERMISSION),
-      );
+      // The Hubject client secret is never returned (case 759): null, and
+      // pnc.hubject.clientSecretConfigured says whether it is stored.
+      return readSettingsWithSecretFlags(rows);
     },
   );
 

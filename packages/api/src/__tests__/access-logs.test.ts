@@ -91,6 +91,22 @@ vi.mock('../middleware/rbac.js', () => ({
         await reply.status(401).send({ error: 'Unauthorized' });
       }
     },
+  selfService:
+    () =>
+    async (
+      request: { jwtVerify: () => Promise<void>; user?: { isApiKey?: boolean } },
+      reply: { status: (code: number) => { send: (body: unknown) => Promise<void> } },
+    ) => {
+      try {
+        await request.jwtVerify();
+      } catch {
+        await reply.status(401).send({ error: 'Unauthorized', code: 'UNAUTHORIZED' });
+        return;
+      }
+      if (request.user?.isApiKey === true) {
+        await reply.status(403).send({ error: 'Session required', code: 'SESSION_REQUIRED' });
+      }
+    },
   invalidatePermissionCache: vi.fn(),
 }));
 
@@ -167,7 +183,7 @@ describe('Access log routes', () => {
         expect.objectContaining({
           action: 'login',
           category: 'action',
-          metadata: { category: 'auth', clientReported: true },
+          metadata: { category: 'auth', clientReported: true, bodyRedacted: true },
         }),
       );
     });
@@ -209,6 +225,67 @@ describe('Access log routes', () => {
     });
   });
 
+  describe('POST /v1/access-logs/me (own sign-in and sign-out)', () => {
+    it('returns 401 without token', async () => {
+      const response = await app.inject({
+        method: 'POST',
+        url: '/access-logs/me',
+        payload: { action: 'login' },
+      });
+      expect(response.statusCode).toBe(401);
+    });
+
+    it.each(['login', 'logout'])(
+      'stores %s under the session user, client-reported',
+      async (action) => {
+        vi.mocked(db.insert).mockClear();
+        const response = await app.inject({
+          method: 'POST',
+          url: '/access-logs/me',
+          headers: { authorization: `Bearer ${operatorToken}` },
+          payload: { action },
+        });
+        expect(response.statusCode).toBe(201);
+        const chain = vi.mocked(db.insert).mock.results[0]?.value as { values: Mock };
+        expect(chain.values).toHaveBeenCalledWith(
+          expect.objectContaining({
+            userId: 'test-id',
+            action,
+            category: 'action',
+            metadata: { clientReported: true },
+          }),
+        );
+      },
+    );
+
+    it('refuses any other action without storing', async () => {
+      vi.mocked(db.insert).mockClear();
+      const response = await app.inject({
+        method: 'POST',
+        url: '/access-logs/me',
+        headers: { authorization: `Bearer ${operatorToken}` },
+        payload: { action: 'station.update' },
+      });
+      expect(response.statusCode).toBe(400);
+      expect(db.insert).not.toHaveBeenCalled();
+    });
+
+    it('never takes the actor or metadata from the body', async () => {
+      vi.mocked(db.insert).mockClear();
+      const response = await app.inject({
+        method: 'POST',
+        url: '/access-logs/me',
+        headers: { authorization: `Bearer ${operatorToken}` },
+        payload: { action: 'login', userId: 'usr_other', metadata: { forged: true } },
+      });
+      expect(response.statusCode).toBe(201);
+      const chain = vi.mocked(db.insert).mock.results[0]?.value as { values: Mock };
+      expect(chain.values).toHaveBeenCalledWith(
+        expect.objectContaining({ userId: 'test-id', metadata: { clientReported: true } }),
+      );
+    });
+  });
+
   describe('POST /v1/portal/access-logs (driver)', () => {
     it('returns 401 without token', async () => {
       const response = await app.inject({
@@ -242,7 +319,10 @@ describe('Access log routes', () => {
       expect(response.json()).toEqual({ success: true });
       const chain = vi.mocked(db.insert).mock.results[0]?.value as { values: Mock };
       expect(chain.values).toHaveBeenCalledWith(
-        expect.objectContaining({ category: 'portal', metadata: { clientReported: true } }),
+        expect.objectContaining({
+          category: 'portal',
+          metadata: { clientReported: true, bodyRedacted: true },
+        }),
       );
     });
   });

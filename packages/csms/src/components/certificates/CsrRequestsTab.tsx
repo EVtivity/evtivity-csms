@@ -29,6 +29,7 @@ import {
 import { Pagination } from '@/components/ui/pagination';
 import { usePaginatedQuery } from '@/hooks/use-paginated-query';
 import { api } from '@/lib/api';
+import { useHasPermission } from '@/lib/auth';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import { ListFilterBar } from '@/components/FilterBar';
 import { certificateStatusVariant } from '@/lib/status-variants';
@@ -55,6 +56,7 @@ export function CsrRequestsTab(): React.JSX.Element {
   const { t } = useTranslation();
   const timezone = useUserTimezone();
   const queryClient = useQueryClient();
+  const canWriteCertificates = useHasPermission('certificates:write');
 
   const [csrStatusFilter, setCsrStatusFilter] = useState('');
 
@@ -159,7 +161,7 @@ export function CsrRequestsTab(): React.JSX.Element {
                         <TableCell>{formatDateTime(csr.createdAt, timezone)}</TableCell>
                         <TableCell>{csr.providerReference ?? '-'}</TableCell>
                         <TableCell>
-                          {csr.status === 'pending' && (
+                          {canWriteCertificates && csr.status === 'pending' && (
                             <div className="flex gap-1">
                               <Button
                                 variant="outline"
@@ -220,17 +222,19 @@ export function CsrRequestsTab(): React.JSX.Element {
             </FormField>
           </div>
           <DialogFooter>
-            <Button
-              onClick={() => {
-                signCsrMutation.mutate({
-                  id: signCsrId,
-                  signedCertificateChain: signedChain,
-                });
-              }}
-              disabled={signCsrMutation.isPending || signedChain.trim() === ''}
-            >
-              {t('pnc.sign')}
-            </Button>
+            {canWriteCertificates && (
+              <Button
+                onClick={() => {
+                  signCsrMutation.mutate({
+                    id: signCsrId,
+                    signedCertificateChain: signedChain,
+                  });
+                }}
+                disabled={signCsrMutation.isPending || signedChain.trim() === ''}
+              >
+                {t('pnc.sign')}
+              </Button>
+            )}
           </DialogFooter>
         </DialogContent>
       </Dialog>

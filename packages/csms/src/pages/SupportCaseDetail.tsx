@@ -342,6 +342,7 @@ export function SupportCaseDetail(): React.JSX.Element {
                     {t('supportCases.linkedSessions')}
                   </span>
                   <AddIconButton
+                    access="support:write"
                     title={t('supportCases.addSession')}
                     onClick={() => {
                       setShowSessionSearch(true);
@@ -488,6 +489,7 @@ export function SupportCaseDetail(): React.JSX.Element {
                                 <div className="flex items-center justify-end gap-2">
                                   {canRefundSession(session.id) && currency != null && (
                                     <RefundButton
+                                      access={['support:write', 'payments:write']}
                                       label={`${t('supportCases.refundSession')} ${fmt(remaining)} ${currency}`}
                                       size="sm"
                                       onClick={() => {
@@ -497,6 +499,7 @@ export function SupportCaseDetail(): React.JSX.Element {
                                     />
                                   )}
                                   <RemoveIconButton
+                                    access="support:write"
                                     title={t('common.remove')}
                                     onClick={() => {
                                       setRemoveSessionId(session.id);

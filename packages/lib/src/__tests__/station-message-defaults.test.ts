@@ -78,7 +78,6 @@ describe('STATION_MESSAGE_DEFAULTS', () => {
 
       it('shows prices and the tax note on the available screen', () => {
         const body = defaults.available;
-        expect(body).toContain('{{stationOcppId}}');
         expect(body).toContain('{{pricingDisplay}}');
         expect(body).toContain('{{#if taxRatePercent}}');
         expect(body).toContain('{{#if pricesIncludeTax}}');
@@ -100,6 +99,14 @@ describe('STATION_MESSAGE_DEFAULTS', () => {
           expect(defaults[state].startsWith('{{brandLine}}\n')).toBe(true);
           expect(defaults[state]).not.toContain('{{companyName}}');
         }
+      });
+
+      it('leaves the station ID out of every default, with no blank line in its place', () => {
+        for (const state of EXPECTED_STATES) {
+          expect(defaults[state]).not.toContain('{{stationOcppId}}');
+          expect(defaults[state]).not.toContain('\n\n');
+        }
+        expect(defaults.available.startsWith('{{brandLine}}\n{{pricingDisplay}}\n')).toBe(true);
       });
 
       it('exposes live charging metrics in the charging template', () => {
@@ -145,13 +152,13 @@ describe('STATION_MESSAGE_DEFAULTS', () => {
     const render = Handlebars.compile(STATION_MESSAGE_DEFAULTS.en.available, { noEscape: true });
     const base = { brandLine: 'ACME', stationOcppId: 'CS-1', pricingDisplay: '$0.36/kWh' };
     expect(render({ ...base, taxRatePercent: '19', pricesIncludeTax: true })).toBe(
-      'ACME\nCS-1\n$0.36/kWh\nincl. 19% tax\nPlug in to start',
+      'ACME\n$0.36/kWh\nincl. 19% tax\nPlug in to start',
     );
     expect(render({ ...base, taxRatePercent: '8.25', pricesIncludeTax: false })).toBe(
-      'ACME\nCS-1\n$0.36/kWh\nexcl. 8.25% tax\nPlug in to start',
+      'ACME\n$0.36/kWh\nexcl. 8.25% tax\nPlug in to start',
     );
     expect(render({ ...base, taxRatePercent: '', pricesIncludeTax: false })).toBe(
-      'ACME\nCS-1\n$0.36/kWh\nPlug in to start',
+      'ACME\n$0.36/kWh\nPlug in to start',
     );
   });
 

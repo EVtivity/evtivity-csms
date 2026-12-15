@@ -22,6 +22,7 @@ const mocks = vi.hoisted(() => {
     readFileSync: vi.fn<(path: string, enc: string) => string>(),
     logWarn: vi.fn(),
     config,
+    simOverrides: new Map<string, { iccid: string; imsi?: string }>(),
   };
 });
 
@@ -34,6 +35,7 @@ vi.mock('node:fs', async (importOriginal) => {
 vi.mock('../lib/config.js', () => ({
   config: mocks.config,
   simulatorServerUrls: () => ['ws://localhost:7103', 'wss://tls.example:8443'],
+  stationSimOverride: (stationId: string) => mocks.simOverrides.get(stationId),
 }));
 vi.mock('../lib/logger.js', () => ({
   logger: { warn: mocks.logWarn, debug: vi.fn(), info: vi.fn(), error: vi.fn() },
@@ -65,6 +67,10 @@ interface Row {
   client_key?: string | null;
   ca_cert?: string | null;
   vendor_name?: string | null;
+  iccid?: string | null;
+  imsi?: string | null;
+  attached_iccid?: string | null;
+  attached_imsi?: string | null;
 }
 
 interface EvseRow {
@@ -182,6 +188,7 @@ let warnSpy: MockInstance<typeof console.warn>;
 
 beforeEach(() => {
   for (const k of Object.keys(mocks.config)) mocks.config[k] = undefined;
+  mocks.simOverrides.clear();
   mocks.isTlsReachable.mockReset();
   mocks.readFileSync.mockReset();
   mocks.readFileSync.mockImplementation((path: string, enc: string) =>
@@ -976,6 +983,73 @@ describe('SimulatorManager station sync', () => {
     await first;
     await sync(manager);
     expect(queries()).toBe(4);
+  });
+});
+
+describe('SimulatorManager station SIM', () => {
+  async function startedConfig(row: Row, identity?: Partial<Row>): Promise<StationConfig> {
+    const SimulatorManager = await loadManagerClass();
+    const sql = makeSql({
+      rows: [row],
+      evses: [],
+      ...(identity != null ? { identity: { [row.station_id]: identity } } : {}),
+    });
+    const created: StationConfig[] = [];
+    const factory = vi.fn((config: StationConfig) => {
+      created.push(config);
+      return makeSim(config) as unknown as StationSimulator;
+    });
+    await sync(new SimulatorManager(sql, undefined, factory));
+    expect(created).toHaveLength(1);
+    return created[0]!;
+  }
+
+  it('reports the ICCID and IMSI stored on the station', async () => {
+    const config = await startedConfig(
+      { id: 'pk1', station_id: 'CS-1' },
+      { iccid: '89014103211118510720', imsi: '310410123456789' },
+    );
+    expect(config.iccid).toBe('89014103211118510720');
+    expect(config.imsi).toBe('310410123456789');
+  });
+
+  it('reports the SIM of the open attachment over the stored ICCID', async () => {
+    const config = await startedConfig(
+      { id: 'pk1', station_id: 'CS-1' },
+      {
+        iccid: '89014103211118510720',
+        imsi: '310410123456789',
+        attached_iccid: '8988303000000000001',
+        attached_imsi: '262019876543210',
+      },
+    );
+    expect(config.iccid).toBe('8988303000000000001');
+    expect(config.imsi).toBe('262019876543210');
+  });
+
+  it('reports the CSS_STATION_SIMS entry over the CSMS records', async () => {
+    mocks.simOverrides.set('CS-1', { iccid: '8944500000000000009' });
+    const config = await startedConfig(
+      { id: 'pk1', station_id: 'CS-1' },
+      { iccid: '89014103211118510720', attached_iccid: '8988303000000000001' },
+    );
+    expect(config.iccid).toBe('8944500000000000009');
+    expect(config.imsi).toBeUndefined();
+  });
+
+  it('reports no SIM for a station without one', async () => {
+    const config = await startedConfig({ id: 'pk1', station_id: 'CS-1' }, {});
+    expect(config).not.toHaveProperty('iccid');
+    expect(config).not.toHaveProperty('imsi');
+  });
+
+  it('falls back to the cycle row ICCID when the identity read finds nothing', async () => {
+    const config = await startedConfig({
+      id: 'pk1',
+      station_id: 'CS-1',
+      iccid: '89014103211118510720',
+    });
+    expect(config.iccid).toBe('89014103211118510720');
   });
 });
 

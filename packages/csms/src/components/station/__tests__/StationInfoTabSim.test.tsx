@@ -125,7 +125,8 @@ describe('StationInfoTab ICCID and IMSI', () => {
   it('edits them only with stations:write', () => {
     perms.delete('stations:write');
     renderTab(true);
-    fireEvent.click(screen.getByRole('button', { name: /common.edit/ }));
+    expect(screen.queryByRole('button', { name: /common.edit/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /common.remove/ })).toBeNull();
     expect(screen.queryByLabelText('stations.iccid')).toBeNull();
   });
 

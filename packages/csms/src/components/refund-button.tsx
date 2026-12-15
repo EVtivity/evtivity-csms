@@ -3,8 +3,10 @@
 
 import { RotateCcw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { useWriteAllowed, type WriteAccess } from '@/lib/write-access';
 
 interface RefundButtonProps {
+  access: WriteAccess;
   /** Defaults to button, so the button never submits a form it sits in. */
   type?: 'button' | 'submit';
   label: string;
@@ -15,12 +17,15 @@ interface RefundButtonProps {
 }
 
 export function RefundButton({
+  access,
   label,
   onClick,
   disabled,
   size,
   type = 'button',
-}: RefundButtonProps): React.JSX.Element {
+}: RefundButtonProps): React.JSX.Element | null {
+  const allowed = useWriteAllowed(access);
+  if (!allowed) return null;
   return (
     <Button
       type={type}

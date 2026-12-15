@@ -7,6 +7,8 @@ import { Elements, CardElement, useStripe, useElements } from '@stripe/react-str
 import { CreateButton } from '@/components/create-button';
 import { CancelButton } from '@/components/cancel-button';
 import { getErrorMessage } from '@/lib/error-message';
+import { useHasPermission } from '@/lib/auth';
+import { useRoleCeilingAllows } from '@/lib/permission-ceiling';
 import type { CardSetupProps } from '../types';
 import { cardElementOptions, getStripe, stringField } from './load';
 import { FieldError } from '@/components/ui/field-error';
@@ -21,6 +23,9 @@ function CardSetupForm({
 }): React.JSX.Element {
   const { t } = useTranslation();
   const stripe = useStripe();
+  // authorizeDriverAccounts('payments:write'): the role ceiling must also reach drivers:write.
+  const canWritePayments = useHasPermission('payments:write');
+  const ceilingReachesDrivers = useRoleCeilingAllows('drivers:write');
   const elements = useElements();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -69,6 +74,7 @@ function CardSetupForm({
       {error != null && <FieldError>{error}</FieldError>}
       <div className="flex justify-end gap-2">
         <CreateButton
+          access={canWritePayments && ceilingReachesDrivers}
           type="submit"
           disabled={stripe == null || loading}
           label={t('payments.addCard')}

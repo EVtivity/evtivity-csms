@@ -33,8 +33,8 @@ export async function stationMessageChargingRefreshHandler(log: Logger): Promise
     .where(
       and(
         eq(chargingSessions.status, 'active'),
-        // An offline station would get the message queued, and a queued send
-        // records no push, so every tick would queue it again.
+        // An offline station cannot take the message (it is never queued);
+        // its next boot sends every slot again.
         eq(chargingStations.isOnline, true),
         sql`${chargingStations.ocppProtocol} LIKE 'ocpp2%'`,
       ),

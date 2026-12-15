@@ -24,14 +24,11 @@ import {
   PASSWORD_MIN_LENGTH_FLOOR,
   SESSION_LIFETIME_LIMITS,
 } from '@evtivity/lib';
-import {
-  readSettingsWithSecrets,
-  SECRET_SETTINGS_READ_PERMISSION,
-} from '../lib/settings-crypto.js';
+import { readSettingsWithSecretFlags } from '../lib/settings-crypto.js';
 import { zodSchema } from '../lib/zod-schema.js';
 import { successResponse, itemResponse, errorWith } from '../lib/response-schemas.js';
 import { ERROR_CODES } from '../lib/error-codes.generated.js';
-import { authorize, requestHasPermission } from '../middleware/rbac.js';
+import { authorize } from '../middleware/rbac.js';
 import { getAuditActor } from '../lib/audit-actor.js';
 import { config as apiConfig } from '../lib/config.js';
 import { getPubSub } from '@evtivity/lib/pubsub-instance';
@@ -370,12 +367,10 @@ export function securitySettingsRoutes(app: FastifyInstance): void {
         db.select().from(settings).where(like(settings.key, 'security.%')),
         db.select({ name: roles.name }).from(roles).orderBy(asc(roles.name)),
       ]);
-      // The reCAPTCHA secret is returned decrypted only with
-      // settings.system:read (P12), else null;
+      // The reCAPTCHA secret is never returned (case 759): null, and
       // security.recaptcha.secretKeyConfigured says whether it is stored.
-      const result = readSettingsWithSecrets(
+      const result = readSettingsWithSecretFlags(
         rows.filter((row) => SECURITY_KEYS.includes(row.key)),
-        await requestHasPermission(request, SECRET_SETTINGS_READ_PERMISSION),
       );
       return {
         ...result,

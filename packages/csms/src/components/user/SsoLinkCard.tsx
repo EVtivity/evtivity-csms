@@ -21,8 +21,11 @@ export interface SsoLinkCardProps {
   linked: boolean;
   /** SSO may link the account at its next sign-in. */
   allowed: boolean;
-  /** Allows the link with the fresh proof of the signed-in account. */
-  allow: (proof: FactorProof | undefined) => Promise<unknown>;
+  /**
+   * Allows the link with the fresh proof of the signed-in account; omitted shows
+   * the link state read-only (a viewer without users:write).
+   */
+  allow?: (proof: FactorProof | undefined) => Promise<unknown>;
   /** Withdraws an allowed link (admins only); omitted hides the button. */
   withdraw?: () => Promise<unknown>;
   /** Removes a binding with the fresh proof (admins only); omitted hides the button. */
@@ -56,7 +59,11 @@ export function SsoLinkCard({
 
   const allowMutation = useMutation({
     mutationFn: (sent: FactorProof | undefined) =>
-      asking === 'unlink' && unlink != null ? unlink(sent) : allow(sent),
+      asking === 'unlink' && unlink != null
+        ? unlink(sent)
+        : allow != null
+          ? allow(sent)
+          : Promise.resolve(),
     onError: (err: unknown) => {
       setProofFailure(proofRejection(err));
     },
@@ -148,7 +155,7 @@ export function SsoLinkCard({
             </Button>
           )}
         </div>
-      ) : (
+      ) : allow != null ? (
         <Button
           type="button"
           variant="outline"
@@ -158,6 +165,8 @@ export function SsoLinkCard({
         >
           {t('users.ssoLinkAllow')}
         </Button>
+      ) : (
+        <p className="text-sm">{t('users.ssoLinkNotAllowed')}</p>
       )}
       {(allowMutation.isError || withdrawMutation.isError) && (
         <SaveError error={allowMutation.error ?? withdrawMutation.error} />

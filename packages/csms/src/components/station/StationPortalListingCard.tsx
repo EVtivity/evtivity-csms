@@ -45,9 +45,13 @@ export function StationPortalListingCard({
         label={t('stations.portalListing.label')}
         description={t('stations.portalListing.help')}
         checked={portalListed}
-        onCheckedChange={() => {
-          mutation.mutate(!portalListed);
-        }}
+        onCheckedChange={
+          canWrite
+            ? () => {
+                mutation.mutate(!portalListed);
+              }
+            : undefined
+        }
         disabled={!canWrite || mutation.isPending}
       />
       {mutation.isError && <SaveError error={mutation.error} className="mt-2" />}

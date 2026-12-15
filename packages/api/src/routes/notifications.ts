@@ -606,12 +606,27 @@ const templateUpsertBody = z.object({
   bodyHtml: z.string().nullable().optional(),
 });
 
+// The longest subject and body a stored template returns: a preview, open to
+// readers, renders nothing longer.
+const TEMPLATE_SUBJECT_MAX = 500;
+const TEMPLATE_BODY_MAX = 50000;
+
 const templatePreviewBody = z.object({
-  eventType: z.string().describe('Event type identifier'),
-  channel: z.string().describe('Notification delivery channel'),
-  language: z.string().describe('ISO language code'),
-  subject: z.string().nullable().optional(),
-  bodyHtml: z.string().nullable().optional(),
+  eventType: z.string().max(255).describe('Event type identifier'),
+  channel: z.string().max(20).describe('Notification delivery channel'),
+  language: z.string().max(10).describe('ISO language code'),
+  subject: z
+    .string()
+    .max(TEMPLATE_SUBJECT_MAX)
+    .nullable()
+    .optional()
+    .describe(`Subject to render, at most ${String(TEMPLATE_SUBJECT_MAX)} characters`),
+  bodyHtml: z
+    .string()
+    .max(TEMPLATE_BODY_MAX)
+    .nullable()
+    .optional()
+    .describe(`Body to render, at most ${String(TEMPLATE_BODY_MAX)} characters`),
 });
 
 function getEncryptionKey(): string | null {
@@ -2194,10 +2209,13 @@ export function notificationRoutes(app: FastifyInstance): void {
   app.post(
     '/notification-templates/preview',
     {
-      onRequest: [authorize('notifications:write')],
+      // Renders sample data only: it stores and sends nothing, so a reader may preview.
+      onRequest: [authorize('notifications:read')],
       schema: {
         tags: ['Notifications'],
         summary: 'Preview a notification template with sample data',
+        description:
+          'Renders the subject and body with sample data. Stores and sends nothing. Needs notifications:read.',
         operationId: 'previewNotificationTemplate',
         security: [{ bearerAuth: [] }],
         body: zodSchema(templatePreviewBody),

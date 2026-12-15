@@ -71,6 +71,18 @@ vi.mock('../RecoveryCodesDisplay', () => ({
 import { ApiError } from '@/lib/api';
 import { ProfilePasskeys, passkeyTypeKey } from '../ProfilePasskeys';
 
+// The viewer holds the write permissions of the controls under test, at every site.
+vi.mock('@/lib/auth', async () => {
+  const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
+  const granted = new Set<string>([]);
+  const mocked = {
+    useHasPermission: (perm: string) => granted.has(perm),
+    useHasAllSiteAccess: () => true,
+    useHasCompanyWidePermission: (perm: string) => granted.has(perm),
+  };
+  return { ...mocked, useAuth: mockUseAuth(mocked) };
+});
+
 const SYNCED = {
   id: 1,
   name: 'Laptop',

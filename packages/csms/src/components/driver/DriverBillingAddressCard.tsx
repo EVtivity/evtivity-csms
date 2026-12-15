@@ -116,7 +116,7 @@ export function DriverBillingAddressCard({
       description={t('drivers.billingAddress.description')}
       actions={
         canWrite && !editing && address != null ? (
-          <EditButton label={t('common.edit')} onClick={startEdit} />
+          <EditButton access={canWrite} label={t('common.edit')} onClick={startEdit} />
         ) : undefined
       }
       bodyClassName="text-sm"
@@ -152,7 +152,7 @@ export function DriverBillingAddressCard({
                 setEditing(false);
               }}
             />
-            <SaveButton isPending={mutation.isPending} />
+            <SaveButton access={canWrite} isPending={mutation.isPending} />
           </div>
         </form>
       ) : (

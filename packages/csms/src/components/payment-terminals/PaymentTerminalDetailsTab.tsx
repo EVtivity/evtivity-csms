@@ -121,6 +121,7 @@ function TerminalInfoPanel({ terminal, timezone }: DetailsTabProps): React.JSX.E
           <div className="flex flex-wrap gap-2">
             {active ? (
               <DisableButton
+                access={canWrite}
                 label={statusLabel}
                 onClick={() => {
                   setStatusOpen(true);
@@ -128,6 +129,7 @@ function TerminalInfoPanel({ terminal, timezone }: DetailsTabProps): React.JSX.E
               />
             ) : (
               <EnableButton
+                access={canWrite}
                 label={statusLabel}
                 onClick={() => {
                   setStatusOpen(true);
@@ -135,6 +137,7 @@ function TerminalInfoPanel({ terminal, timezone }: DetailsTabProps): React.JSX.E
               />
             )}
             <RemoveButton
+              access={canWrite}
               label={t('paymentTerminals.detail.delete')}
               onClick={() => {
                 remove.reset();
@@ -289,6 +292,7 @@ function TerminalPairingPanel({
         canPair ? (
           <div className="flex flex-wrap gap-2">
             <AttachButton
+              access={canPair}
               variant={pairingLabel == null ? 'default' : 'outline'}
               label={
                 pairingLabel == null
@@ -307,6 +311,7 @@ function TerminalPairingPanel({
             />
             {pairingLabel != null && (
               <DetachButton
+                access={canPair}
                 label={t('paymentTerminals.pairing.unpair')}
                 onClick={() => {
                   setUnpairOpen(true);
@@ -502,7 +507,11 @@ function TerminalEditPanel({ terminal }: { terminal: PaymentTerminal }): React.J
         <div className="flex flex-wrap items-center justify-end gap-4">
           {save.isSuccess && !dirty && <SavedMessage />}
           {dirty && <p className="text-sm text-muted-foreground">{t('settings.unsavedChanges')}</p>}
-          <SaveButton isPending={save.isPending} disabled={save.isPending || !dirty} />
+          <SaveButton
+            access="paymentTerminals:write"
+            isPending={save.isPending}
+            disabled={save.isPending || !dirty}
+          />
         </div>
       </form>
     </TabPanel>

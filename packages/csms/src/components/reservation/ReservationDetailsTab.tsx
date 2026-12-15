@@ -40,6 +40,7 @@ import { DescriptionItem, DescriptionList } from '@/components/ui/description-li
 import { SaveError } from '@/components/ui/field-error';
 import { FormField } from '@/components/ui/form-field';
 import { CheckboxField } from '@/components/ui/checkbox-field';
+import { useHasPermission } from '@/lib/auth';
 
 function getStatusLabel(status: string, t: (key: string) => string): string {
   switch (status) {
@@ -122,6 +123,7 @@ export function ReservationDetailsTab({
   timezone,
 }: ReservationDetailsTabProps): React.JSX.Element {
   const { t } = useTranslation();
+  const canWriteReservations = useHasPermission('reservations:write');
   const typeLabel = useConnectorTypeLabel();
   const queryClient = useQueryClient();
   const { toast } = useToast();
@@ -335,9 +337,15 @@ export function ReservationDetailsTab({
       <TabPanel
         title={t('reservations.detailsTab')}
         actions={
-          !editing && (reservation.status === 'active' || reservation.status === 'scheduled') ? (
+          canWriteReservations &&
+          !editing &&
+          (reservation.status === 'active' || reservation.status === 'scheduled') ? (
             <div className="flex flex-wrap gap-2 *:grow sm:*:grow-0">
-              <EditButton label={t('common.edit')} onClick={startEdit} />
+              <EditButton
+                access="reservations:write"
+                label={t('common.edit')}
+                onClick={startEdit}
+              />
               <Button
                 variant="outline"
                 className="gap-1.5"
@@ -418,7 +426,7 @@ export function ReservationDetailsTab({
                   setEditSubmitted(false);
                 }}
               />
-              <SaveButton isPending={editMutation.isPending} />
+              <SaveButton access="reservations:write" isPending={editMutation.isPending} />
             </div>
           </form>
         ) : (
@@ -632,27 +640,29 @@ export function ReservationDetailsTab({
                 setReassignOpen(false);
               }}
             />
-            <Button
-              className="relative"
-              onClick={() => {
-                if (reassignStation == null) return;
-                const body: { newStationOcppId: string; newEvseId?: number } = {
-                  newStationOcppId: reassignStation.stationId,
-                };
-                const selectedOpt = reassignConnectorOptions.find(
-                  (o) => o.key === reassignConnectorKey,
-                );
-                if (selectedOpt != null) {
-                  body.newEvseId = selectedOpt.evseId;
-                }
-                reassignMutation.mutate(body);
-              }}
-              disabled={reassignMutation.isPending || reassignStation == null}
-            >
-              <ButtonPendingLabel pending={reassignMutation.isPending}>
-                {t('common.confirm')}
-              </ButtonPendingLabel>
-            </Button>
+            {canWriteReservations && (
+              <Button
+                className="relative"
+                onClick={() => {
+                  if (reassignStation == null) return;
+                  const body: { newStationOcppId: string; newEvseId?: number } = {
+                    newStationOcppId: reassignStation.stationId,
+                  };
+                  const selectedOpt = reassignConnectorOptions.find(
+                    (o) => o.key === reassignConnectorKey,
+                  );
+                  if (selectedOpt != null) {
+                    body.newEvseId = selectedOpt.evseId;
+                  }
+                  reassignMutation.mutate(body);
+                }}
+                disabled={reassignMutation.isPending || reassignStation == null}
+              >
+                <ButtonPendingLabel pending={reassignMutation.isPending}>
+                  {t('common.confirm')}
+                </ButtonPendingLabel>
+              </Button>
+            )}
           </DialogFooter>
         </DialogContent>
       </Dialog>

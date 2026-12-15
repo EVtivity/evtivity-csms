@@ -479,6 +479,7 @@ export function InvoiceDetail(): React.JSX.Element {
               <EmailButton
                 size="header"
                 label={t('invoices.resend')}
+                access="invoices:write"
                 onClick={() => {
                   setResendOpen(true);
                 }}
@@ -488,18 +489,25 @@ export function InvoiceDetail(): React.JSX.Element {
               <RecordPaymentButton
                 size="header"
                 label={t('invoices.recordPayment')}
+                access="payments:write"
                 onClick={() => {
                   setRecordOpen(true);
                 }}
               />
             )}
             {canMarkPaid && (
-              <MarkPaidButton size="header" label={t('invoices.markPaid')} onClick={openMarkPaid} />
+              <MarkPaidButton
+                size="header"
+                label={t('invoices.markPaid')}
+                access={['invoices:read', 'payments:write']}
+                onClick={openMarkPaid}
+              />
             )}
             {canCredit && (
               <CreditNoteButton
                 size="header"
                 label={t('invoices.issueCreditNote')}
+                access={['invoices:read', 'creditNotes:write']}
                 onClick={openCredit}
               />
             )}
@@ -507,6 +515,7 @@ export function InvoiceDetail(): React.JSX.Element {
               <VoidButton
                 size="header"
                 label={t('invoices.voidInvoice')}
+                access="invoices:write"
                 onClick={() => {
                   setVoidOpen(true);
                 }}

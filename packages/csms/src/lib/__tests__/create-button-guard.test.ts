@@ -7,7 +7,8 @@ import ts from 'typescript';
 /**
  * A create or add action has a `Plus` icon and is drawn by one shared
  * component in each app, `CreateButton` (`components/create-button.tsx`, the
- * CSMS and the portal copies are identical); `AddIconButton` draws the
+ * CSMS and the portal copies are identical but for the CSMS `access` check of
+ * `lib/write-access.ts`); `AddIconButton` draws the
  * icon-only form. One blue action per area (owner decision 2026-10-30): page,
  * card and tab create actions and create submits are blue (`variant` default),
  * a button that adds a row or entry inside a form is `variant="outline"`, so
@@ -263,6 +264,17 @@ function sourceOf(sources: Record<string, string>, file: string): string {
   return entry[1];
 }
 
+/** The CSMS copy without its write access check, which the portal (drivers, no permissions) has not. */
+function withoutWriteAccess(source: string): string {
+  return source
+    .replace("import { useWriteAllowed, type WriteAccess } from '@/lib/write-access';\n", '')
+    .replace('  access: WriteAccess;\n', '')
+    .replace('  access,\n', '')
+    .replace('  const allowed = useWriteAllowed(access);\n', '')
+    .replace('  if (!allowed) return null;\n', '')
+    .replace('React.JSX.Element | null {', 'React.JSX.Element {');
+}
+
 describe('create and add buttons', () => {
   it('draws every CSMS create or add button with the shared component', () => {
     expect(scan(CSMS_SOURCES)).toEqual([]);
@@ -279,7 +291,8 @@ describe('create and add buttons', () => {
 
   it('keeps the CSMS and portal CreateButton identical, blue by default, outline only, with a Plus icon', () => {
     const csms = sourceOf(CSMS_SOURCES, 'components/create-button.tsx');
-    expect(sourceOf(PORTAL_SOURCES, 'components/create-button.tsx')).toBe(csms);
+    expect(csms).toMatch(/^ {2}access: WriteAccess;$/m);
+    expect(sourceOf(PORTAL_SOURCES, 'components/create-button.tsx')).toBe(withoutWriteAccess(csms));
     expect(csms).toMatch(/variant\?: 'default' \| 'outline';/);
     expect(csms).toMatch(/variant = 'default',/);
     expect(csms).toMatch(/<Plus\b/);

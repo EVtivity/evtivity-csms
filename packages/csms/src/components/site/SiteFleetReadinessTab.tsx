@@ -160,6 +160,7 @@ export function SiteFleetReadinessTab({
         actions={
           planning && canRecalculate ? (
             <RecalculateButton
+              access="loadManagement:write"
               label={t('sites.fleetReadiness.recalculate')}
               disabled={recalculate.isPending}
               onClick={() => {

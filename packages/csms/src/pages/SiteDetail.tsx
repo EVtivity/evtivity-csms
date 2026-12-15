@@ -134,6 +134,7 @@ export function SiteDetail(): React.JSX.Element {
   // every site and sites:write who edit the budget and the insights switch.
   const canReadAiUsage = useHasPermission('aiUsage:read');
   const canWriteSites = useHasPermission('sites:write');
+  const canWriteAiSettings = useHasPermission('settings.ai:write');
   const canWriteStations = useHasPermission('stations:write');
   const canReadLoadManagement = useHasPermission('loadManagement:read');
   const allSites = useHasAllSiteAccess();
@@ -142,7 +143,9 @@ export function SiteDetail(): React.JSX.Element {
   } = useFeatureFlags();
   // AI Usage: the usage card with the site switch and budget. AI Insights: the site's insights.
   const showSiteInsights = useHasPermission('aiInsights:read') && aiInsightsEnabled;
-  const showAiTab = canReadAiUsage || (allSites && canWriteSites);
+  // The budget field needs settings.ai:write too (SiteAiCard): without it and without
+  // aiUsage:read the card has nothing to show.
+  const showAiTab = canReadAiUsage || (allSites && canWriteSites && canWriteAiSettings);
   // A ?tab=ai link opened by someone without the tab shows Details.
   const shownTab =
     (activeTab === 'ai' && !showAiTab) || (activeTab === 'ai-insights' && !showSiteInsights)
@@ -337,6 +340,7 @@ export function SiteDetail(): React.JSX.Element {
             actions={
               canWriteStations ? (
                 <CreateButton
+                  access="stations:write"
                   label={t('stations.addStation')}
                   onClick={() => {
                     void navigate(`/stations/new?siteId=${id ?? ''}`);
@@ -463,9 +467,13 @@ export function SiteDetail(): React.JSX.Element {
                 label={t('sites.reservationsEnabled')}
                 description={t('sites.reservationsEnabledHelp')}
                 checked={site.reservationsEnabled}
-                onCheckedChange={() => {
-                  reservationToggleMutation.mutate(!site.reservationsEnabled);
-                }}
+                onCheckedChange={
+                  canWriteSites
+                    ? () => {
+                        reservationToggleMutation.mutate(!site.reservationsEnabled);
+                      }
+                    : undefined
+                }
                 disabled={!canWriteSites || reservationToggleMutation.isPending}
               />
               {reservationToggleMutation.isError && (

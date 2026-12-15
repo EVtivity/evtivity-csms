@@ -102,6 +102,7 @@ export function PaymentTerminalPaymentsTab({
                 </span>
                 {canVoid && (
                   <VoidButton
+                    access={canVoid}
                     label={t('paymentTerminals.payments.void')}
                     onClick={() => {
                       setVoidOpen(true);

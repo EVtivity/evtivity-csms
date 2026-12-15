@@ -164,6 +164,7 @@ export function LegalDocumentAddDialog({
               }}
             />
             <CreateButton
+              access="legalDocuments:write"
               type="submit"
               pending={mutation.isPending}
               label={t('legalDocuments.documents.add')}

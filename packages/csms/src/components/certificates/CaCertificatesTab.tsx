@@ -141,6 +141,7 @@ export function CaCertificatesTab(): React.JSX.Element {
                       }}
                     />
                     <UploadButton
+                      access={canManageTrustStore}
                       variant="default"
                       label={t('pnc.uploadCaCert')}
                       onClick={() => {
@@ -248,6 +249,7 @@ export function CaCertificatesTab(): React.JSX.Element {
                         <TableCell>
                           {canManageTrustStore && (
                             <RemoveIconButton
+                              access={canManageTrustStore}
                               title={t('common.delete')}
                               onClick={() => {
                                 deleteCaMutation.mutate(cert.id);
@@ -302,17 +304,19 @@ export function CaCertificatesTab(): React.JSX.Element {
             </FormField>
           </div>
           <DialogFooter>
-            <Button
-              onClick={() => {
-                uploadMutation.mutate({
-                  certificate: uploadPem,
-                  certificateType: uploadCertType,
-                });
-              }}
-              disabled={uploadMutation.isPending || uploadPem.trim() === ''}
-            >
-              {t('pnc.uploadCaCert')}
-            </Button>
+            {canManageTrustStore && (
+              <Button
+                onClick={() => {
+                  uploadMutation.mutate({
+                    certificate: uploadPem,
+                    certificateType: uploadCertType,
+                  });
+                }}
+                disabled={uploadMutation.isPending || uploadPem.trim() === ''}
+              >
+                {t('pnc.uploadCaCert')}
+              </Button>
+            )}
           </DialogFooter>
         </DialogContent>
       </Dialog>

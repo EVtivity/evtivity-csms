@@ -15,6 +15,7 @@ import { ConfirmToggle } from '@/components/ui/confirm-toggle';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { api } from '@/lib/api';
 import { useHasAllSiteAccess, useHasPermission } from '@/lib/auth';
+import { useRoleCeilingAllows } from '@/lib/permission-ceiling';
 import { useCompanyCurrency } from '@/hooks/use-company-currency';
 import {
   centsToMajorInput,
@@ -44,8 +45,8 @@ import { SaveError } from '@/components/ui/field-error';
 import { FormField } from '@/components/ui/form-field';
 
 /**
- * `GET /v1/settings/stripe`: secrets are returned decrypted only to users who
- * also hold `settings.system:read`; everyone gets the `*Configured` flags.
+ * `GET /v1/settings/stripe`: secrets are never returned (null, security case
+ * 759); the `*Configured` flags say whether each is stored.
  */
 interface StripeSettings {
   publishableKey: string | null;
@@ -120,6 +121,10 @@ export function PaymentSettings({ settings }: PaymentSettingsProps = {}): React.
   // Site payment configs need payments:write. The provider settings (Stripe,
   // Adyen, provider selection) need settings.payment:write, as their routes do.
   const canWrite = useHasPermission('payments:write');
+  // Site payment configs use authorizeSiteSettings('payments:write'): the role
+  // ceiling must also reach sites:write.
+  const ceilingReachesSites = useRoleCeilingAllows('sites:write');
+  const canWriteSiteConfig = canWrite && ceilingReachesSites;
   const canWriteProvider = useHasPermission('settings.payment:write');
   // The prepaid and invoice settings are generic settings (settings.system:*).
   const canReadSystemSettings = useHasPermission('settings.system:read');
@@ -545,6 +550,7 @@ export function PaymentSettings({ settings }: PaymentSettingsProps = {}): React.
                       </p>
                     )}
                     <SaveButton
+                      access={canWriteProvider}
                       isPending={stripeSaveMutation.isPending}
                       disabled={!stripeHasUnsavedChanges || stripeSaveMutation.isPending}
                     />
@@ -617,15 +623,19 @@ export function PaymentSettings({ settings }: PaymentSettingsProps = {}): React.
                       trailing: (
                         <ConfirmToggle
                           checked={paymentConfigMap.get(site.id)?.isEnabled ?? false}
-                          disabled={!canWrite}
+                          disabled={!canWriteSiteConfig}
                           aria-label={t('settings.sitePaymentsEnabled', { site: site.name })}
                           label={t('settings.sitePaymentsEnabled', { site: site.name })}
-                          onCheckedChange={(checked) => {
-                            sitePaymentToggleMutation.mutate({
-                              siteId: site.id,
-                              isEnabled: checked,
-                            });
-                          }}
+                          onCheckedChange={
+                            canWriteSiteConfig
+                              ? (checked) => {
+                                  sitePaymentToggleMutation.mutate({
+                                    siteId: site.id,
+                                    isEnabled: checked,
+                                  });
+                                }
+                              : undefined
+                          }
                         />
                       ),
                     }))}
@@ -727,6 +737,7 @@ export function PaymentSettings({ settings }: PaymentSettingsProps = {}): React.
                       {canWrite && (
                         <div className="flex items-center gap-2">
                           <SaveButton
+                            access={canWriteSiteConfig}
                             isPending={sitePaymentSaveMutation.isPending}
                             disabled={!siteHasUnsavedChanges || sitePaymentSaveMutation.isPending}
                           />

@@ -65,6 +65,7 @@ export function RoamingTariffs(): React.JSX.Element {
       () =>
         canWrite ? (
           <CreateButton
+            access="roaming:write"
             label={t('roaming.tariffs.addMapping')}
             onClick={() => {
               void navigate('/roaming/tariffs/new');

@@ -451,9 +451,10 @@ function ScheduleForm({
       <DialogFooter>
         <CancelButton onClick={onDone} />
         {editing ? (
-          <SaveButton isPending={mutation.isPending} />
+          <SaveButton access="fleets:write" isPending={mutation.isPending} />
         ) : (
           <CreateButton
+            access="fleets:write"
             type="submit"
             label={t('fleets.departures.addSchedule')}
             disabled={mutation.isPending}

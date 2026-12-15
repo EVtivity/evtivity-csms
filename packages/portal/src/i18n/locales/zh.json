@@ -750,7 +750,7 @@
     "FLEET_BILLING_OLD_PODS_CONNECTED": "仍有旧版本的进程处于连接状态。请完成升级后再更改车队计费。",
     "FLEET_BILLING_VERSION_CHECK_STALE": "Worker 最近未运行版本检查，无法确认升级。请检查 Worker 是否正在运行，然后再更改车队计费。",
     "FLEET_BILLING_CONTACT_REQUIRED": "自动开具发票和发送发票邮件需要车队至少有一个账单联系人。",
-    "FLEET_INVOICE_PERIOD_EXISTS": "该车队在此账期已有发票。请先开具贷项通知单，再重新为该账期开票。",
+    "FLEET_INVOICE_PERIOD_EXISTS": "本月已有发票。",
     "FLEET_INVOICE_NOTHING_TO_BILL": "该车队在此账期没有可开票的未计费且有费用的会话。",
     "FLEET_HAS_OPEN_BILLING": "该车队有记账到其账户的会话，无法删除。请改为关闭记账计费。",
     "FLEET_HAS_RESERVATIONS": "该车队有车队预约，无法删除。预约将作为历史记录保留。",

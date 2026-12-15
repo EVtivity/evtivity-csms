@@ -71,6 +71,7 @@ export function FirmwareCampaigns({ embedded }: { embedded?: boolean } = {}): Re
   const createBtn = (
     <CreateButton
       label={t('common.create')}
+      access="settings.firmware:write"
       onClick={() => {
         void navigate('/firmware-campaigns/new');
       }}

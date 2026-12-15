@@ -103,10 +103,9 @@ export function UserDetailsTab({
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const ownUserId = useAuth((s) => s.user?.id);
-  // Everyone edits the own avatar; another user's needs users:write. An avatar
-  // grants no access, so it is a profile field like the name (no proof).
-  const isSelf = ownUserId === userId;
-  const canEditAvatar = useHasPermission('users:write') || isSelf;
+  // Another user's avatar needs users:write (the own one is edited on the Profile page, where
+  // UserDetail sends the own user). An avatar grants no access, so it takes no proof.
+  const canEditAvatar = useHasPermission('users:write');
 
   const [editing, setEditing] = useState(false);
   const [email, setEmail] = useState('');
@@ -255,7 +254,11 @@ export function UserDetailsTab({
   return (
     <TabPanel
       title={t('common.details')}
-      actions={!editing ? <EditButton label={t('common.edit')} onClick={startEdit} /> : undefined}
+      actions={
+        !editing ? (
+          <EditButton access={canEditAvatar} label={t('common.edit')} onClick={startEdit} />
+        ) : undefined
+      }
     >
       {editing ? (
         <form onSubmit={handleSave} noValidate className="grid gap-6">
@@ -263,7 +266,8 @@ export function UserDetailsTab({
             avatar={user.avatar}
             firstName={user.firstName}
             lastName={user.lastName}
-            {...(isSelf ? {} : { description: t('avatar.editDescriptionUser') })}
+            access="users:write"
+            description={t('avatar.editDescriptionUser')}
             {...(canEditAvatar ? { onSave: saveAvatar } : {})}
           />
           <FormField
@@ -391,7 +395,7 @@ export function UserDetailsTab({
                 setHasSubmittedEdit(false);
               }}
             />
-            <SaveButton isPending={updateMutation.isPending} />
+            <SaveButton access="users:write" isPending={updateMutation.isPending} />
           </div>
         </form>
       ) : (

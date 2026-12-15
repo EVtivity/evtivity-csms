@@ -11,7 +11,14 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
 vi.mock('@/lib/api', () => ({ api: { put } }));
-vi.mock('@/lib/auth', () => ({ useHasPermission: () => false }));
+vi.mock('@/lib/auth', async () => {
+  const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
+  const mocked = {
+    useHasPermission: () => false,
+    useHasCompanyWidePermission: () => true,
+  };
+  return { ...mocked, useAuth: mockUseAuth(mocked) };
+});
 
 import { InvoiceSettings } from '../InvoiceSettings';
 

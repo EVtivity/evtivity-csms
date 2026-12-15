@@ -66,6 +66,22 @@ describe('useTab', () => {
     expect(params.has('order')).toBe(false);
   });
 
+  it('drops the sort of a sub-tab table on a sub-tab change and keeps the main tab', () => {
+    const result = setup(
+      '/fleets/1?tab=billing&sub=unbilled&sort=driverTotal&order=desc',
+      'settings',
+      'sub',
+    );
+    act(() => {
+      result.current.setTab('invoices');
+    });
+    const params = new URLSearchParams(result.current.search);
+    expect(params.get('tab')).toBe('billing');
+    expect(params.get('sub')).toBe('invoices');
+    expect(params.has('sort')).toBe(false);
+    expect(params.has('order')).toBe(false);
+  });
+
   it('drops the list search of the previous tab on a tab change, and keeps it on the same tab', () => {
     const result = setup('/logs?tab=api&search=charge', 'csms');
     act(() => {

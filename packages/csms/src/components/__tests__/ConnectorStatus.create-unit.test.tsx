@@ -140,10 +140,10 @@ describe('Create EVSE unit field', () => {
     ]);
   });
 
-  it('hides the unit field without stations:write', () => {
+  it('hides Create EVSE, and so the unit field, without stations:write', () => {
     canWrite.value = false;
     renderTab(UNITS);
-    fireEvent.click(screen.getByRole('button', { name: 'stations.addEvse' }));
+    expect(screen.queryByRole('button', { name: 'stations.addEvse' })).toBeNull();
     expect(screen.queryByLabelText('stationUnits.unit')).toBeNull();
   });
 

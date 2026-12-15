@@ -472,6 +472,7 @@ export const AUDIT_COVERAGE: Readonly<Record<string, AuditCoverage>> = {
     service: 'api/src/services/mfa-factor.service.ts',
   },
   'POST /access-logs': { allow: 'is the access log itself' },
+  'POST /access-logs/me': { allow: 'is the access log itself' },
   'POST /ad-hoc-payments': {
     audited: 'station',
     service: 'services/src/ad-hoc-payment.service.ts',

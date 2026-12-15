@@ -97,6 +97,7 @@ export function TimeSlotEditor({
         titleClassName="text-base"
         actions={
           <CreateButton
+            access="local"
             label={t('smartCharging.addTimeSlot')}
             variant="outline"
             size="sm"
@@ -160,6 +161,7 @@ export function TimeSlotEditor({
                     </TableCell>
                     <TableCell>
                       <RemoveIconButton
+                        access="local"
                         title={t('common.delete')}
                         onClick={() => {
                           removePeriod(i);

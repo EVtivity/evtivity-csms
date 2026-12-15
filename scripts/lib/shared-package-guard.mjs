@@ -216,6 +216,17 @@ export function stagedManifest(source, version) {
   };
 }
 
+/**
+ * The files outside dist every published package carries at its root: the
+ * manifest, the README GitHub Packages shows on the package page, and the license.
+ */
+export const REQUIRED_PACKAGE_FILES = ['package.json', 'README.md', 'LICENSE.md'];
+
+/** The required root files missing from a packed file list (`npm pack --dry-run --json` paths). */
+export function missingPackageFiles(files) {
+  return REQUIRED_PACKAGE_FILES.filter((file) => !files.includes(file));
+}
+
 /** The npm dist-tag of a CSMS version: `latest` for a stable release, `beta` for `X.Y.Z-beta.N`. */
 export function publishTag(version) {
   const m = /^\d+\.\d+\.\d+(?:-(beta)\.\d+)?$/.exec(version);

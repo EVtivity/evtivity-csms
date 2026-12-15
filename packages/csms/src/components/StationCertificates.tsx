@@ -166,54 +166,56 @@ export function StationCertificates({ stationId }: StationCertificatesProps): Re
         )}
       </TabPanel>
 
-      <Dialog open={installOpen} onOpenChange={setInstallOpen}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>{t('pnc.installCertificate')}</DialogTitle>
-          </DialogHeader>
-          <div className="space-y-4">
-            <FormField id="install-cert-type" label={t('pnc.certificateType')}>
-              <Select
-                id="install-cert-type"
-                value={installCertType}
-                onChange={(e) => {
-                  setInstallCertType(e.target.value);
+      {canManage && (
+        <Dialog open={installOpen} onOpenChange={setInstallOpen}>
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>{t('pnc.installCertificate')}</DialogTitle>
+            </DialogHeader>
+            <div className="space-y-4">
+              <FormField id="install-cert-type" label={t('pnc.certificateType')}>
+                <Select
+                  id="install-cert-type"
+                  value={installCertType}
+                  onChange={(e) => {
+                    setInstallCertType(e.target.value);
+                  }}
+                >
+                  <option value="V2GRootCertificate">V2G Root Certificate</option>
+                  <option value="MORootCertificate">MO Root Certificate</option>
+                  <option value="CSMSRootCertificate">CSMS Root Certificate</option>
+                  <option value="ManufacturerRootCertificate">Manufacturer Root Certificate</option>
+                </Select>
+              </FormField>
+              <FormField id="install-pem" label="PEM">
+                <Textarea
+                  id="install-pem"
+                  className="h-48 font-mono"
+                  value={installPem}
+                  onChange={(e) => {
+                    setInstallPem(e.target.value);
+                  }}
+                  placeholder="-----BEGIN CERTIFICATE-----&#10;...&#10;-----END CERTIFICATE-----"
+                  spellCheck={false}
+                />
+              </FormField>
+            </div>
+            <DialogFooter>
+              <Button
+                onClick={() => {
+                  installMutation.mutate({
+                    certificateType: installCertType,
+                    certificate: installPem,
+                  });
                 }}
+                disabled={installMutation.isPending || installPem.trim() === ''}
               >
-                <option value="V2GRootCertificate">V2G Root Certificate</option>
-                <option value="MORootCertificate">MO Root Certificate</option>
-                <option value="CSMSRootCertificate">CSMS Root Certificate</option>
-                <option value="ManufacturerRootCertificate">Manufacturer Root Certificate</option>
-              </Select>
-            </FormField>
-            <FormField id="install-pem" label="PEM">
-              <Textarea
-                id="install-pem"
-                className="h-48 font-mono"
-                value={installPem}
-                onChange={(e) => {
-                  setInstallPem(e.target.value);
-                }}
-                placeholder="-----BEGIN CERTIFICATE-----&#10;...&#10;-----END CERTIFICATE-----"
-                spellCheck={false}
-              />
-            </FormField>
-          </div>
-          <DialogFooter>
-            <Button
-              onClick={() => {
-                installMutation.mutate({
-                  certificateType: installCertType,
-                  certificate: installPem,
-                });
-              }}
-              disabled={installMutation.isPending || installPem.trim() === ''}
-            >
-              {t('pnc.installCertificate')}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+                {t('pnc.installCertificate')}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      )}
     </>
   );
 }

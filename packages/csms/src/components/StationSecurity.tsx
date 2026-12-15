@@ -368,9 +368,10 @@ export function StationSecurity({
 
   const logsTotalPages = Math.max(1, Math.ceil((logsResponse?.total ?? 0) / logsLimit));
 
-  // A profile change sends SetNetworkProfile or ChangeConfiguration. Password
-  // changes and rotation stay on stations:write.
-  const canChangeProfile = useHasPermission(SECURITY_PROFILE_PERMISSION);
+  // A profile change (PATCH /v1/stations/:id) needs stations:write and the
+  // security profile permission. Password changes and rotation need stations:write.
+  const canWriteStations = useHasPermission('stations:write');
+  const canChangeProfile = useHasPermission(SECURITY_PROFILE_PERMISSION) && canWriteStations;
 
   return (
     <>
@@ -437,39 +438,42 @@ export function StationSecurity({
                     ))}
                 </Select>
               )}
-              {securityProfile >= 1 && securityProfile < 3 && pendingProfile == null && (
-                <>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => {
-                      if (!showPasswordForm) {
-                        setPassword('');
-                        setConfirmPassword('');
-                      }
-                      setShowPasswordForm(!showPasswordForm);
-                    }}
-                  >
-                    {t('stations.changePassword')}
-                  </Button>
-                  {hasPassword && (
+              {canWriteStations &&
+                securityProfile >= 1 &&
+                securityProfile < 3 &&
+                pendingProfile == null && (
+                  <>
                     <Button
                       variant="outline"
                       size="sm"
                       onClick={() => {
-                        if (showPasswordForm) {
-                          resetPasswordForm();
-                        } else {
-                          handleRotateCredentials();
+                        if (!showPasswordForm) {
+                          setPassword('');
+                          setConfirmPassword('');
                         }
+                        setShowPasswordForm(!showPasswordForm);
                       }}
                     >
-                      <RotateCcw className="h-4 w-4" />
-                      {t('stations.rotateCredentials')}
+                      {t('stations.changePassword')}
                     </Button>
-                  )}
-                </>
-              )}
+                    {hasPassword && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => {
+                          if (showPasswordForm) {
+                            resetPasswordForm();
+                          } else {
+                            handleRotateCredentials();
+                          }
+                        }}
+                      >
+                        <RotateCcw className="h-4 w-4" />
+                        {t('stations.rotateCredentials')}
+                      </Button>
+                    )}
+                  </>
+                )}
             </div>
             {securityProfile >= 1 && securityProfile < 3 && pendingProfile == null && (
               <p className="text-xs text-muted-foreground">{t('stations.rotateHelpText')}</p>
@@ -516,6 +520,7 @@ export function StationSecurity({
                 <div className="flex justify-end gap-2">
                   <CancelButton onClick={resetPendingProfile} />
                   <SaveButton
+                    access={['stations:write', SECURITY_PROFILE_PERMISSION]}
                     isPending={updateProfileMutation.isPending}
                     type="button"
                     onClick={() => {
@@ -543,6 +548,7 @@ export function StationSecurity({
                 <div className="flex justify-end gap-2">
                   <CancelButton onClick={resetPendingProfile} />
                   <SaveButton
+                    access={['stations:write', SECURITY_PROFILE_PERMISSION]}
                     isPending={updateProfileMutation.isPending}
                     type="button"
                     onClick={handleProfileSave}
@@ -586,6 +592,7 @@ export function StationSecurity({
                 <div className="flex justify-end gap-2">
                   <CancelButton onClick={resetPasswordForm} />
                   <SaveButton
+                    access="stations:write"
                     isPending={setPasswordMutation.isPending}
                     type="button"
                     onClick={() => {

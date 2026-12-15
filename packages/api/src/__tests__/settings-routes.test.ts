@@ -179,6 +179,7 @@ vi.mock('../lib/session-proof.js', () => ({
 }));
 
 vi.mock('../middleware/rbac.js', () => ({
+  requestHasPermission: vi.fn(() => Promise.resolve(true)),
   authorize:
     () =>
     async (
@@ -390,6 +391,61 @@ describe('Settings routes', () => {
     const body = JSON.parse(response.body);
     expect(body.key).toBe('twilio.fromNumber');
     expect(body.value).toBe('mail.example.com');
+  });
+
+  // Security case 759: no settings GET returns a stored secret, whatever the
+  // caller's permissions (this token holds every one).
+  it('GET /v1/settings returns a stored secret as null with a Configured flag', async () => {
+    setupDbResults([
+      { key: 'smtp.host', value: 'mail.example.com' },
+      { key: 'twilio.authTokenEnc', value: 'ciphertext-token' },
+      { key: 'ftp.passwordEnc', value: '' },
+    ]);
+    const response = await app.inject({
+      method: 'GET',
+      url: '/settings',
+      headers: { authorization: `Bearer ${token}` },
+    });
+    expect(response.statusCode).toBe(200);
+    const body = JSON.parse(response.body) as Record<string, unknown>;
+    expect(body['smtp.host']).toBe('mail.example.com');
+    expect(body['twilio.authTokenEnc']).toBeNull();
+    expect(body['twilio.authTokenConfigured']).toBe(true);
+    expect(body['ftp.passwordEnc']).toBeNull();
+    expect(body['ftp.passwordConfigured']).toBe(false);
+    expect(response.body).not.toContain('ciphertext-token');
+  });
+
+  it('GET /v1/settings/:key returns a stored secret as null with configured', async () => {
+    setupDbResults([{ key: 'twilio.authTokenEnc', value: 'ciphertext-token' }]);
+    const response = await app.inject({
+      method: 'GET',
+      url: '/settings/twilio.authTokenEnc',
+      headers: { authorization: `Bearer ${token}` },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(JSON.parse(response.body)).toEqual({
+      key: 'twilio.authTokenEnc',
+      value: null,
+      configured: true,
+    });
+  });
+
+  it('PUT /v1/settings/:key answers a secret write with configured, never the value', async () => {
+    setupDbResults([], [{ key: 'twilio.authTokenEnc', value: 'ciphertext-token' }]);
+    const response = await app.inject({
+      method: 'PUT',
+      url: '/settings/twilio.authTokenEnc',
+      headers: { authorization: `Bearer ${token}` },
+      payload: { value: 'plain-token' },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(JSON.parse(response.body)).toEqual({
+      key: 'twilio.authTokenEnc',
+      value: null,
+      configured: true,
+    });
+    expect(response.body).not.toContain('plain-token');
   });
 
   it('GET /v1/settings/:key returns 404 when not found', async () => {

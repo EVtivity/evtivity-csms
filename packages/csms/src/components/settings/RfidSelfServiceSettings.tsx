@@ -9,6 +9,7 @@ import { useToast } from '@/components/ui/toast';
 import { api } from '@/lib/api';
 import { getErrorMessage } from '@/lib/error-message';
 import { SettingToggleRow } from '@/components/ui/setting-toggle-row';
+import { useHasCompanyWidePermission } from '@/lib/auth';
 
 const KEY = 'portal.rfidSelfServiceEnabled';
 
@@ -24,6 +25,7 @@ interface Props {
 export function RfidSelfServiceSettings({ settings }: Props): React.JSX.Element {
   const { t } = useTranslation();
   const { toast } = useToast();
+  const canWriteSystem = useHasCompanyWidePermission('settings.system:write');
   const queryClient = useQueryClient();
   const [enabled, setEnabled] = useState(true);
 
@@ -54,11 +56,15 @@ export function RfidSelfServiceSettings({ settings }: Props): React.JSX.Element 
           description={t('settings.rfidSelfServiceEnabledDesc')}
           offDescription={t('settings.rfidSelfServiceOffEffect')}
           checked={enabled}
-          disabled={mutation.isPending}
-          onCheckedChange={(checked) => {
-            setEnabled(checked);
-            mutation.mutate(checked);
-          }}
+          disabled={!canWriteSystem || mutation.isPending}
+          onCheckedChange={
+            canWriteSystem
+              ? (checked) => {
+                  setEnabled(checked);
+                  mutation.mutate(checked);
+                }
+              : undefined
+          }
         />
       </CardContent>
     </Card>

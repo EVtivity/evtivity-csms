@@ -518,6 +518,7 @@ export function StationsTable({
               {hasActions && (
                 <TableCell className="text-right">
                   <RemoveIconButton
+                    access="fleets:write"
                     title={t('fleets.removeStation')}
                     onClick={(e) => {
                       e.stopPropagation();

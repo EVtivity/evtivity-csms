@@ -47,6 +47,7 @@ import { SavedMessage } from '@/components/saved-message';
 import { ChargerPlateColorFields, chargerPlateColorErrors } from './ChargerPlateColorFields';
 import { SaveError } from '@/components/ui/field-error';
 import { FormField } from '@/components/ui/form-field';
+import { useHasCompanyWidePermission } from '@/lib/auth';
 
 const CURRENCY_NAMES: Record<SupportedCurrency, string> = {
   USD: 'US Dollar',
@@ -161,6 +162,7 @@ export function CompanySettings({
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const { toast } = useToast();
+  const canWriteSystem = useHasCompanyWidePermission('settings.system:write');
   // Company settings also feed the public branding query (name, logo, currency).
   const invalidateSettings = async (): Promise<void> => {
     await Promise.all([
@@ -403,6 +405,7 @@ export function CompanySettings({
               )}
               <div className="flex flex-wrap items-center gap-2">
                 <UploadButton
+                  access={canWriteSystem}
                   label={t('settings.uploadLogo')}
                   onClick={() => {
                     logoInputRef.current?.click();
@@ -459,6 +462,7 @@ export function CompanySettings({
             )}
             <div className="flex flex-wrap items-center gap-2">
               <UploadButton
+                access={canWriteSystem}
                 label={t('settings.uploadSvg')}
                 onClick={() => {
                   fileInputRef.current?.click();
@@ -497,6 +501,7 @@ export function CompanySettings({
               )}
               <div className="flex flex-wrap items-center gap-2">
                 <UploadButton
+                  access={canWriteSystem}
                   label={t('settings.uploadFavicon')}
                   onClick={() => {
                     faviconInputRef.current?.click();
@@ -534,6 +539,7 @@ export function CompanySettings({
               )}
               <div className="flex flex-wrap items-center gap-2">
                 <UploadButton
+                  access={canWriteSystem}
                   label={t('settings.uploadOgImage')}
                   onClick={() => {
                     ogImageInputRef.current?.click();
@@ -875,7 +881,7 @@ export function CompanySettings({
             />
           </FormField>
 
-          <SaveButton isPending={companyMutation.isPending} />
+          <SaveButton access={canWriteSystem} isPending={companyMutation.isPending} />
           {companyMutation.isSuccess && <SavedMessage>{t('settings.companySaved')}</SavedMessage>}
           {companyMutation.isError && (
             <SaveError>

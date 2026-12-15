@@ -135,12 +135,26 @@ function isWrapper(file: string): boolean {
 
 const ALL = { ...CSMS_SOURCES, ...PORTAL_SOURCES };
 
+// Whole-app scans parse every file, which takes several seconds under the coverage run.
+const FULL_SCAN_TIMEOUT_MS = 30_000;
+
+// Each file is parsed once; both checks read the result.
+const parsed = new Map<string, string[]>();
+function problemsOf(file: string, source: string): string[] {
+  let problems = parsed.get(file);
+  if (problems == null) {
+    problems = iconOnlyButtons(file, source);
+    parsed.set(file, problems);
+  }
+  return problems;
+}
+
 function iconOffenders(): string[] {
   const found: string[] = [];
   for (const [path, source] of Object.entries(ALL)) {
     const file = relative(path);
     if (isShared(file) || isWrapper(file)) continue;
-    for (const problem of iconOnlyButtons(file, source)) {
+    for (const problem of problemsOf(file, source)) {
       const icon = problem.split(' ')[1] ?? '';
       if (ALLOWED[`${file} ${icon}`] == null) found.push(problem);
     }
@@ -155,9 +169,13 @@ describe('icon button guard', () => {
     expect(files.some((f) => f.startsWith('portal/'))).toBe(true);
   });
 
-  it('draws every icon-only action with the shared icon button', () => {
-    expect(iconOffenders()).toEqual([]);
-  });
+  it(
+    'draws every icon-only action with the shared icon button',
+    { timeout: FULL_SCAN_TIMEOUT_MS },
+    () => {
+      expect(iconOffenders()).toEqual([]);
+    },
+  );
 
   it('builds every named icon button on IconActionButton', () => {
     const wrappers = Object.entries(ALL).filter(([path]) => isWrapper(relative(path)));
@@ -193,12 +211,12 @@ describe('icon button guard', () => {
     ).toEqual([]);
   });
 
-  it('keeps each allowed entry in use', () => {
+  it('keeps each allowed entry in use', { timeout: FULL_SCAN_TIMEOUT_MS }, () => {
     for (const key of Object.keys(ALLOWED)) {
       const [file, icon] = key.split(' ');
       const entry = Object.entries(ALL).find(([path]) => relative(path) === file);
       expect(entry, `${file ?? ''} no longer exists`).toBeDefined();
-      const problems = iconOnlyButtons(file ?? '', entry?.[1] ?? '');
+      const problems = problemsOf(file ?? '', entry?.[1] ?? '');
       expect(
         problems.some((p) => p.includes(` ${icon ?? ''} `)),
         `${key} is no longer used`,

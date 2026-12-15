@@ -25,6 +25,9 @@ import { BillToButton } from '@/components/bill-to-button';
 import { useBillingRecipientMove } from './use-billing-recipient-move';
 import { Pagination } from '@/components/ui/pagination';
 import { useClientPage } from '@/hooks/use-client-page';
+import { useClientSort, type ClientSortAccessors } from '@/hooks/use-client-sort';
+import { useListSort } from '@/hooks/use-list-sort';
+import { SortableTableHead } from '@/components/ui/sortable-table-head';
 import { EmptyState } from '@/components/ui/content-state';
 
 /** A member row of GET /v1/fleets/:id/billing/unbilled (`members`). */
@@ -40,6 +43,22 @@ export interface FleetMemberPreview {
   hasEmail: boolean;
   hasAddress: boolean;
 }
+
+/** The sort keys of the member invoices table, sorted in the browser (distinct from the drivers table's). */
+export const FLEET_MEMBER_SORT_KEYS = [
+  'memberName',
+  'memberSessions',
+  'memberTotal',
+  'memberInvoice',
+] as const;
+type FleetMemberSortKey = (typeof FLEET_MEMBER_SORT_KEYS)[number];
+
+const MEMBER_SORT_VALUES: ClientSortAccessors<FleetMemberPreview, FleetMemberSortKey> = {
+  memberName: (row) => row.driverName,
+  memberSessions: (row) => row.sessionCount,
+  memberTotal: (row) => row.totalCents,
+  memberInvoice: (row) => row.existingInvoice?.invoiceNumber,
+};
 
 export interface FleetMemberInvoicesProps {
   fleetId: string;
@@ -130,7 +149,9 @@ export function FleetMemberInvoices({
   // Members with unbilled sessions that can go back on the fleet invoice.
   const movable = members.filter((m) => m.sessionCount > 0).map((m) => m.driverId);
   // The month's members page in the browser; Invoice All Members still covers every one.
-  const memberRows = useClientPage(members, period);
+  const memberSort = useListSort(FLEET_MEMBER_SORT_KEYS);
+  const sortedMembers = useClientSort(members, memberSort, MEMBER_SORT_VALUES);
+  const memberRows = useClientPage(sortedMembers.rows, `${period}|${sortedMembers.pageKey}`);
 
   return (
     <div className="space-y-3" data-testid="fleet-member-invoices">
@@ -142,6 +163,7 @@ export function FleetMemberInvoices({
         <div className="flex flex-wrap gap-2">
           {move.canMove && movable.length > 0 && (
             <BillToButton
+              access={move.canMove}
               recipient="fleet"
               label={t('billingRecipient.billAllToFleet')}
               onClick={() => {
@@ -169,10 +191,22 @@ export function FleetMemberInvoices({
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>{t('fleets.invoices.driver')}</TableHead>
-                <TableHead className="text-right">{t('fleets.invoices.sessions')}</TableHead>
-                <TableHead className="text-right">{t('fleets.invoices.total')}</TableHead>
-                <TableHead>{t('fleets.invoices.invoice')}</TableHead>
+                <SortableTableHead sortKey="memberName" sort={memberSort}>
+                  {t('fleets.invoices.driver')}
+                </SortableTableHead>
+                <SortableTableHead
+                  sortKey="memberSessions"
+                  sort={memberSort}
+                  className="text-right"
+                >
+                  {t('fleets.invoices.sessions')}
+                </SortableTableHead>
+                <SortableTableHead sortKey="memberTotal" sort={memberSort} className="text-right">
+                  {t('fleets.invoices.total')}
+                </SortableTableHead>
+                <SortableTableHead sortKey="memberInvoice" sort={memberSort}>
+                  {t('fleets.invoices.invoice')}
+                </SortableTableHead>
                 <TableHead className="text-right">{t('common.actions')}</TableHead>
               </TableRow>
             </TableHeader>
@@ -213,6 +247,7 @@ export function FleetMemberInvoices({
                     <div className="flex justify-end gap-2">
                       {move.canMove && member.sessionCount > 0 && (
                         <BillToButton
+                          access={move.canMove}
                           recipient="fleet"
                           onClick={() => {
                             move.request({

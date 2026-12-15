@@ -337,9 +337,12 @@ export function TariffDetail(): React.JSX.Element {
           actionsClassName="*:grow sm:*:grow-0"
           actions={
             <>
-              {canWrite && !editing && <EditButton label={t('common.edit')} onClick={startEdit} />}
+              {canWrite && !editing && (
+                <EditButton access={canWrite} label={t('common.edit')} onClick={startEdit} />
+              )}
               {canWrite && (
                 <RemoveButton
+                  access={canWrite}
                   label={t('common.delete')}
                   onClick={() => {
                     setDeleteOpen(true);
@@ -654,7 +657,7 @@ export function TariffDetail(): React.JSX.Element {
                     setHasSubmitted(false);
                   }}
                 />
-                <SaveButton isPending={updateMutation.isPending} />
+                <SaveButton access={canWrite} isPending={updateMutation.isPending} />
               </div>
             </form>
           ) : (

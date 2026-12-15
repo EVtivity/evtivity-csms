@@ -357,6 +357,15 @@ export class CommandListener {
           aggregateId: stationId,
           payload: { request: payload, response },
         });
+      } else if (action === 'GetBaseReport') {
+        // The projection records a FullInventory answer for every caller (the
+        // automatic inventory report and an operator's request).
+        void this.eventBus.publish({
+          eventType: 'command.GetBaseReport',
+          aggregateType: 'ChargingStation',
+          aggregateId: stationId,
+          payload: { request: payload, response },
+        });
       } else if (action === 'SetDisplayMessage' || action === 'ClearDisplayMessage') {
         // A display message command queued for an offline station is sent on
         // reconnect with no API caller waiting: the projection records the reply.

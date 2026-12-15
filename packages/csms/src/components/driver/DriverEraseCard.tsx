@@ -66,6 +66,7 @@ export function DriverEraseCard({
       title={t('drivers.eraseTitle')}
       actions={
         <RemoveButton
+          access="drivers:write"
           label={t('drivers.erase')}
           onClick={() => {
             setConfirmText('');

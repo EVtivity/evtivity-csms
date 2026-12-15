@@ -15,18 +15,22 @@ const h = vi.hoisted(() => ({
   allSites: true,
 }));
 
-vi.mock('@/lib/auth', () => ({
-  useHasPermission: (p: string) => (p === 'fleetCards:write' ? h.canWrite : true),
-  useIsFleetUser: () => h.fleetUser,
-  useHasAllSiteAccess: () => h.allSites,
-  useAuth: (select: (s: Record<string, unknown>) => unknown) =>
-    select({
-      permissions: ['fleets:read', 'fleetCards:read', 'sites:read'],
-      hasAllSiteAccess: true,
-      accessScope: 'sites',
-      fleetIds: [],
-    }),
-}));
+vi.mock('@/lib/auth', async () => {
+  const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
+  const mocked = {
+    useHasPermission: (p: string) => (p === 'fleetCards:write' ? h.canWrite : true),
+    useIsFleetUser: () => h.fleetUser,
+    useHasAllSiteAccess: () => h.allSites,
+    useAuth: (select: (s: Record<string, unknown>) => unknown) =>
+      select({
+        permissions: ['fleets:read', 'fleetCards:read', 'sites:read'],
+        hasAllSiteAccess: true,
+        accessScope: 'sites',
+        fleetIds: [],
+      }),
+  };
+  return { ...mocked, useAuth: mockUseAuth(mocked) };
+});
 vi.mock('react-i18next', () => ({
   initReactI18next: { type: '3rdParty', init: () => undefined },
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),

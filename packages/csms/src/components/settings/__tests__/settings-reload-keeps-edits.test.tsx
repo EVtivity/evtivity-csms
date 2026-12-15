@@ -35,6 +35,18 @@ import { FleetCreditReservationSettings } from '../FleetCreditReservationSetting
 import { ReservationSettings } from '../ReservationSettings';
 import { SecurityRecaptchaSettings } from '../SecurityRecaptchaSettings';
 
+// The viewer holds the write permissions of the controls under test, at every site.
+vi.mock('@/lib/auth', async () => {
+  const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
+  const granted = new Set<string>(['settings.system:write', 'settings.security:write']);
+  const mocked = {
+    useHasPermission: (perm: string) => granted.has(perm),
+    useHasAllSiteAccess: () => true,
+    useHasCompanyWidePermission: (perm: string) => granted.has(perm),
+  };
+  return { ...mocked, useAuth: mockUseAuth(mocked) };
+});
+
 type Settings = Record<string, unknown>;
 type Card = React.ComponentType<{ settings: Settings | undefined }>;
 

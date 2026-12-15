@@ -250,7 +250,7 @@ describe('SSO Settings routes', () => {
 
   // --- GET /sso/settings ---
 
-  it('GET /sso/settings returns decrypted cert value when cert is set', async () => {
+  it('GET /sso/settings never returns the cert, only that one is set (case 759)', async () => {
     setupDbResults([
       { key: 'sso.enabled', value: true },
       { key: 'sso.provider', value: 'okta' },
@@ -268,12 +268,14 @@ describe('SSO Settings routes', () => {
     });
     expect(response.statusCode).toBe(200);
     const body = JSON.parse(response.body);
-    expect(body['sso.certEnc']).toBe('CERT_PLAINTEXT');
+    expect(body['sso.certEnc']).toBeNull();
+    expect(body['sso.certConfigured']).toBe(true);
+    expect(response.body).not.toContain('CERT_PLAINTEXT');
     expect(body['sso.enabled']).toBe(true);
     expect(body['sso.provider']).toBe('okta');
   });
 
-  it('GET /sso/settings returns empty cert when cert is not set', async () => {
+  it('GET /sso/settings says no cert is set when none is stored', async () => {
     setupDbResults([
       { key: 'sso.enabled', value: false },
       { key: 'sso.provider', value: 'custom' },
@@ -291,7 +293,8 @@ describe('SSO Settings routes', () => {
     });
     expect(response.statusCode).toBe(200);
     const body = JSON.parse(response.body);
-    expect(body['sso.certEnc']).toBe('');
+    expect(body['sso.certEnc']).toBeNull();
+    expect(body['sso.certConfigured']).toBe(false);
   });
 
   // --- PUT /sso/settings ---

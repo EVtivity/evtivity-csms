@@ -3,8 +3,10 @@
 
 import { FileMinus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { useWriteAllowed, type WriteAccess } from '@/lib/write-access';
 
 interface CreditNoteButtonProps {
+  access: WriteAccess;
   /** Defaults to button, so the button never submits a form it sits in. */
   type?: 'button' | 'submit';
   label: string;
@@ -16,12 +18,15 @@ interface CreditNoteButtonProps {
 
 /** Issues a credit note against an invoice. Red, so it opens a confirmation dialog first. */
 export function CreditNoteButton({
+  access,
   label,
   onClick,
   disabled,
   size,
   type = 'button',
-}: CreditNoteButtonProps): React.JSX.Element {
+}: CreditNoteButtonProps): React.JSX.Element | null {
+  const allowed = useWriteAllowed(access);
+  if (!allowed) return null;
   return (
     <Button
       type={type}

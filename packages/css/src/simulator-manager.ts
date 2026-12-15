@@ -20,6 +20,7 @@ import {
 import { ClockAlignedScheduler } from './clock-aligned-scheduler.js';
 import { isTlsReachable } from './tls-probe.js';
 import { config as cssConfig, simulatorServerUrls } from './lib/config.js';
+import { readStationSim } from './station-sim-read.js';
 import { logger } from './lib/logger.js';
 import { isStationStuck, MAX_HEAL_ATTEMPTS, MAX_HEAL_PER_TICK } from './simulator-heal.js';
 import type { CssCommandResult } from './chaos-fleet.js';
@@ -338,6 +339,8 @@ export class SimulatorManager {
           cs.model,
           cs.serial_number,
           cs.firmware_version,
+          cs.iccid,
+          cs.imsi,
           s.client_cert,
           s.client_key,
           s.ca_cert,
@@ -572,6 +575,10 @@ export class SimulatorManager {
     const caCertVal = rowCaCert ?? envBundle?.caCert ?? null;
     const rowProtocol = row.ocpp_protocol as string | null;
     const ocppProtocol: OcppProtocol = isOcpp2x(rowProtocol) ? rowProtocol : 'ocpp1.6';
+    const simCard = await readStationSim(this.sql, stationId, {
+      iccid: (row.iccid as string | null | undefined) ?? null,
+      imsi: (row.imsi as string | null | undefined) ?? null,
+    });
     const config: StationConfig = {
       id: stationPk,
       stationId,
@@ -588,6 +595,7 @@ export class SimulatorManager {
       ...(clientCertVal != null ? { clientCert: clientCertVal } : {}),
       ...(clientKeyVal != null ? { clientKey: clientKeyVal } : {}),
       ...(caCertVal != null ? { caCert: caCertVal } : {}),
+      ...simCard,
       reconnectSpreadMs: FLEET_RECONNECT_SPREAD_MS,
     };
 

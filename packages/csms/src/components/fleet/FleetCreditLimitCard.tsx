@@ -123,7 +123,7 @@ export function FleetCreditLimitCard({ fleetId }: FleetCreditLimitCardProps): Re
       description={t('fleets.creditLimit.description')}
       actions={
         canWrite && !editing && data != null ? (
-          <EditButton label={t('common.edit')} onClick={startEdit} />
+          <EditButton access={canWrite} label={t('common.edit')} onClick={startEdit} />
         ) : undefined
       }
       bodyClassName="space-y-4 text-sm"
@@ -190,7 +190,7 @@ export function FleetCreditLimitCard({ fleetId }: FleetCreditLimitCardProps): Re
                 setEditing(false);
               }}
             />
-            <SaveButton isPending={mutation.isPending} />
+            <SaveButton access={canWrite} isPending={mutation.isPending} />
           </div>
         </form>
       )}

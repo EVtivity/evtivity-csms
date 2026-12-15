@@ -44,6 +44,7 @@ export function PendingAvatarField({
       lastName={lastName}
       description={description}
       hint={hint}
+      access="local"
       onSave={(next) => {
         onChange(next.kind === 'remove' ? null : next);
         return Promise.resolve();

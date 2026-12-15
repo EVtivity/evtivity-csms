@@ -336,9 +336,10 @@ function DepartureForm({
       <DialogFooter>
         <CancelButton onClick={onDone} />
         {departure != null ? (
-          <SaveButton isPending={mutation.isPending} />
+          <SaveButton access="fleets:write" isPending={mutation.isPending} />
         ) : (
           <CreateButton
+            access="fleets:write"
             type="submit"
             label={t('fleets.departures.addDeparture')}
             disabled={mutation.isPending}

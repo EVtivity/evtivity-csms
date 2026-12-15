@@ -28,6 +28,7 @@ import { Progress } from '@/components/ui/progress';
 import { RemovableChip } from '@/components/ui/removable-chip';
 import { FieldError, SaveError } from '@/components/ui/field-error';
 import { CheckboxField } from '@/components/ui/checkbox-field';
+import { useHasPermission } from '@/lib/auth';
 
 /** Messages per page of the thread; page 1 holds the newest. */
 export const CASE_MESSAGE_PAGE_SIZE = 20;
@@ -81,6 +82,7 @@ export function MessageThread({
   onMessageSent,
 }: MessageThreadProps): React.JSX.Element {
   const { t } = useTranslation();
+  const canWriteSupport = useHasPermission('support:write');
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   // Set by a tool step: text the model wrote before a tool call is its own narration
@@ -245,123 +247,125 @@ export function MessageThread({
           onPageChange={onMessagePageChange}
         />
 
-        <form
-          onSubmit={(e) => {
-            void handleSendMessage(e);
-          }}
-          className="space-y-3 border-t pt-4"
-        >
-          <Textarea
-            value={messageBody}
-            onChange={(e) => {
-              setMessageBody(e.target.value);
+        {canWriteSupport && (
+          <form
+            onSubmit={(e) => {
+              void handleSendMessage(e);
             }}
-            readOnly={aiStream.streaming}
-            aria-busy={aiStream.streaming}
-            aria-label={t('supportCases.messagePlaceholder')}
-            placeholder={t('supportCases.messagePlaceholder')}
-            rows={3}
-          />
-          {pendingFiles.length > 0 && (
-            <div className="flex flex-wrap gap-2">
-              {pendingFiles.map((file, i) => (
-                <RemovableChip
-                  key={i}
-                  removeLabel={t('ai.removeAttachment', { name: file.name })}
-                  onRemove={() => {
-                    removePendingFile(i);
+            className="space-y-3 border-t pt-4"
+          >
+            <Textarea
+              value={messageBody}
+              onChange={(e) => {
+                setMessageBody(e.target.value);
+              }}
+              readOnly={aiStream.streaming}
+              aria-busy={aiStream.streaming}
+              aria-label={t('supportCases.messagePlaceholder')}
+              placeholder={t('supportCases.messagePlaceholder')}
+              rows={3}
+            />
+            {pendingFiles.length > 0 && (
+              <div className="flex flex-wrap gap-2">
+                {pendingFiles.map((file, i) => (
+                  <RemovableChip
+                    key={i}
+                    removeLabel={t('ai.removeAttachment', { name: file.name })}
+                    onRemove={() => {
+                      removePendingFile(i);
+                    }}
+                  >
+                    {file.name}
+                  </RemovableChip>
+                ))}
+              </div>
+            )}
+            {uploadProgress != null && (
+              <div className="space-y-1">
+                <p className="text-xs text-muted-foreground">
+                  {t('supportCases.uploadingFileProgress', {
+                    current: uploadProgress.current,
+                    total: uploadProgress.total,
+                  })}
+                </p>
+                <Progress
+                  size="xs"
+                  pulse
+                  value={(uploadProgress.current / uploadProgress.total) * 100}
+                  aria-label={t('supportCases.uploadingFileProgress', {
+                    current: uploadProgress.current,
+                    total: uploadProgress.total,
+                  })}
+                />
+              </div>
+            )}
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-2 md:gap-4">
+              <div className="flex flex-wrap items-center gap-3">
+                <CheckboxField
+                  id="support-internal-note"
+                  label={t('supportCases.internalNote')}
+                  labelClassName="font-normal leading-5"
+                  checked={isInternal}
+                  onChange={(e) => {
+                    setIsInternal(e.target.checked);
+                  }}
+                />
+                <FileUploadButton
+                  variant="outline"
+                  size="sm"
+                  multiple
+                  accept={ATTACHMENT_ACCEPT}
+                  guard={storage.guard}
+                  data-testid="support-attach"
+                  onFiles={(files) => {
+                    setPendingFiles((prev) => [...prev, ...files]);
                   }}
                 >
-                  {file.name}
-                </RemovableChip>
-              ))}
-            </div>
-          )}
-          {uploadProgress != null && (
-            <div className="space-y-1">
-              <p className="text-xs text-muted-foreground">
-                {t('supportCases.uploadingFileProgress', {
-                  current: uploadProgress.current,
-                  total: uploadProgress.total,
-                })}
-              </p>
-              <Progress
-                size="xs"
-                pulse
-                value={(uploadProgress.current / uploadProgress.total) * 100}
-                aria-label={t('supportCases.uploadingFileProgress', {
-                  current: uploadProgress.current,
-                  total: uploadProgress.total,
-                })}
-              />
-            </div>
-          )}
-          <div className="flex flex-col md:flex-row md:items-center justify-between gap-2 md:gap-4">
-            <div className="flex flex-wrap items-center gap-3">
-              <CheckboxField
-                id="support-internal-note"
-                label={t('supportCases.internalNote')}
-                labelClassName="font-normal leading-5"
-                checked={isInternal}
-                onChange={(e) => {
-                  setIsInternal(e.target.checked);
-                }}
-              />
-              <FileUploadButton
-                variant="outline"
+                  {t('supportCases.uploadAttachment')}
+                </FileUploadButton>
+                {showAiAssist &&
+                  (aiStream.streaming ? (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={aiStream.stop}
+                      data-testid="support-ai-stop"
+                    >
+                      <ButtonSpinner />
+                      <Square className="ml-1 h-3 w-3" />
+                      <span className="ml-1">{t('supportCases.aiAssistStop')}</span>
+                    </Button>
+                  ) : (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={isSending}
+                      onClick={onAiAssistClick}
+                      title={t('supportCases.aiAssistTooltip')}
+                    >
+                      <Sparkles className="h-4 w-4" />
+                      <span className="ml-1">{t('supportCases.aiAssist')}</span>
+                    </Button>
+                  ))}
+              </div>
+              <Button
+                type="submit"
                 size="sm"
-                multiple
-                accept={ATTACHMENT_ACCEPT}
-                guard={storage.guard}
-                data-testid="support-attach"
-                onFiles={(files) => {
-                  setPendingFiles((prev) => [...prev, ...files]);
-                }}
+                className="relative"
+                disabled={isSending || aiStream.streaming || messageBody.trim() === ''}
               >
-                {t('supportCases.uploadAttachment')}
-              </FileUploadButton>
-              {showAiAssist &&
-                (aiStream.streaming ? (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={aiStream.stop}
-                    data-testid="support-ai-stop"
-                  >
-                    <ButtonSpinner />
-                    <Square className="ml-1 h-3 w-3" />
-                    <span className="ml-1">{t('supportCases.aiAssistStop')}</span>
-                  </Button>
-                ) : (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={isSending}
-                    onClick={onAiAssistClick}
-                    title={t('supportCases.aiAssistTooltip')}
-                  >
-                    <Sparkles className="h-4 w-4" />
-                    <span className="ml-1">{t('supportCases.aiAssist')}</span>
-                  </Button>
-                ))}
+                <ButtonPendingLabel pending={isSending}>
+                  {t('supportCases.sendMessage')}
+                </ButtonPendingLabel>
+              </Button>
             </div>
-            <Button
-              type="submit"
-              size="sm"
-              className="relative"
-              disabled={isSending || aiStream.streaming || messageBody.trim() === ''}
-            >
-              <ButtonPendingLabel pending={isSending}>
-                {t('supportCases.sendMessage')}
-              </ButtonPendingLabel>
-            </Button>
-          </div>
-          {aiSteps.length > 0 && <ToolSteps steps={aiSteps} label="ai.sources" />}
-          {aiErrorCode != null && <SaveError>{aiErrorText(aiErrorCode, t)}</SaveError>}
-          {sendError != null && <FieldError>{sendError}</FieldError>}
-        </form>
+            {aiSteps.length > 0 && <ToolSteps steps={aiSteps} label="ai.sources" />}
+            {aiErrorCode != null && <SaveError>{aiErrorText(aiErrorCode, t)}</SaveError>}
+            {sendError != null && <FieldError>{sendError}</FieldError>}
+          </form>
+        )}
         <ConfirmDialog
           open={confirmAiOverwrite}
           onOpenChange={setConfirmAiOverwrite}

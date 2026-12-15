@@ -122,7 +122,7 @@ export function ConversationList({
           placeholder={t('ai.searchConversations')}
           className="max-w-none flex-1"
         />
-        {canWrite && <CreateButton label={t('ai.newChat')} onClick={onNew} />}
+        {canWrite && <CreateButton access={canWrite} label={t('ai.newChat')} onClick={onNew} />}
       </div>
       {rename.isError && (
         <SaveError>{getErrorMessage(rename.error, t, 'ai.renameFailed')}</SaveError>
@@ -213,6 +213,7 @@ export function ConversationList({
                   {canWrite && (
                     <div className="flex shrink-0 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100">
                       <EditIconButton
+                        access={canWrite}
                         title={t('ai.renameConversation', {
                           title: c.title !== '' ? c.title : t('ai.untitled'),
                         })}
@@ -223,6 +224,7 @@ export function ConversationList({
                         }}
                       />
                       <RemoveIconButton
+                        access={canWrite}
                         title={t('ai.deleteConversation', {
                           title: c.title !== '' ? c.title : t('ai.untitled'),
                         })}

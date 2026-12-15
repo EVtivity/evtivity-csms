@@ -172,7 +172,11 @@ function SimEditFields({
       </DialogBody>
       <DialogFooter>
         <CancelButton onClick={onClose} />
-        <SaveButton isPending={save.isPending} disabled={save.isPending || !dirty} />
+        <SaveButton
+          access="sims:write"
+          isPending={save.isPending}
+          disabled={save.isPending || !dirty}
+        />
       </DialogFooter>
     </DialogForm>
   );

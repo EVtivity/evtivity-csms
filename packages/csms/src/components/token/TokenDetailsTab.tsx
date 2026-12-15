@@ -84,6 +84,8 @@ export function TokenDetailsTab({ token, timezone }: TokenDetailsTabProps): Reac
   const allSites = useHasAllSiteAccess();
   // Every card change needs tokens:write, as the token routes.
   const canWriteTokens = useHasPermission('tokens:write');
+  // Linking a card to a driver, or changing that link, also needs drivers:write.
+  const canWriteDrivers = useHasPermission('drivers:write');
   const cardWritable =
     canWriteTokens && (token.fleetId == null || (canWriteFleetCards && allSites));
 
@@ -223,8 +225,9 @@ export function TokenDetailsTab({ token, timezone }: TokenDetailsTabProps): Reac
         actions={
           !editing && cardWritable ? (
             <div className="flex flex-wrap gap-2 *:grow sm:*:grow-0">
-              <EditButton label={t('common.edit')} onClick={startEdit} />
+              <EditButton access={cardWritable} label={t('common.edit')} onClick={startEdit} />
               <RemoveButton
+                access={cardWritable}
                 label={t('common.delete')}
                 onClick={() => {
                   setDeleteOpen(true);
@@ -275,11 +278,16 @@ export function TokenDetailsTab({ token, timezone }: TokenDetailsTabProps): Reac
                 ))}
               </Select>
             </FormField>
-            <FormField id="tokens-driver" label={t('tokens.driver')}>
+            <FormField
+              id="tokens-driver"
+              label={t('tokens.driver')}
+              help={canWriteDrivers ? undefined : t('tokens.driverNeedsDriversWrite')}
+            >
               <DriverCombobox
                 id="tokens-driver"
                 value={selectedDriver}
                 onSelect={setSelectedDriver}
+                disabled={!canWriteDrivers}
               />
             </FormField>
             <TokenFleetSelect
@@ -362,7 +370,7 @@ export function TokenDetailsTab({ token, timezone }: TokenDetailsTabProps): Reac
                   setHasSubmitted(false);
                 }}
               />
-              <SaveButton isPending={updateMutation.isPending} />
+              <SaveButton access={cardWritable} isPending={updateMutation.isPending} />
             </div>
           </form>
         ) : (

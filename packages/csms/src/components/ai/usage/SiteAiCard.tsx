@@ -37,8 +37,8 @@ export function parseSiteBudget(value: string): number | null | undefined {
 /**
  * Site Detail AI card: this month's usage against
  * the site budget for users with `aiUsage:read`, and the budget override for
- * users with access to every site and `sites:write` (the API answers 404 to
- * anyone else that sends it). Whether insights run for the site is the AI
+ * users with access to every site, `sites:write` and `settings.ai:write` (the API
+ * answers 404 to a site-restricted user and 403 without `settings.ai:write`). Whether insights run for the site is the AI
  * insights scope (Settings > AI > Automatic Insights), shown in the AI
  * Insights row of the Details tab.
  */
@@ -54,7 +54,9 @@ export function SiteAiCard({
   const canReadUsage = useHasPermission('aiUsage:read');
   const allSites = useHasAllSiteAccess();
   const canWriteSites = useHasPermission('sites:write');
-  const canEdit = allSites && canWriteSites;
+  // The budget overrides the company AI budget setting, so it also needs settings.ai:write.
+  const canWriteAi = useHasPermission('settings.ai:write');
+  const canEdit = allSites && canWriteSites && canWriteAi;
   const { data: usage, isError: usageError } = useSiteAiUsage(siteId, canReadUsage);
   const formatCost = useAiCostFormatter();
 
@@ -143,6 +145,7 @@ export function SiteAiCard({
           {patch.isSuccess && !dirty && <SavedMessage>{t('settings.aiSaved')}</SavedMessage>}
           {dirty && <p className="text-sm text-muted-foreground">{t('settings.unsavedChanges')}</p>}
           <SaveButton
+            access={canEdit}
             isPending={patch.isPending}
             disabled={!dirty}
             onClick={() => {

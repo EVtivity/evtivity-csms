@@ -53,7 +53,10 @@ export function InvoiceTemplates(): React.JSX.Element {
       actions={
         canWrite ? (
           <Link to="/settings/invoice-templates/new" tabIndex={-1}>
-            <CreateButton label={t('invoiceTemplates.newTemplate')} />
+            <CreateButton
+              label={t('invoiceTemplates.newTemplate')}
+              access="settings.invoiceTemplates:write"
+            />
           </Link>
         ) : null
       }

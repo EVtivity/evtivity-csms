@@ -277,6 +277,7 @@ export function StationChargingProfilesTab({
                 title={isOcpp16 ? t('stations.notSupportedOcpp16') : undefined}
               />
               <PushButton
+                access="smartCharging:write"
                 label={t('stations.pushChargingProfile')}
                 disabled={!isOnline}
                 onClick={handleOpenPush}
@@ -291,6 +292,7 @@ export function StationChargingProfilesTab({
                 {t('stations.viewComposite')}
               </Button>
               <RemoveButton
+                access="smartCharging:write"
                 label={t('stations.clearAllProfiles')}
                 disabled={!isOnline}
                 onClick={() => {
@@ -364,6 +366,7 @@ export function StationChargingProfilesTab({
                       />
                       {canManageProfiles && (
                         <RemoveIconButton
+                          access="smartCharging:write"
                           title={t('stations.clearProfile')}
                           disabled={!isOnline || ocppProfileId(profile) == null}
                           onClick={() => {
@@ -417,61 +420,63 @@ export function StationChargingProfilesTab({
       />
 
       {/* Push Charging Profile dialog */}
-      <Dialog open={pushDialogOpen} onOpenChange={setPushDialogOpen}>
-        <DialogContent className="max-w-[95vw] md:max-w-lg">
-          <DialogHeader>
-            <DialogTitle>{t('stations.pushChargingProfile')}</DialogTitle>
-          </DialogHeader>
-          <div className="grid gap-4">
-            <FormField id="push-template-select" label={t('stations.selectTemplate')}>
-              <Select
-                id="push-template-select"
-                value={selectedTemplateId}
-                onChange={(e) => {
-                  setSelectedTemplateId(e.target.value);
-                  setPushResult(null);
+      {canManageProfiles && (
+        <Dialog open={pushDialogOpen} onOpenChange={setPushDialogOpen}>
+          <DialogContent className="max-w-[95vw] md:max-w-lg">
+            <DialogHeader>
+              <DialogTitle>{t('stations.pushChargingProfile')}</DialogTitle>
+            </DialogHeader>
+            <div className="grid gap-4">
+              <FormField id="push-template-select" label={t('stations.selectTemplate')}>
+                <Select
+                  id="push-template-select"
+                  value={selectedTemplateId}
+                  onChange={(e) => {
+                    setSelectedTemplateId(e.target.value);
+                    setPushResult(null);
+                  }}
+                >
+                  <option value="">{t('stations.selectTemplate')}</option>
+                  {filteredTemplates.map((tpl) => (
+                    <option key={tpl.id} value={tpl.id}>
+                      {tpl.name} ({tpl.profilePurpose})
+                    </option>
+                  ))}
+                </Select>
+              </FormField>
+              {pushResult != null && (
+                <div className="flex items-center gap-2">
+                  <span className="text-sm font-medium">{t('stations.pushResult')}:</span>
+                  <Badge variant={pushResult.success ? 'success' : 'destructive'}>
+                    {pushResult.status}
+                  </Badge>
+                  {pushResult.errorInfo != null && (
+                    <span className="text-xs text-muted-foreground">{pushResult.errorInfo}</span>
+                  )}
+                </div>
+              )}
+            </div>
+            <DialogFooter>
+              <CancelButton
+                onClick={() => {
+                  setPushDialogOpen(false);
+                }}
+              />
+              <Button
+                className="relative"
+                disabled={selectedTemplateId === '' || pushMutation.isPending}
+                onClick={() => {
+                  pushMutation.mutate(selectedTemplateId);
                 }}
               >
-                <option value="">{t('stations.selectTemplate')}</option>
-                {filteredTemplates.map((tpl) => (
-                  <option key={tpl.id} value={tpl.id}>
-                    {tpl.name} ({tpl.profilePurpose})
-                  </option>
-                ))}
-              </Select>
-            </FormField>
-            {pushResult != null && (
-              <div className="flex items-center gap-2">
-                <span className="text-sm font-medium">{t('stations.pushResult')}:</span>
-                <Badge variant={pushResult.success ? 'success' : 'destructive'}>
-                  {pushResult.status}
-                </Badge>
-                {pushResult.errorInfo != null && (
-                  <span className="text-xs text-muted-foreground">{pushResult.errorInfo}</span>
-                )}
-              </div>
-            )}
-          </div>
-          <DialogFooter>
-            <CancelButton
-              onClick={() => {
-                setPushDialogOpen(false);
-              }}
-            />
-            <Button
-              className="relative"
-              disabled={selectedTemplateId === '' || pushMutation.isPending}
-              onClick={() => {
-                pushMutation.mutate(selectedTemplateId);
-              }}
-            >
-              <ButtonPendingLabel pending={pushMutation.isPending}>
-                {t('stations.pushChargingProfile')}
-              </ButtonPendingLabel>
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+                <ButtonPendingLabel pending={pushMutation.isPending}>
+                  {t('stations.pushChargingProfile')}
+                </ButtonPendingLabel>
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      )}
 
       {/* View raw profile JSON dialog */}
       <Dialog
@@ -545,109 +550,113 @@ export function StationChargingProfilesTab({
       </Dialog>
 
       {/* Composite Schedule dialog */}
-      <Dialog open={compositeDialogOpen} onOpenChange={setCompositeDialogOpen}>
-        <DialogContent className="max-w-[95vw] md:max-w-2xl">
-          <DialogHeader>
-            <DialogTitle>{t('stations.viewComposite')}</DialogTitle>
-          </DialogHeader>
-          {compositeMutation.isPending ? (
-            <LoadingLogo size="inline" />
-          ) : compositeMutation.isError ? (
-            <FieldError>{t('common.error')}</FieldError>
-          ) : compositeSchedule != null ? (
-            (() => {
-              // The composite schedule's anchor is `schedule.scheduleStart`. If it
-              // is missing, do NOT fabricate one from `Date.now()`: render
-              // offsets directly so the display stays truthful.
-              const anchorIso = compositeScheduleAnchor(compositeSchedule);
-              const rateUnit = compositeSchedule.schedule?.chargingRateUnit ?? 'W';
-              const status = compositeSchedule.status;
-              return (
-                <div className="space-y-3">
-                  {status != null && status !== 'Accepted' && (
-                    <div className="flex items-center gap-2">
-                      <span className="text-sm font-medium">{t('common.status')}:</span>
-                      <Badge variant="destructive">{status}</Badge>
-                    </div>
-                  )}
-                  {anchorIso == null && (
-                    <p className="text-xs text-muted-foreground">
-                      {t('stations.noScheduleAnchor')}
-                    </p>
-                  )}
-                  {periods.length > 0 ? (
-                    <>
-                      <div className="overflow-x-auto">
-                        <Table>
-                          <TableHeader>
-                            <TableRow>
-                              <TableHead>{t('stations.compositeTime')}</TableHead>
-                              <TableHead>
-                                {t('smartCharging.powerLimit')} ({rateUnit})
-                              </TableHead>
-                              <TableHead>{t('smartCharging.phases')}</TableHead>
-                            </TableRow>
-                          </TableHeader>
-                          <TableBody>
-                            {periods.map((period, idx) => {
-                              let label: string;
-                              if (anchorIso != null) {
-                                const ms =
-                                  new Date(anchorIso).getTime() + period.startPeriod * 1000;
-                                const wallClock = new Date(ms).toLocaleString(uiLocale(), {
-                                  timeZone: timezone,
-                                  hour: 'numeric',
-                                  minute: '2-digit',
-                                  month: 'short',
-                                  day: 'numeric',
-                                });
-                                label = `${wallClock}  (+${String(period.startPeriod)}s)`;
-                              } else {
-                                label = `+${String(period.startPeriod)}s`;
-                              }
-                              return (
-                                <TableRow key={idx}>
-                                  <TableCell className="text-xs">{label}</TableCell>
-                                  <TableCell className="text-xs">{String(period.limit)}</TableCell>
-                                  <TableCell className="text-xs">
-                                    {period.numberPhases != null
-                                      ? String(period.numberPhases)
-                                      : t('common.na')}
-                                  </TableCell>
-                                </TableRow>
-                              );
-                            })}
-                          </TableBody>
-                        </Table>
+      {canManageProfiles && (
+        <Dialog open={compositeDialogOpen} onOpenChange={setCompositeDialogOpen}>
+          <DialogContent className="max-w-[95vw] md:max-w-2xl">
+            <DialogHeader>
+              <DialogTitle>{t('stations.viewComposite')}</DialogTitle>
+            </DialogHeader>
+            {compositeMutation.isPending ? (
+              <LoadingLogo size="inline" />
+            ) : compositeMutation.isError ? (
+              <FieldError>{t('common.error')}</FieldError>
+            ) : compositeSchedule != null ? (
+              (() => {
+                // The composite schedule's anchor is `schedule.scheduleStart`. If it
+                // is missing, do NOT fabricate one from `Date.now()`: render
+                // offsets directly so the display stays truthful.
+                const anchorIso = compositeScheduleAnchor(compositeSchedule);
+                const rateUnit = compositeSchedule.schedule?.chargingRateUnit ?? 'W';
+                const status = compositeSchedule.status;
+                return (
+                  <div className="space-y-3">
+                    {status != null && status !== 'Accepted' && (
+                      <div className="flex items-center gap-2">
+                        <span className="text-sm font-medium">{t('common.status')}:</span>
+                        <Badge variant="destructive">{status}</Badge>
                       </div>
-                      <details className="rounded-md border bg-muted/30">
-                        <summary className="cursor-pointer px-3 py-2 text-xs font-medium select-none">
-                          {t('stations.viewRaw')}
-                        </summary>
-                        <pre className="overflow-x-auto p-3 text-xs font-mono max-h-[40vh]">
-                          {JSON.stringify(compositeSchedule, null, 2)}
-                        </pre>
-                      </details>
-                    </>
-                  ) : (
-                    <EmptyState>{t('stations.noChargingProfiles')}</EmptyState>
-                  )}
-                </div>
-              );
-            })()
-          ) : null}
-          <DialogFooter>
-            <Button
-              variant="outline"
-              onClick={() => {
-                setCompositeDialogOpen(false);
-              }}
-            >
-              {t('common.close')}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+                    )}
+                    {anchorIso == null && (
+                      <p className="text-xs text-muted-foreground">
+                        {t('stations.noScheduleAnchor')}
+                      </p>
+                    )}
+                    {periods.length > 0 ? (
+                      <>
+                        <div className="overflow-x-auto">
+                          <Table>
+                            <TableHeader>
+                              <TableRow>
+                                <TableHead>{t('stations.compositeTime')}</TableHead>
+                                <TableHead>
+                                  {t('smartCharging.powerLimit')} ({rateUnit})
+                                </TableHead>
+                                <TableHead>{t('smartCharging.phases')}</TableHead>
+                              </TableRow>
+                            </TableHeader>
+                            <TableBody>
+                              {periods.map((period, idx) => {
+                                let label: string;
+                                if (anchorIso != null) {
+                                  const ms =
+                                    new Date(anchorIso).getTime() + period.startPeriod * 1000;
+                                  const wallClock = new Date(ms).toLocaleString(uiLocale(), {
+                                    timeZone: timezone,
+                                    hour: 'numeric',
+                                    minute: '2-digit',
+                                    month: 'short',
+                                    day: 'numeric',
+                                  });
+                                  label = `${wallClock}  (+${String(period.startPeriod)}s)`;
+                                } else {
+                                  label = `+${String(period.startPeriod)}s`;
+                                }
+                                return (
+                                  <TableRow key={idx}>
+                                    <TableCell className="text-xs">{label}</TableCell>
+                                    <TableCell className="text-xs">
+                                      {String(period.limit)}
+                                    </TableCell>
+                                    <TableCell className="text-xs">
+                                      {period.numberPhases != null
+                                        ? String(period.numberPhases)
+                                        : t('common.na')}
+                                    </TableCell>
+                                  </TableRow>
+                                );
+                              })}
+                            </TableBody>
+                          </Table>
+                        </div>
+                        <details className="rounded-md border bg-muted/30">
+                          <summary className="cursor-pointer px-3 py-2 text-xs font-medium select-none">
+                            {t('stations.viewRaw')}
+                          </summary>
+                          <pre className="overflow-x-auto p-3 text-xs font-mono max-h-[40vh]">
+                            {JSON.stringify(compositeSchedule, null, 2)}
+                          </pre>
+                        </details>
+                      </>
+                    ) : (
+                      <EmptyState>{t('stations.noChargingProfiles')}</EmptyState>
+                    )}
+                  </div>
+                );
+              })()
+            ) : null}
+            <DialogFooter>
+              <Button
+                variant="outline"
+                onClick={() => {
+                  setCompositeDialogOpen(false);
+                }}
+              >
+                {t('common.close')}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      )}
     </>
   );
 }

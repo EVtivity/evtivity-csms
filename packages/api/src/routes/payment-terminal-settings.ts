@@ -31,13 +31,12 @@ import {
   TERMINAL_PROVIDER_IDS,
   type TerminalProviderId,
 } from '@evtivity/payment-terminals';
-import { authorize, requestHasPermission } from '../middleware/rbac.js';
+import { authorize } from '../middleware/rbac.js';
 import { zodSchema } from '../lib/zod-schema.js';
 import { errorWith, itemResponse, successResponse } from '../lib/response-schemas.js';
 import { ERROR_CODES } from '../lib/error-codes.generated.js';
 import { getAuditActor } from '../lib/audit-actor.js';
 import { requireAllSiteAccess } from '../lib/site-access.js';
-import { SECRET_SETTINGS_READ_PERMISSION } from '../lib/settings-crypto.js';
 import { factorProof } from '../lib/mfa-factor-proof.js';
 import {
   isApiKeyRequest,
@@ -72,20 +71,17 @@ const settingsResponse = z
           ),
         environment: z.enum(IDTECH_ENVIRONMENTS).describe('PSG environment'),
         merchantId: z.string().describe('Merchant ID at the gateway, empty when unset'),
-        apiKey: z
-          .string()
-          .nullable()
-          .describe('API key, decrypted only for callers that also hold settings.system:read'),
+        apiKey: z.null().describe('API key. Never returned: always null (see apiKeyConfigured).'),
         apiKeyConfigured: z.boolean().describe('An API key is stored'),
         apiSecret: z
-          .string()
-          .nullable()
-          .describe('API secret, decrypted only for callers that also hold settings.system:read'),
+          .null()
+          .describe('API secret. Never returned: always null (see apiSecretConfigured).'),
         apiSecretConfigured: z.boolean().describe('An API secret is stored'),
         webhookSecret: z
-          .string()
-          .nullable()
-          .describe('Webhook signing secret, decrypted only with settings.system:read'),
+          .null()
+          .describe(
+            'Webhook signing secret. Never returned: always null (see webhookSecretConfigured).',
+          ),
         webhookSecretConfigured: z.boolean().describe('A webhook signing secret is stored'),
       })
       .describe('ID TECH Payment Service Gateway account'),
@@ -180,7 +176,7 @@ export function paymentTerminalSettingsRoutes(app: FastifyInstance): void {
         tags: ['Settings'],
         summary: 'Get payment terminal settings',
         description:
-          'The terminal provider accounts. Secrets are returned decrypted only to callers that also hold settings.system:read; otherwise null with a Configured flag. Needs access to every site.',
+          'The terminal provider accounts. Secrets are never returned: each is null with a Configured flag. Needs access to every site.',
         operationId: 'getPaymentTerminalSettings',
         security: [{ bearerAuth: [] }],
         response: {
@@ -196,8 +192,7 @@ export function paymentTerminalSettingsRoutes(app: FastifyInstance): void {
         [...map].map(([key, value]) => ({ key, value })),
         config.SETTINGS_ENCRYPTION_KEY,
       );
-      const secrets = await requestHasPermission(request, SECRET_SETTINGS_READ_PERMISSION);
-      const reveal = (v: string): string | null => (secrets && v !== '' ? v : null);
+      // Stored secrets are never returned (case 759): null with a Configured flag.
       return {
         simulatedAvailable: config.PAYMENT_TERMINALS_ALLOW_SIMULATED,
         webhookPath: '/v1/webhooks/payment-terminals/idtech',
@@ -206,11 +201,11 @@ export function paymentTerminalSettingsRoutes(app: FastifyInstance): void {
           verified: IDTECH_LIVE_VERIFIED,
           environment: parsed.idtech.environment,
           merchantId: parsed.idtech.merchantId,
-          apiKey: reveal(parsed.idtech.apiKey),
+          apiKey: null,
           apiKeyConfigured: stored(map.get(K.idtechApiKeyEnc)),
-          apiSecret: reveal(parsed.idtech.apiSecret),
+          apiSecret: null,
           apiSecretConfigured: stored(map.get(K.idtechApiSecretEnc)),
-          webhookSecret: reveal(parsed.idtech.webhookSecret),
+          webhookSecret: null,
           webhookSecretConfigured: stored(map.get(K.idtechWebhookSecretEnc)),
         },
       };

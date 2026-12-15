@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
-import { useParams, useNavigate } from 'react-router';
+import { Navigate, useParams, useNavigate } from 'react-router';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { DetailPage } from '@/components/ui/detail-page';
@@ -10,6 +10,7 @@ import { Card, CardContent } from '@/components/ui/card';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { PricingGroupPickList } from '@/components/pricing/PricingGroupPickList';
 import { api } from '@/lib/api';
+import { useHasPermission } from '@/lib/auth';
 import type { PricingGroup } from '@/lib/types';
 import { SaveError } from '@/components/ui/field-error';
 
@@ -18,6 +19,7 @@ export function SiteAssignPricing(): React.JSX.Element {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { t } = useTranslation();
+  const canAssign = useHasPermission('sites:write');
 
   const [pendingGroup, setPendingGroup] = useState<{ id: string; name: string } | null>(null);
 
@@ -34,6 +36,8 @@ export function SiteAssignPricing(): React.JSX.Element {
       void navigate(`/sites/${id ?? ''}?tab=pricing`);
     },
   });
+
+  if (!canAssign) return <Navigate replace to={`/sites/${id ?? ''}?tab=pricing`} />;
 
   return (
     <DetailPage backTo={`/sites/${id ?? ''}?tab=pricing`} title={t('sites.assignPricingGroup')}>

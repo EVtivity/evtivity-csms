@@ -1,7 +1,7 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-// Finance figures for the Dashboard (GitHub discussion 80): invoiced, received, outstanding
+// Finance figures for the Dashboard (GitHub discussion 80): session revenue, invoiced, received, outstanding
 // and overdue money, revenue per month or billing period, open invoices by age, payments
 // with money to assign and the refund history. Invoice and ledger data spans sites, so
 // every route needs access to every site, else 404.
@@ -22,6 +22,7 @@ import {
   paymentsToAssign,
 } from '@evtivity/services/finance-summary.service';
 import type { FinanceRange } from '@evtivity/services/finance-summary.service';
+import { financeSessionRevenue } from '@evtivity/services/finance-session-revenue.service';
 import {
   FINANCE_PAYMENT_SOURCES,
   FINANCE_PAYMENT_STATUSES,
@@ -34,7 +35,12 @@ import { zodSchema } from '../lib/zod-schema.js';
 import { errorWith, itemResponse, paginatedResponse } from '../lib/response-schemas.js';
 import { ERROR_CODES } from '../lib/error-codes.generated.js';
 import { requireAllSiteAccess } from '../lib/site-access.js';
-import { calendarDateIn, calendarDayBounds, parseCalendarDate } from '../lib/date-range.js';
+import {
+  addCalendarDays,
+  calendarDateIn,
+  calendarDayBounds,
+  parseCalendarDate,
+} from '../lib/date-range.js';
 import { DASHBOARD_RATE_LIMIT } from '../lib/dashboard-rate-limit.js';
 import { paymentRecordsOfOperatorStations } from '../lib/payment-site-scope.js';
 import { financePaymentListSort } from '../lib/sorts/finance-payment-list-sort.js';
@@ -107,6 +113,31 @@ const paymentsQuery = pageQuery.extend({
 });
 
 const cents = (what: string) => z.number().int().describe(`${what}, in cents`);
+
+const sessionRevenueResponse = z
+  .object({
+    currency: z.string().describe('Company currency every amount is in'),
+    from: z.string().describe('First day of the period'),
+    to: z.string().describe('Last day of the period'),
+    revenueCents: cents('Session revenue of the period, tax included'),
+    revenuePerSessionCents: cents('Average revenue of a billed session, tax included'),
+    transactions: z
+      .number()
+      .int()
+      .describe('Billed sessions plus reservation fee charges of the period'),
+    netRevenueCents: cents('Session revenue of the period, tax excluded'),
+    taxCents: cents('Tax included in the session revenue of the period'),
+    electricityCostCents: cents('Electricity cost of the sessions started in the period'),
+    profitCents: cents(
+      'Revenue excluding tax minus electricity cost; sessions without a cost and unpaid account sessions left out',
+    ),
+    costMissingSessionCount: z
+      .number()
+      .int()
+      .describe('Billed sessions without an electricity cost, left out of the profit'),
+    costMissingRevenueCents: cents('Revenue of those sessions, tax included'),
+  })
+  .loose();
 
 const summaryResponse = z
   .object({
@@ -324,6 +355,9 @@ async function sendBadRange(reply: FastifyReply, message: string): Promise<void>
   await reply.status(400).send({ error: message, code: 'VALIDATION_ERROR' });
 }
 
+/** The default period of the session revenue: the last 30 days, as the Dashboard shows. */
+const SESSION_REVENUE_DEFAULT_DAYS = 30;
+
 /** Turns calendar days into instants in the system timezone; an inverted range is null. */
 function instantRange(
   from: string | undefined,
@@ -370,6 +404,41 @@ export function financeRoutes(app: FastifyInstance): void {
         includeRefunds: await requestHasPermission(request, 'payments:read'),
       });
       return { ...summary, from: from ?? null, to: to ?? null };
+    },
+  );
+
+  app.get(
+    '/finance/session-revenue',
+    {
+      onRequest: [authorize('payments:read')],
+      config: DASHBOARD_RATE_LIMIT,
+      schema: {
+        tags: ['Finance'],
+        summary: 'Session revenue of a period',
+        operationId: 'getFinanceSessionRevenue',
+        description: `Session revenue of the period (ended sessions and reservation fees, minus refunds, by session start, the invoice payment date of a paid account session, or fee charge, in the system timezone): revenue with and without tax, tax, revenue per session, transactions, the electricity cost of the sessions started in the period and the profit, all totals of the period. Defaults to the last ${String(SESSION_REVENUE_DEFAULT_DAYS)} days up to today. Company currency only, every site. A user restricted to some sites gets 404 NOT_FOUND.`,
+        security: [{ bearerAuth: [] }],
+        querystring: zodSchema(rangeQuery),
+        response: { 200: itemResponse(sessionRevenueResponse), 400: badRange, 404: notFound },
+      },
+    },
+    async (request, reply) => {
+      if (!(await allSites(request, reply))) return;
+      const query = request.query as z.infer<typeof rangeQuery>;
+      if (!datesValid(query.from, query.to)) return sendBadRange(reply, 'Not a calendar date');
+      const timeZone = await getSystemTimezone();
+      const toDate = query.to ?? calendarDateIn(new Date(), timeZone);
+      const fromDate = query.from ?? addCalendarDays(toDate, 1 - SESSION_REVENUE_DEFAULT_DAYS);
+      const range = instantRange(fromDate, toDate, timeZone);
+      if (range?.since == null || range.until == null) {
+        return sendBadRange(reply, 'from is after to');
+      }
+      const figures = await financeSessionRevenue({
+        since: range.since,
+        until: range.until,
+        currency: await getCompanyCurrency(),
+      });
+      return { ...figures, from: fromDate, to: toDate };
     },
   );
 

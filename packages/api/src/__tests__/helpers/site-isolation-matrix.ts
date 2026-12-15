@@ -1781,6 +1781,13 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
   c('GET', '/finance/revenue', 'invoices:read', () => '/finance/revenue', 'NOT_FOUND'),
   c(
     'GET',
+    '/finance/session-revenue',
+    'payments:read',
+    () => '/finance/session-revenue',
+    'NOT_FOUND',
+  ),
+  c(
+    'GET',
     '/finance/outstanding-by-age',
     'invoices:read',
     () => '/finance/outstanding-by-age',
@@ -5249,7 +5256,7 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
   s(
     'POST',
     '/support-cases/:id/read',
-    'support:write',
+    'support:read',
     (f) => `/support-cases/${f.supportCase}/read`,
     'SUPPORT_CASE_NOT_FOUND',
     { unsited: true, body: () => ({}) },
@@ -6028,6 +6035,7 @@ export const SITE_ISOLATION_ALLOWLIST: AllowlistEntry[] = [
   ...(
     [
       ['POST', '/access-logs'],
+      ['POST', '/access-logs/me'],
       ['POST', '/portal/access-logs'],
     ] as const
   ).map(([method, path]) => ({ method, path, reason: "records the caller's own page access" })),

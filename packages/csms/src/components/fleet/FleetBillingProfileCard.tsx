@@ -312,7 +312,7 @@ export function FleetBillingProfileCard({
       }
       actions={
         canWrite && !editing ? (
-          <EditButton label={t('common.edit')} onClick={startEdit} />
+          <EditButton access={canWrite} label={t('common.edit')} onClick={startEdit} />
         ) : undefined
       }
       bodyClassName="text-sm"
@@ -452,7 +452,7 @@ export function FleetBillingProfileCard({
                 setEditing(false);
               }}
             />
-            <SaveButton isPending={mutation.isPending} />
+            <SaveButton access={canWrite} isPending={mutation.isPending} />
           </div>
         </form>
       ) : (

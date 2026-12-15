@@ -4,15 +4,24 @@
 import { OctagonX } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
+import { useWriteAllowed, type WriteAccess } from '@/lib/write-access';
 
 interface AbortButtonProps {
+  access: WriteAccess;
   onClick: () => void;
   label?: string;
   disabled?: boolean;
 }
 
-export function AbortButton({ onClick, label, disabled }: AbortButtonProps): React.JSX.Element {
+export function AbortButton({
+  access,
+  onClick,
+  label,
+  disabled,
+}: AbortButtonProps): React.JSX.Element | null {
+  const allowed = useWriteAllowed(access);
   const { t } = useTranslation();
+  if (!allowed) return null;
   return (
     <Button
       variant="destructive"

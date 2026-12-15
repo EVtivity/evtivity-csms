@@ -3,8 +3,10 @@
 
 import { Ban } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { useWriteAllowed, type WriteAccess } from '@/lib/write-access';
 
 interface VoidButtonProps {
+  access: WriteAccess;
   /** Defaults to button, so the button never submits a form it sits in. */
   type?: 'button' | 'submit';
   label: string;
@@ -16,12 +18,15 @@ interface VoidButtonProps {
 
 /** Voids an invoice or a payment authorization. Red, so it opens a confirmation dialog first. */
 export function VoidButton({
+  access,
   label,
   onClick,
   disabled,
   size,
   type = 'button',
-}: VoidButtonProps): React.JSX.Element {
+}: VoidButtonProps): React.JSX.Element | null {
+  const allowed = useWriteAllowed(access);
+  if (!allowed) return null;
   return (
     <Button
       type={type}

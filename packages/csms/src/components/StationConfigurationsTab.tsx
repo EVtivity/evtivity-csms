@@ -43,6 +43,7 @@ import { useCanSendOcppCommand } from '@/lib/ocpp-command-access';
 import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
 import { CancelButton } from '@/components/cancel-button';
 import { FormField } from '@/components/ui/form-field';
+import { useHasPermission } from '@/lib/auth';
 
 interface StationVariable {
   id: number;
@@ -114,6 +115,9 @@ export function StationConfigurationsTab({
   // the button is hidden without it.
   const canSend = useCanSendOcppCommand();
   const canPush = canSend('SetVariables');
+  const canReboot = canSend('Reset');
+  // Refreshing reads the station's variables with a station command (stations:write).
+  const canRefresh = useHasPermission('stations:write');
 
   const [spinning, setSpinning] = useState(false);
   const refreshMutation = useMutation({
@@ -263,17 +267,19 @@ export function StationConfigurationsTab({
               placeholder={t('common.search')}
               className="w-full sm:w-auto sm:min-w-40 sm:flex-1"
             />
-            <RefreshButton
-              label={refreshLabel}
-              size="sm"
-              compact
-              className="grow sm:grow-0"
-              disabled={!isOnline}
-              isPending={isRefreshing}
-              onClick={() => {
-                refreshMutation.mutate();
-              }}
-            />
+            {canRefresh && (
+              <RefreshButton
+                label={refreshLabel}
+                size="sm"
+                compact
+                className="grow sm:grow-0"
+                disabled={!isOnline}
+                isPending={isRefreshing}
+                onClick={() => {
+                  refreshMutation.mutate();
+                }}
+              />
+            )}
             {defaultTemplate != null && (
               <EntityLink
                 fallback={null}
@@ -289,6 +295,7 @@ export function StationConfigurationsTab({
             )}
             {canPush && (
               <UploadButton
+                access={canPush}
                 label={t('stations.pushConfiguration')}
                 size="sm"
                 compact
@@ -355,98 +362,110 @@ export function StationConfigurationsTab({
       </TabPanel>
 
       {/* Push Configuration dialog */}
-      <Dialog open={pushDialogOpen} onOpenChange={setPushDialogOpen}>
-        <DialogContent className="max-w-[95vw] md:max-w-lg">
-          <DialogHeader>
-            <DialogTitle>{t('stations.pushConfiguration')}</DialogTitle>
-          </DialogHeader>
-          <div className="grid gap-4">
-            <FormField id="push-config-template-select" label={t('stations.selectConfigTemplate')}>
-              <Select
+      {canPush && (
+        <Dialog open={pushDialogOpen} onOpenChange={setPushDialogOpen}>
+          <DialogContent className="max-w-[95vw] md:max-w-lg">
+            <DialogHeader>
+              <DialogTitle>{t('stations.pushConfiguration')}</DialogTitle>
+            </DialogHeader>
+            <div className="grid gap-4">
+              <FormField
                 id="push-config-template-select"
-                value={selectedTemplateId}
-                onChange={(e) => {
-                  setSelectedTemplateId(e.target.value);
-                  setPushResult(null);
-                }}
+                label={t('stations.selectConfigTemplate')}
               >
-                <option value="">{t('stations.selectConfigTemplate')}</option>
-                {filteredTemplates.map((tpl) => (
-                  <option key={tpl.id} value={tpl.id}>
-                    {tpl.name}
-                  </option>
-                ))}
-              </Select>
-            </FormField>
-            {pushResult != null && (
-              <div className="grid gap-2">
-                <span className="text-sm font-medium">{t('stations.pushConfigResult')}:</span>
-                <div className="flex items-center gap-2 flex-wrap">
-                  <Badge variant={pushResult.success ? 'success' : 'destructive'} className="w-fit">
-                    {pushResult.success ? 'Accepted' : 'Rejected'}
-                  </Badge>
-                  {pushResult.success && isOnline && (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => {
-                        setRebootConfirmOpen(true);
-                      }}
+                <Select
+                  id="push-config-template-select"
+                  value={selectedTemplateId}
+                  onChange={(e) => {
+                    setSelectedTemplateId(e.target.value);
+                    setPushResult(null);
+                  }}
+                >
+                  <option value="">{t('stations.selectConfigTemplate')}</option>
+                  {filteredTemplates.map((tpl) => (
+                    <option key={tpl.id} value={tpl.id}>
+                      {tpl.name}
+                    </option>
+                  ))}
+                </Select>
+              </FormField>
+              {pushResult != null && (
+                <div className="grid gap-2">
+                  <span className="text-sm font-medium">{t('stations.pushConfigResult')}:</span>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <Badge
+                      variant={pushResult.success ? 'success' : 'destructive'}
+                      className="w-fit"
                     >
-                      <RotateCcw className="h-4 w-4" />
-                      {t('stations.rebootStation')}
-                    </Button>
+                      {pushResult.success ? 'Accepted' : 'Rejected'}
+                    </Badge>
+                    {canReboot && pushResult.success && isOnline && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => {
+                          setRebootConfirmOpen(true);
+                        }}
+                      >
+                        <RotateCcw className="h-4 w-4" />
+                        {t('stations.rebootStation')}
+                      </Button>
+                    )}
+                  </div>
+                  {pushResult.results.length > 0 && (
+                    <div className="overflow-x-auto max-h-60">
+                      <Table>
+                        <TableHeader>
+                          <TableRow>
+                            {!isOcpp16 && <TableHead>{t('stations.component')}</TableHead>}
+                            <TableHead>{t('stations.variable')}</TableHead>
+                            <TableHead>{t('common.status')}</TableHead>
+                          </TableRow>
+                        </TableHeader>
+                        <TableBody>
+                          {pushResult.results.map((r, idx) => (
+                            <TableRow key={idx}>
+                              {!isOcpp16 && (
+                                <TableCell className="text-xs">{r.component}</TableCell>
+                              )}
+                              <TableCell className="text-xs">{r.variable}</TableCell>
+                              <TableCell>
+                                <Badge
+                                  variant={r.status === 'Accepted' ? 'success' : 'destructive'}
+                                >
+                                  {r.status}
+                                </Badge>
+                              </TableCell>
+                            </TableRow>
+                          ))}
+                        </TableBody>
+                      </Table>
+                    </div>
                   )}
                 </div>
-                {pushResult.results.length > 0 && (
-                  <div className="overflow-x-auto max-h-60">
-                    <Table>
-                      <TableHeader>
-                        <TableRow>
-                          {!isOcpp16 && <TableHead>{t('stations.component')}</TableHead>}
-                          <TableHead>{t('stations.variable')}</TableHead>
-                          <TableHead>{t('common.status')}</TableHead>
-                        </TableRow>
-                      </TableHeader>
-                      <TableBody>
-                        {pushResult.results.map((r, idx) => (
-                          <TableRow key={idx}>
-                            {!isOcpp16 && <TableCell className="text-xs">{r.component}</TableCell>}
-                            <TableCell className="text-xs">{r.variable}</TableCell>
-                            <TableCell>
-                              <Badge variant={r.status === 'Accepted' ? 'success' : 'destructive'}>
-                                {r.status}
-                              </Badge>
-                            </TableCell>
-                          </TableRow>
-                        ))}
-                      </TableBody>
-                    </Table>
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-          <DialogFooter>
-            <CancelButton
-              onClick={() => {
-                setPushDialogOpen(false);
-              }}
-            />
-            <Button
-              className="relative"
-              disabled={selectedTemplateId === '' || pushMutation.isPending}
-              onClick={() => {
-                pushMutation.mutate(selectedTemplateId);
-              }}
-            >
-              <ButtonPendingLabel pending={pushMutation.isPending}>
-                {t('stations.pushConfiguration')}
-              </ButtonPendingLabel>
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+              )}
+            </div>
+            <DialogFooter>
+              <CancelButton
+                onClick={() => {
+                  setPushDialogOpen(false);
+                }}
+              />
+              <Button
+                className="relative"
+                disabled={selectedTemplateId === '' || pushMutation.isPending}
+                onClick={() => {
+                  pushMutation.mutate(selectedTemplateId);
+                }}
+              >
+                <ButtonPendingLabel pending={pushMutation.isPending}>
+                  {t('stations.pushConfiguration')}
+                </ButtonPendingLabel>
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      )}
 
       <ConfirmDialog
         open={rebootConfirmOpen}

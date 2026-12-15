@@ -310,6 +310,7 @@ export function PersonalAiConfigCard({ surface }: PersonalAiConfigCardProps): Re
             </Button>
           )}
           <SaveButton
+            access="self"
             isPending={save.isPending}
             disabled={apiKey.trim() === ''}
             onClick={() => {

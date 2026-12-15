@@ -175,6 +175,9 @@
     "./finance-payments.service": {
       "import": "./src/finance-payments.service.ts"
     },
+    "./finance-session-revenue.service": {
+      "import": "./src/finance-session-revenue.service.ts"
+    },
     "./iso15118-send-decision": {
       "import": "./src/iso15118-send-decision.ts"
     },

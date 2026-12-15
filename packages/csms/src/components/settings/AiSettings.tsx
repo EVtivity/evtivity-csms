@@ -17,7 +17,6 @@ import { SaveButton } from '@/components/save-button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { PasswordInput } from '@/components/ui/password-input';
 import {
   AiProviderSelect,
   AiEffortSelect,
@@ -27,7 +26,16 @@ import {
 import { AiDataNotice } from '@/components/ai/AiDataNotice';
 import { AI_STATUS_KEY } from '@/components/ai/use-ai-status';
 import { useLoadedValues } from '@/hooks/use-loaded-values';
-import { useSaveKeys } from './ai-settings-save';
+import { providerKeyConfigured, useSaveKeys } from './ai-settings-save';
+import { StoredSecretInput } from './StoredSecretInput';
+import { useMfaStatus } from '@/components/profile/mfa-status';
+import {
+  FactorProofField,
+  proofRejection,
+  type FactorProof,
+  type ProofRejection,
+} from '@/components/FactorProofField';
+import { secretChange, settingSecret } from './stored-secret';
 import type { Values } from './ai-settings-save';
 import { AiAdvancedOptions, AiPromptSummary } from './AiAdvancedOptions';
 import { AiInsightsSettings, AiMcpSettings } from './AiOpsSettings';
@@ -48,7 +56,7 @@ import { isCustomModel, isDefaultPrompt, useAiDefaults } from '@/components/ai/u
 import { api } from '@/lib/api';
 import { isDataRetentionSettingKey } from '@evtivity/lib/data-retention';
 import { DataRetentionLink } from './DataRetentionSettings';
-import { useHasAllSiteAccess, useHasPermission } from '@/lib/auth';
+import { useHasAllSiteAccess, useHasCompanyWidePermission, useHasPermission } from '@/lib/auth';
 import { getErrorMessage } from '@/lib/error-message';
 import { SavedMessage } from '@/components/saved-message';
 import { formatNumber } from '@/lib/formatting';
@@ -100,6 +108,8 @@ const PROVIDER_KEYS = AI_PROVIDER_IDS.flatMap((p) => [
   aiProviderApiKeySettingKey(p),
   aiProviderBaseUrlSettingKey(p),
 ]);
+const BASE_URL_KEYS = AI_PROVIDER_IDS.map((p) => aiProviderBaseUrlSettingKey(p));
+
 const CHATBOT_KEYS = [
   'chatbotAi.provider',
   'chatbotAi.model',
@@ -125,6 +135,8 @@ function loadValues(settings: Record<string, unknown> | undefined): Values {
   for (const key of [...PROVIDER_KEYS, ...CHATBOT_KEYS, ...SUPPORT_KEYS]) {
     out[key] = asString(settings?.[key]);
   }
+  // A stored API key is never shown (security case 759): its field starts empty.
+  for (const p of AI_PROVIDER_IDS) out[aiProviderApiKeySettingKey(p)] = '';
   out['chatbotAi.effort'] =
     out['chatbotAi.effort'] !== '' ? (out['chatbotAi.effort'] ?? '') : 'medium';
   out['supportAi.effort'] =
@@ -157,7 +169,11 @@ interface CardProps extends AiSettingsProps {
  */
 export function AiSettings({ settings }: AiSettingsProps): React.JSX.Element {
   const { t } = useTranslation();
-  const canWrite = useHasPermission('settings.ai:write');
+  // Every AI setting saves through PUT /v1/settings/:key, which checks
+  // settings.system:write and access to every site.
+  const canWriteAi = useHasPermission('settings.ai:write');
+  const canWriteSystem = useHasCompanyWidePermission('settings.system:write');
+  const canWrite = canWriteAi && canWriteSystem;
   const canReadUsage = useHasPermission('aiUsage:read');
   const allSites = useHasAllSiteAccess();
   const showUsage = canReadUsage && allSites;
@@ -265,13 +281,46 @@ function useFormValues(settings: Record<string, unknown> | undefined): {
   return { loaded, taken, values, set };
 }
 
-/** Providers and keys: one API key per provider, the base URL behind a disclosure. */
+/**
+ * Providers and keys: one API key per provider, the base URL behind a
+ * disclosure. The GET never returns a stored key (security case 759): a stored
+ * key shows as configured, typing a key replaces it, and Remove clears it.
+ */
 function AiProvidersCard({ settings, canWrite }: CardProps): React.JSX.Element {
   const { t } = useTranslation();
   const { taken, values, set } = useFormValues(settings);
-  // Compared with the values this form loaded, so an API key the user did not
-  // edit is not sent and a key another user rotated since stays.
-  const save = useSaveKeys(PROVIDER_KEYS, taken, (_k, v) => v.trim());
+  const [removing, setRemoving] = useState<ReadonlySet<string>>(() => new Set());
+  // A base URL decides where the provider key goes: a change clears the stored
+  // key and needs a fresh proof from the session (security case 760).
+  const { data: mfaStatus } = useMfaStatus();
+  const proofKinds = mfaStatus?.factorProofKinds ?? [];
+  const [proof, setProof] = useState<FactorProof | null>(null);
+  const [proofFailure, setProofFailure] = useState<ProofRejection | null>(null);
+  const [proofAsked, setProofAsked] = useState(false);
+  const [proofRound, setProofRound] = useState(0);
+  const movedUrls = BASE_URL_KEYS.filter(
+    (k) => (values[k] ?? '').trim() !== (taken[k] ?? '').trim(),
+  );
+  const needsProof = proofKinds.length > 0 && movedUrls.length > 0;
+  // Base URLs compared with the values this form loaded. An API key goes only
+  // when typed or removed, so a key another user rotated since stays.
+  const save = useSaveKeys(
+    BASE_URL_KEYS,
+    taken,
+    (_k, v) => v.trim(),
+    (current) =>
+      AI_PROVIDER_IDS.flatMap((p) => {
+        const keyKey = aiProviderApiKeySettingKey(p);
+        const change = secretChange(
+          current[keyKey] ?? '',
+          settingSecret(settings, keyKey),
+          removing.has(keyKey),
+          taken[keyKey] ?? '',
+        );
+        return change !== undefined ? [[keyKey, change] as const] : [];
+      }),
+    () => (needsProof && proof != null ? { proof } : undefined),
+  );
   return (
     <Card>
       <CardHeader>
@@ -283,17 +332,28 @@ function AiProvidersCard({ settings, canWrite }: CardProps): React.JSX.Element {
           const keyKey = aiProviderApiKeySettingKey(p);
           const urlKey = aiProviderBaseUrlSettingKey(p);
           const baseUrl = values[urlKey] ?? '';
+          const keyDropped =
+            movedUrls.includes(urlKey) &&
+            settingSecret(settings, keyKey).configured &&
+            (values[keyKey] ?? '').trim() === '';
           return (
             <CardSection as="fieldset" key={p} className="space-y-4">
               <legend className="px-1 text-sm font-medium">{PROVIDER_LABELS[p]}</legend>
               <FormField id={`ai-${p}-key`} label={t('settings.aiApiKey')}>
-                <PasswordInput
+                <StoredSecretInput
                   id={`ai-${p}-key`}
-                  autoComplete="off"
-                  disabled={!canWrite}
+                  canWrite={canWrite}
                   value={values[keyKey] ?? ''}
-                  onChange={(e) => {
-                    set(keyKey)(e.target.value);
+                  onChange={set(keyKey)}
+                  secret={settingSecret(settings, keyKey)}
+                  removing={removing.has(keyKey)}
+                  onRemovingChange={(on) => {
+                    setRemoving((prev) => {
+                      const next = new Set(prev);
+                      if (on) next.add(keyKey);
+                      else next.delete(keyKey);
+                      return next;
+                    });
                   }}
                 />
               </FormField>
@@ -319,16 +379,53 @@ function AiProvidersCard({ settings, canWrite }: CardProps): React.JSX.Element {
                   />
                 </FormField>
               </AiAdvancedOptions>
+              {movedUrls.includes(urlKey) && (
+                <InfoNote tone="warning">
+                  {keyDropped
+                    ? t('settings.aiBaseUrlKeyCleared')
+                    : t('settings.aiBaseUrlPersonalKeysCleared')}
+                </InfoNote>
+              )}
             </CardSection>
           );
         })}
+        {canWrite && needsProof && (
+          <FactorProofField
+            key={`ai-providers-${String(proofRound)}`}
+            idPrefix="ai-providers-proof"
+            kinds={proofKinds}
+            codeMethod={mfaStatus?.mfaMethod ?? null}
+            description={t('settings.aiBaseUrlProofHint')}
+            onChange={setProof}
+            rejection={proofFailure}
+            showMissing={proofAsked}
+          />
+        )}
         {canWrite && (
           <div className="flex items-center justify-end gap-4">
             <SaveStatus m={save} />
             <SaveButton
+              access={canWrite}
               isPending={save.isPending}
               onClick={() => {
-                save.mutate(values);
+                if (needsProof && proof == null) {
+                  setProofAsked(true);
+                  return;
+                }
+                save.mutate(values, {
+                  onError: (err: unknown) => {
+                    setProofFailure(proofRejection(err));
+                  },
+                  onSuccess: () => {
+                    // The reload never returns a key: clear the typed keys and removals.
+                    setRemoving(new Set());
+                    for (const p of AI_PROVIDER_IDS) set(aiProviderApiKeySettingKey(p))('');
+                    setProof(null);
+                    setProofAsked(false);
+                    setProofFailure(null);
+                    setProofRound((n) => n + 1);
+                  },
+                });
               }}
             />
           </div>
@@ -382,8 +479,7 @@ function AiSurfaceCard({
   });
 
   const providerValue = values[`${prefix}.provider`] ?? '';
-  const keyValue = settings?.[`ai.${providerValue}.apiKeyEnc`];
-  const providerHasKey = providerValue === '' || (typeof keyValue === 'string' && keyValue !== '');
+  const providerHasKey = providerValue === '' || providerKeyConfigured(settings, providerValue);
   const prompt = values[`${prefix}.systemPrompt`] ?? '';
   return (
     <Card>
@@ -399,10 +495,14 @@ function AiSurfaceCard({
           label={t(`settings.aiSurface.${surface}.enabled`)}
           checked={enabled}
           disabled={!canWrite || toggle.isPending}
-          onCheckedChange={(checked) => {
-            setEnabled(checked);
-            toggle.mutate(checked);
-          }}
+          onCheckedChange={
+            canWrite
+              ? (checked) => {
+                  setEnabled(checked);
+                  toggle.mutate(checked);
+                }
+              : undefined
+          }
         />
         {toggle.isError && (
           <SaveError>{getErrorMessage(toggle.error, t, 'settings.aiSaveFailed')}</SaveError>
@@ -483,6 +583,7 @@ function AiSurfaceCard({
           <div className="flex items-center justify-end gap-4">
             <SaveStatus m={save} />
             <SaveButton
+              access={canWrite}
               isPending={save.isPending}
               onClick={() => {
                 save.mutate(values);
@@ -552,6 +653,7 @@ function AiLimitsCard({ settings, canWrite }: CardProps): React.JSX.Element {
           <div className="flex items-center justify-end gap-4">
             <SaveStatus m={save} />
             <SaveButton
+              access={canWrite}
               isPending={save.isPending}
               disabled={invalidLimits.length > 0}
               onClick={() => {

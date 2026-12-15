@@ -196,6 +196,7 @@ export function LegalDraftEditor({
         {canWrite && (
           <div className="flex flex-wrap items-center gap-2">
             <SaveButton
+              access={canWrite}
               type="button"
               variant="outline"
               isPending={save.isPending}
@@ -206,6 +207,7 @@ export function LegalDraftEditor({
             />
             {doc.hasDraft && (
               <RemoveButton
+                access={canWrite}
                 label={t('legalDocuments.editor.discardDraft')}
                 onClick={() => {
                   setConfirmDiscard(true);

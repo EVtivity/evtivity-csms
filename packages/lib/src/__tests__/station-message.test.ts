@@ -290,6 +290,13 @@ describe('renderStationMessage', () => {
       expect(result).toBe('Reserved\n\nuntil 3:45 PM');
     });
 
+    it('renders the station OCPP ID in a template an operator adds it to', async () => {
+      await setBody('{{brandLine}}\nStation {{stationOcppId}}\n{{pricingDisplay}}');
+      expect(await renderStationMessage('available', { ...baseContext, brandLine: 'ACME' })).toBe(
+        'ACME\nStation CS-1234\n$0.30/kWh + $0.02/min',
+      );
+    });
+
     it('renders the brand line, or the company name when it is empty', async () => {
       await setBody('{{brandLine}}\n{{stationOcppId}}');
       expect(await renderStationMessage('available', { ...baseContext, brandLine: 'ACME' })).toBe(

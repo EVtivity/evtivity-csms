@@ -172,7 +172,7 @@ export function DriverDetailsTab({ driver, timezone }: DriverDetailsTabProps): R
         title={t('common.details')}
         actions={
           !editing && driver.erasedAt == null ? (
-            <EditButton label={t('common.edit')} onClick={startEdit} />
+            <EditButton access="drivers:write" label={t('common.edit')} onClick={startEdit} />
           ) : undefined
         }
       >
@@ -183,6 +183,7 @@ export function DriverDetailsTab({ driver, timezone }: DriverDetailsTabProps): R
               firstName={driver.firstName}
               lastName={driver.lastName}
               description={t('avatar.editDescriptionDriver')}
+              access="drivers:write"
               {...(canWrite ? { onSave: saveAvatar } : {})}
             />
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
@@ -275,7 +276,7 @@ export function DriverDetailsTab({ driver, timezone }: DriverDetailsTabProps): R
                   setHasSubmittedEdit(false);
                 }}
               />
-              <SaveButton isPending={updateMutation.isPending} />
+              <SaveButton access="drivers:write" isPending={updateMutation.isPending} />
             </div>
           </form>
         ) : (

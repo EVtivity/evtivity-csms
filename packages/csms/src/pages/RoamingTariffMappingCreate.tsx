@@ -79,6 +79,7 @@ export function RoamingTariffMappingCreate(): React.JSX.Element {
                 }}
               />
               <CreateButton
+                access="roaming:write"
                 label={t('common.create')}
                 type="submit"
                 disabled={createMutation.isPending}

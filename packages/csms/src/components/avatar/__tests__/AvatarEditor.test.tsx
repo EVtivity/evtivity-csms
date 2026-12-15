@@ -36,10 +36,14 @@ vi.mock('@/lib/api', () => {
   return { api: { put: putMock, post: postMock, delete: deleteMock }, ApiError, getApiErrorCode };
 });
 
-vi.mock('@/lib/auth', () => ({
-  useHasPermission: () => false,
-  useHasAllSiteAccess: () => false,
-}));
+vi.mock('@/lib/auth', async () => {
+  const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
+  const mocked = {
+    useHasPermission: () => false,
+    useHasAllSiteAccess: () => false,
+  };
+  return { ...mocked, useAuth: mockUseAuth(mocked) };
+});
 vi.mock('@/hooks/use-feature-flags', () => ({
   useFeatureFlags: () => ({ flags: { fileStorageEnabled: storage.enabled } }),
 }));
@@ -51,6 +55,7 @@ vi.mock('@evtivity/lib/account-avatar', async (importOriginal) => ({
 
 import { ApiError } from '@/lib/api';
 import { AvatarField } from '../AvatarField';
+import { AvatarEditor } from '../AvatarEditor';
 import { applyAvatarChoice, OWN_AVATAR_PATH } from '@/lib/avatar';
 import type { AvatarChoice } from '@/lib/avatar';
 
@@ -70,6 +75,7 @@ function renderField(
       avatar={avatar}
       firstName="Ana"
       lastName="Lee"
+      access="self"
       {...(onSave != null ? { onSave } : {})}
     />,
   );
@@ -271,6 +277,7 @@ describe('AvatarField inside an edit form', () => {
           avatar={SAVED}
           firstName="Ana"
           lastName="Lee"
+          access="self"
           onSave={() => Promise.resolve()}
         />
       </form>
@@ -297,5 +304,36 @@ describe('AvatarField inside an edit form', () => {
     });
     expect(screen.getByRole('dialog')).toBeTruthy();
     expect(onSubmit).not.toHaveBeenCalled();
+  });
+});
+
+describe('avatar write access', () => {
+  it('shows no Edit Avatar to a viewer without the write permission of the access', () => {
+    render(
+      <AvatarField
+        avatar={SAVED}
+        firstName="Ana"
+        lastName="Lee"
+        access="drivers:write"
+        onSave={() => Promise.resolve()}
+      />,
+    );
+    expect(screen.queryByRole('button', { name: /avatar\.edit/ })).toBeNull();
+  });
+
+  it('renders no Save or Remove in the editor without the write permission', async () => {
+    render(
+      <AvatarEditor
+        avatar={SAVED}
+        firstName="Ana"
+        lastName="Lee"
+        access="users:write"
+        onSave={() => Promise.resolve()}
+        onDone={() => undefined}
+      />,
+    );
+    await screen.findByRole('button', { name: /avatar\.random/ });
+    expect(screen.queryByRole('button', { name: /^common\.save$/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^avatar\.remove$/ })).toBeNull();
   });
 });

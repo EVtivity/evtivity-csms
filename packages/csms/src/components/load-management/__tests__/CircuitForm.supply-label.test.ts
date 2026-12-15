@@ -8,6 +8,12 @@ vi.mock('@/components/saved-message', () => ({ useSavedToast: () => () => undefi
 
 import { circuitSupplyLabel } from '../CircuitForm';
 
+// The viewer may use the write controls these tests drive.
+vi.mock('@/lib/auth', () => ({
+  useAuth: (select: (s: Record<string, unknown>) => unknown) =>
+    select({ permissions: ['loadManagement:write'] }),
+}));
+
 describe('circuitSupplyLabel', () => {
   it('shows one conductor phase as single phase at the phase to neutral voltage', () => {
     expect(circuitSupplyLabel(120, 1)).toEqual({ voltage: '120', threePhase: false });

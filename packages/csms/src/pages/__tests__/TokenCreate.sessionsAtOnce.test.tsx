@@ -19,6 +19,11 @@ vi.mock('@/lib/api', () => ({
 vi.mock('@/components/driver-combobox', () => ({ DriverCombobox: () => null }));
 vi.mock('@/components/token/TokenFleetSelect', () => ({ TokenFleetSelect: () => null }));
 vi.mock('@/components/saved-message', () => ({ useCreatedToast: () => vi.fn() }));
+vi.mock('@/lib/auth', async () => {
+  const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
+  const mocked = { useHasPermission: (permission: string) => permission === 'tokens:write' };
+  return { ...mocked, useAuth: mockUseAuth(mocked) };
+});
 
 import { TokenCreate } from '../TokenCreate';
 

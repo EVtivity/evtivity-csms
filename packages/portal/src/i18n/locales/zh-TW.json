@@ -750,7 +750,7 @@
     "FLEET_BILLING_OLD_PODS_CONNECTED": "仍有舊版本的處理程序處於連線狀態。請完成升級後再變更車隊計費。",
     "FLEET_BILLING_VERSION_CHECK_STALE": "Worker 最近未執行版本檢查，無法確認升級。請檢查 Worker 是否正在執行，然後再變更車隊計費。",
     "FLEET_BILLING_CONTACT_REQUIRED": "自動開立發票和寄送發票電子郵件需要車隊至少有一個帳單聯絡人。",
-    "FLEET_INVOICE_PERIOD_EXISTS": "該車隊在此帳期已有發票。請先開立貸項通知單，再重新為該帳期開立發票。",
+    "FLEET_INVOICE_PERIOD_EXISTS": "本月已有發票。",
     "FLEET_INVOICE_NOTHING_TO_BILL": "該車隊在此帳期沒有可開立發票的未計費且有費用的工作階段。",
     "FLEET_HAS_OPEN_BILLING": "此車隊有記帳到其帳戶的工作階段，無法刪除。請改為關閉記帳計費。",
     "FLEET_HAS_RESERVATIONS": "此車隊有車隊預約，無法刪除。預約將作為歷史記錄保留。",

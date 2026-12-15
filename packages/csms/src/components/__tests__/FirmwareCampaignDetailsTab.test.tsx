@@ -11,10 +11,11 @@ const { getMock, patchMock } = vi.hoisted(() => ({
   patchMock: vi.fn(),
 }));
 
-vi.mock('@/lib/auth', () => ({
-  useHasAllSiteAccess: () => true,
-  useHasPermission: () => true,
-}));
+vi.mock('@/lib/auth', async () => {
+  const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
+  const mocked = { useHasAllSiteAccess: () => true, useHasPermission: () => true };
+  return { ...mocked, useAuth: mockUseAuth(mocked) };
+});
 
 vi.mock('react-i18next', () => ({
   initReactI18next: { type: '3rdParty', init: () => undefined },

@@ -8,6 +8,7 @@ import { DateRangeControl } from '@/components/DateRangeControl';
 import { queryState } from '@/components/charts/ChartBody';
 import { StatCard, StatGrid } from '@/components/dashboard/StatCard';
 import { DashboardSectionHeader } from '@/components/dashboard/DashboardSectionHeader';
+import { FinanceRevenueCards } from '@/components/dashboard/FinanceRevenueCards';
 import { useDateRange } from '@/hooks/useDateRange';
 import { api } from '@/lib/api';
 import { formatCalendarDate, formatCents, formatNumberUpTo } from '@/lib/formatting';
@@ -39,12 +40,13 @@ function summaryUrl(from: string, to: string): string {
 }
 
 interface FinanceSectionProps {
-  /** payments:read: the Refunds card. */
+  /** payments:read: the session revenue cards and the Refunds card. */
   canReadPayments: boolean;
 }
 
 /**
- * The finance stat cards of the Dashboard (invoices:read, all sites): the money
+ * The finance stat cards of the Finance Manager's Dashboard (invoices:read, all sites):
+ * the session revenue of the period (payments:read), the invoiced and received money
  * of a period against the period before and the open invoices of every period.
  * The finance charts and tables are layout panels (`FinanceRevenueWidget` and
  * the others), so a user moves and hides them like every other panel.
@@ -127,6 +129,8 @@ export function FinanceSection({ canReadPayments }: FinanceSectionProps): React.
           />
         }
       />
+
+      {canReadPayments && <FinanceRevenueCards from={from} to={to} />}
 
       <StatGrid>
         <StatCard

@@ -51,6 +51,18 @@ vi.mock('@/lib/api', async (importOriginal) => {
 
 import { DataRetentionLink, DataRetentionSettings } from '../DataRetentionSettings';
 
+// The viewer holds the write permissions of the controls under test, at every site.
+const granted = vi.hoisted(() => new Set<string>([]));
+vi.mock('@/lib/auth', async () => {
+  const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
+  const mocked = {
+    useHasPermission: (perm: string) => granted.has(perm),
+    useHasAllSiteAccess: () => true,
+    useHasCompanyWidePermission: (perm: string) => granted.has(perm),
+  };
+  return { ...mocked, useAuth: mockUseAuth(mocked) };
+});
+
 const DEFAULTS = Object.fromEntries(
   DATA_RETENTION_KEYS.map((key) => [key, DATA_RETENTION_SETTINGS[key].defaultDays]),
 );
@@ -87,6 +99,7 @@ describe('DataRetentionSettings', () => {
   });
   afterEach(() => {
     cleanup();
+    granted.clear();
   });
 
   it('shows one card per group, every setting and the storage warning', async () => {
@@ -181,6 +194,29 @@ describe('DataRetentionSettings', () => {
     );
     expect(ocpp.disabled).toBe(true);
     expect(screen.queryByRole('button', { name: /common.save/ })).toBeNull();
+  });
+
+  it('keeps the AI retention rows read-only without settings.ai:write', async () => {
+    renderTab(true);
+    const ai = await screen.findByLabelText<HTMLInputElement>(
+      'settings.dataRetention.rows.aiConversations.label',
+    );
+    expect(ai.disabled).toBe(true);
+    expect(
+      screen.getByLabelText<HTMLInputElement>('settings.dataRetention.rows.aiInsights.label')
+        .disabled,
+    ).toBe(true);
+    expect(
+      screen.getByLabelText<HTMLInputElement>('settings.dataRetention.rows.meterValues.label')
+        .disabled,
+    ).toBe(false);
+    cleanup();
+    granted.add('settings.ai:write');
+    renderTab(true);
+    const editable = await screen.findByLabelText<HTMLInputElement>(
+      'settings.dataRetention.rows.aiConversations.label',
+    );
+    expect(editable.disabled).toBe(false);
   });
 
   it('links moved inputs to the tab', () => {

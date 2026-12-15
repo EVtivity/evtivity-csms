@@ -3,8 +3,10 @@
 
 import { Calculator } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { useWriteAllowed, type WriteAccess } from '@/lib/write-access';
 
 interface RecalculateButtonProps {
+  access: WriteAccess;
   /** Defaults to button, so the button never submits a form it sits in. */
   type?: 'button' | 'submit';
   label: string;
@@ -15,12 +17,15 @@ interface RecalculateButtonProps {
 
 /** Outline action that recomputes stored values (such as a site's electricity cost). */
 export function RecalculateButton({
+  access,
   label,
   onClick,
   disabled,
   size,
   type = 'button',
-}: RecalculateButtonProps): React.JSX.Element {
+}: RecalculateButtonProps): React.JSX.Element | null {
+  const allowed = useWriteAllowed(access);
+  if (!allowed) return null;
   return (
     <Button
       type={type}

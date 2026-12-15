@@ -337,6 +337,7 @@ export function UserCreate(): React.JSX.Element {
                 }}
               />
               <CreateButton
+                access="users:write"
                 label={t('common.create')}
                 type="submit"
                 disabled={createMutation.isPending}

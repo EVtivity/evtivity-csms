@@ -27,10 +27,14 @@ vi.mock('@/lib/api', () => ({
   getApiErrorFieldDetails: () => ({}),
 }));
 
-vi.mock('@/lib/auth', () => ({
-  useHasCompanyWidePermission: () => true,
-  useHasPermission: () => false,
-}));
+vi.mock('@/lib/auth', async () => {
+  const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
+  const mocked = {
+    useHasCompanyWidePermission: () => true,
+    useHasPermission: () => false,
+  };
+  return { ...mocked, useAuth: mockUseAuth(mocked) };
+});
 
 vi.mock('@/components/ui/toast', () => ({
   useToast: () => ({ toast: vi.fn() }),

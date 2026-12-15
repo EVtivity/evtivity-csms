@@ -10,17 +10,16 @@ import {
 import { config as apiConfig } from './config.js';
 
 /**
- * The `Enc` suffix is a contract: storage is AES-256-GCM ciphertext, GETs
- * decrypt before returning, and writes encrypt before storing. These helpers
- * centralize the rule so every settings route applies it identically.
+ * The `Enc` suffix is a contract: storage is AES-256-GCM ciphertext, writes
+ * encrypt before storing, and only server code decrypts (to send mail, call a
+ * provider, run a Test Connection). No settings GET returns a stored secret:
+ * it returns the secret's field as null and a `Configured` flag (owner
+ * decision 2026-12-14, security case 759). These helpers centralize the rule
+ * so every settings route applies it identically. The one exception is by
+ * design: `GET /v1/portal/chargers/map-config` serves the Google Maps browser
+ * key (`googleMaps.apiKeyEnc`) to every caller, since the map loads it in the
+ * browser; restrict that key to the CSMS and portal referrers at Google.
  */
-
-/**
- * The permission that reads stored secrets in plaintext: the generic settings
- * GET requires it, and the payment provider settings GETs (`payments:read`)
- * include their decrypted secrets only for callers that also hold it.
- */
-export const SECRET_SETTINGS_READ_PERMISSION = 'settings.system:read';
 
 export function isEncryptedAtRest(key: string): boolean {
   return key.endsWith('Enc');
@@ -77,7 +76,8 @@ export function clearSettingsDecryptCache(): void {
 
 /**
  * Returns the plaintext for an *Enc key, or the value as-is for any other
- * key. Safe to call on every row in a bulk GET; non-Enc keys pass straight
+ * key. For server use only (sending, provider calls, connection tests): a
+ * settings reply never carries the result (case 759). Safe to call on every row in a bulk GET; non-Enc keys pass straight
  * through. Empty strings and missing encryption keys also pass through.
  */
 export function decryptForRead(key: string, value: unknown): unknown {
@@ -89,15 +89,14 @@ export function decryptForRead(key: string, value: unknown): unknown {
 }
 
 /**
- * Reads stored settings rows into a GET reply that holds secrets decrypted
- * only for callers with `SECRET_SETTINGS_READ_PERMISSION` (P12, owner
- * decision 2026-10-04). Every `*Enc` key is null otherwise, and every one gets
- * a `<key without Enc>Configured` flag (`pnc.hubject.clientSecretEnc` ->
- * `pnc.hubject.clientSecretConfigured`), whether the caller reads it or not.
+ * Reads stored settings rows into a GET reply that never holds a stored
+ * secret (owner decision 2026-12-14, security case 759): every `*Enc` key is
+ * null and gets a `<key without Enc>Configured` flag
+ * (`pnc.hubject.clientSecretEnc` -> `pnc.hubject.clientSecretConfigured`),
+ * true when a value is stored. Every other key passes through.
  */
-export function readSettingsWithSecrets(
+export function readSettingsWithSecretFlags(
   rows: ReadonlyArray<{ key: string; value: unknown }>,
-  canReadSecrets: boolean,
 ): Record<string, unknown> {
   const result: Record<string, unknown> = {};
   for (const row of rows) {
@@ -105,10 +104,27 @@ export function readSettingsWithSecrets(
       result[row.key] = row.value;
       continue;
     }
-    result[secretConfiguredKey(row.key)] = typeof row.value === 'string' && row.value !== '';
-    result[row.key] = canReadSecrets ? decryptForRead(row.key, row.value) : null;
+    result[secretConfiguredKey(row.key)] = isStoredSecret(row.value);
+    result[row.key] = null;
   }
   return result;
+}
+
+/**
+ * One setting as a settings reply returns it: `{ key, value }`, and for an
+ * `*Enc` key `{ key, value: null, configured }` (security case 759).
+ */
+export function settingItemForReply(
+  key: string,
+  value: unknown,
+): { key: string; value: unknown; configured?: boolean } {
+  if (!isEncryptedAtRest(key)) return { key, value };
+  return { key, value: null, configured: isStoredSecret(value) };
+}
+
+/** A stored `*Enc` value is set (a non-empty ciphertext). */
+export function isStoredSecret(value: unknown): boolean {
+  return typeof value === 'string' && value !== '';
 }
 
 /** The `Configured` flag name of an `*Enc` setting key. */

@@ -4,7 +4,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { type CircuitStationStatus } from './CircuitStationTable';
-import { unitBudgetsQueryKey, type UnitBudgetUnit } from './StationUnitBudgetRows';
+import { unitBudgetsQueryKey, type UnitBudgetUnit } from './unit-budget-types';
 
 interface UnitBudgetsReply {
   stationId: string;

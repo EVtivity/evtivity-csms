@@ -224,12 +224,13 @@ describe('api refresh and action logging', () => {
     fetchMock.mockResolvedValue(res(200));
 
     await api.post('/v1/access-logs', { action: 'login' });
+    await api.post('/v1/access-logs/me', { action: 'login' });
     await api.post('/v1/auth/login', { email: 'x', password: 'y' });
     await api.post('/v1/', {});
     await Promise.resolve();
     await Promise.resolve();
 
-    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(fetchMock).toHaveBeenCalledTimes(4);
   });
 
   it('does not log a failed mutation', async () => {

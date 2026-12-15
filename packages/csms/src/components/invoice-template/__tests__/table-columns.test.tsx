@@ -3,6 +3,21 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+
+// The auth store the shared write buttons read resolves the theme with matchMedia on load.
+vi.hoisted(() => {
+  Object.defineProperty(window, 'matchMedia', {
+    writable: true,
+    value: (query: string) => ({
+      matches: false,
+      media: query,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+      addListener: () => undefined,
+      removeListener: () => undefined,
+    }),
+  });
+});
 import {
   DEFAULT_INVOICE_DOCUMENTS,
   defaultInvoiceColumn,
@@ -16,6 +31,7 @@ import { INVOICE_LABELS } from '@evtivity/lib/invoice-labels';
 const i18nState = vi.hoisted(() => ({ language: 'en' }));
 
 vi.mock('react-i18next', () => ({
+  initReactI18next: { type: '3rdParty', init: () => undefined },
   useTranslation: () => ({
     t: (key: string, opts?: Record<string, unknown>) => {
       if (typeof opts?.['name'] === 'string') return `${key}:${opts['name']}`;

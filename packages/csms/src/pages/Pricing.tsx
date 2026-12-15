@@ -68,6 +68,7 @@ export function Pricing(): React.JSX.Element {
             </Button>
             {canWrite && (
               <CreateButton
+                access="pricing:write"
                 label={t('pricing.createPricingGroup')}
                 onClick={() => {
                   void navigate('/pricing/new');

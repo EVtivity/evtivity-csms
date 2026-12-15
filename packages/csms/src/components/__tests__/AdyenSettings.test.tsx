@@ -53,9 +53,13 @@ vi.mock('@/lib/api', () => {
 vi.mock('@/lib/config', () => ({ API_BASE_URL: 'https://api.example.com' }));
 // canWrite stands for settings.payment:write, the permission of the Adyen
 // routes. payments:write alone never opens the form.
-vi.mock('@/lib/auth', () => ({
-  useHasPermission: (perm: string) => perm === 'settings.payment:write' && permission.canWrite,
-}));
+vi.mock('@/lib/auth', async () => {
+  const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
+  const mocked = {
+    useHasPermission: (perm: string) => perm === 'settings.payment:write' && permission.canWrite,
+  };
+  return { ...mocked, useAuth: mockUseAuth(mocked) };
+});
 vi.mock('@/components/ui/toast', () => ({ useToast: () => ({ toast: toastMock }) }));
 
 import { ApiError } from '@/lib/api';

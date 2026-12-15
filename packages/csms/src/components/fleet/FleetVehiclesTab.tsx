@@ -18,17 +18,21 @@ import {
 import { useListSort, type ListSort } from '@/hooks/use-list-sort';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { api } from '@/lib/api';
-import { useIsFleetUser } from '@/lib/auth';
+import { useHasPermission, useIsFleetUser } from '@/lib/auth';
+import { useCanAddFleetMemberDirectly } from '@/components/fleet/use-fleet-member-add';
 
 interface FleetVehiclesTabProps {
   fleetId: string;
   /** The user may add and remove members (see FleetDetail). */
   canManageMembers?: boolean;
+  /** The fleet bills its members' sessions on account. */
+  accountBillingEnabled?: boolean;
 }
 
 export function FleetVehiclesTab({
   fleetId,
   canManageMembers = true,
+  accountBillingEnabled = false,
 }: FleetVehiclesTabProps): React.JSX.Element {
   const navigate = useNavigate();
   const canOpen = useCanOpenPath();
@@ -36,6 +40,11 @@ export function FleetVehiclesTab({
   const { t } = useTranslation();
   // A fleet user has no driver or vehicle pages and never sees a VIN.
   const isFleetUser = useIsFleetUser();
+  // Adding and removing a member vehicle's driver needs fleets:write (operators only).
+  const canWriteFleets = useHasPermission('fleets:write');
+  const canWriteMembers = canManageMembers && canWriteFleets;
+  // Adding a vehicle adds its driver as a member: the same check as Add Driver.
+  const canAddDirectly = useCanAddFleetMemberDirectly(canManageMembers, accountBillingEnabled);
 
   const [page, setPage] = useState(1);
   const [removeDriverId, setRemoveDriverId] = useState<string | null>(null);
@@ -82,8 +91,9 @@ export function FleetVehiclesTab({
         title={t('fleets.vehicles')}
         description={isFleetUser ? undefined : t('fleets.addVehicleNote')}
         actions={
-          canManageMembers ? (
+          canAddDirectly ? (
             <CreateButton
+              access={canAddDirectly}
               label={t('fleets.addVehicle')}
               onClick={() => {
                 void navigate(`/fleets/${fleetId}/vehicles/add`);
@@ -113,8 +123,9 @@ export function FleetVehiclesTab({
                   },
                 }
               : { plainDriver: true })}
-          {...(canManageMembers
+          {...(canWriteMembers
             ? {
+                actionAccess: 'fleets:write' as const,
                 onDelete: (vehicle: { driverId: string }): void => {
                   setRemoveDriverId(vehicle.driverId);
                 },

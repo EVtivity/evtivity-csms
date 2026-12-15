@@ -14,6 +14,7 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Pagination } from '@/components/ui/pagination';
 import { usePaginatedQuery } from '@/hooks/use-paginated-query';
 import { api } from '@/lib/api';
+import { useHasPermission } from '@/lib/auth';
 import { useUserTimezone } from '@/lib/timezone';
 
 interface FleetStationsTabProps {
@@ -43,6 +44,8 @@ export function FleetStationsTab({ fleetId }: FleetStationsTabProps): React.JSX.
     if (stations != null && page > totalPages) setPage(totalPages);
   }, [stations, page, totalPages, setPage]);
 
+  const canWrite = useHasPermission('fleets:write');
+
   const removeStationMutation = useMutation({
     mutationFn: (stationId: string) => api.delete(`/v1/fleets/${fleetId}/stations/${stationId}`),
     onSuccess: () => {
@@ -56,6 +59,7 @@ export function FleetStationsTab({ fleetId }: FleetStationsTabProps): React.JSX.
         title={t('fleets.stations')}
         actions={
           <CreateButton
+            access="fleets:write"
             label={t('fleets.addStation')}
             onClick={() => {
               void navigate(`/fleets/${fleetId}/stations/add`);
@@ -70,9 +74,13 @@ export function FleetStationsTab({ fleetId }: FleetStationsTabProps): React.JSX.
           isLoading={isLoading}
           isError={isError}
           onRetry={refetch}
-          onRemove={(station) => {
-            setRemoveStationId(station.id);
-          }}
+          {...(canWrite
+            ? {
+                onRemove: (station: Station) => {
+                  setRemoveStationId(station.id);
+                },
+              }
+            : {})}
         />
         <Pagination page={page} totalPages={totalPages} onPageChange={setPage} />
       </TabPanel>

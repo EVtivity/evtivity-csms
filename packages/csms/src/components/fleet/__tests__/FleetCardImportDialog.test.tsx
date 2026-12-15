@@ -16,7 +16,11 @@ vi.mock('react-i18next', () => ({
   }),
 }));
 vi.mock('@/lib/api', () => ({ api: { post: h.postMock } }));
-vi.mock('@/lib/auth', () => ({ useIsFleetUser: () => h.fleetUser }));
+vi.mock('@/lib/auth', async () => {
+  const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
+  const mocked = { useIsFleetUser: () => h.fleetUser, useHasPermission: () => true };
+  return { ...mocked, useAuth: mockUseAuth(mocked) };
+});
 
 import { FleetCardImportDialog } from '../FleetCardImportDialog';
 

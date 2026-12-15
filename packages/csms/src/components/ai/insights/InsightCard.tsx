@@ -197,7 +197,8 @@ export function InsightCard({
   const stationOffline = insight.scope.stationOffline ?? null;
   const concurrent = insight.scope.concurrentSession ?? null;
   // A stored Wrong vote keeps the panel open on a later visit, so Regenerate stays reachable.
-  const showWrongPanel =
+  // Only a viewer with aiInsights:write gets the panel (its controls all write).
+  const canUseWrongPanel =
     canWrite && (wrongOpen || mine === false) && mine !== true && !pending && !brief;
 
   return (
@@ -383,7 +384,7 @@ export function InsightCard({
         </section>
       )}
 
-      {showWrongPanel && (
+      {canUseWrongPanel && (
         <div className="space-y-3 border-t pt-4" data-testid="ai-insight-wrong-panel">
           <p className="text-muted-foreground">{t('aiInsights.feedback.wrongPrompt')}</p>
           <FormField id={reasonId} label={t('aiInsights.feedback.reasonLabel')} as="custom">

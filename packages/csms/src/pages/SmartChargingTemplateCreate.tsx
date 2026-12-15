@@ -449,6 +449,7 @@ export function SmartChargingTemplateCreate(): React.JSX.Element {
                 }}
               />
               <CreateButton
+                access="smartCharging:write"
                 label={t('common.create')}
                 type="submit"
                 disabled={createMutation.isPending}

@@ -14,20 +14,26 @@ interface StoredSecretInputProps {
   secret: StoredSecret;
   /** Remove the hidden stored value on save. */
   removing: boolean;
+  /**
+   * Offer Remove for a stored value (default true). False where the route
+   * keeps the stored value on an empty field and has no clear (the Hubject
+   * client secret, the SSO certificate).
+   */
+  removable?: boolean;
   onRemovingChange: (removing: boolean) => void;
   canWrite: boolean;
-  /** Shown when the value is not hidden (unset, or returned by the GET). */
-  hint: string;
+  /** Shown when no value is stored. */
+  hint?: string | undefined;
   className?: string;
   invalid?: boolean | undefined;
   'aria-describedby'?: string | undefined;
 }
 
 /**
- * A secret field of the payment provider settings. When the GET returned the
- * value it is prefilled; when a value is stored but hidden from this user
- * (no `settings.system:read`) the field starts empty, says a value is stored,
- * and offers an explicit remove, so saving an empty field never clears it.
+ * A secret field of a settings card. No settings GET returns a stored secret
+ * (security case 759): when a value is stored the field starts empty, says a
+ * value is stored, and offers an explicit remove, so saving an empty field
+ * never clears it. Typing a value replaces the stored one on save.
  */
 export function StoredSecretInput({
   id,
@@ -36,6 +42,7 @@ export function StoredSecretInput({
   secret,
   removing,
   onRemovingChange,
+  removable = true,
   canWrite,
   hint,
   className,
@@ -61,7 +68,7 @@ export function StoredSecretInput({
         }}
       />
       {!hidden ? (
-        <p className="text-xs text-muted-foreground">{hint}</p>
+        hint != null && <p className="text-xs text-muted-foreground">{hint}</p>
       ) : removing ? (
         <div className="flex flex-wrap items-center gap-2">
           <InfoNote tone="warning">{t('settings.secretRemovePending')}</InfoNote>
@@ -79,7 +86,7 @@ export function StoredSecretInput({
       ) : (
         <div className="flex flex-wrap items-center gap-2">
           <p className="text-xs text-muted-foreground">{t('settings.secretStoredHint')}</p>
-          {canWrite && (
+          {canWrite && removable && (
             <Button
               type="button"
               variant="link"

@@ -127,8 +127,11 @@ export function RoamingTariffMappingDetail(): React.JSX.Element {
           actions={
             canWrite && (
               <>
-                {!editing && <EditButton label={t('common.edit')} onClick={startEdit} />}
+                {!editing && (
+                  <EditButton access="roaming:write" label={t('common.edit')} onClick={startEdit} />
+                )}
                 <RemoveButton
+                  access="roaming:write"
                   label={t('common.delete')}
                   onClick={() => {
                     setDeleteOpen(true);
@@ -158,7 +161,7 @@ export function RoamingTariffMappingDetail(): React.JSX.Element {
                     setHasSubmitted(false);
                   }}
                 />
-                <SaveButton isPending={updateMutation.isPending} />
+                <SaveButton access="roaming:write" isPending={updateMutation.isPending} />
               </div>
             </form>
           ) : (

@@ -18,9 +18,11 @@ vi.mock('@/lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/api')>();
   return { ...actual, api: apiMock };
 });
-vi.mock('@/lib/auth', () => ({
-  useHasCompanyWidePermission: () => permission.canWrite,
-}));
+vi.mock('@/lib/auth', async () => {
+  const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
+  const mocked = { useHasCompanyWidePermission: () => permission.canWrite };
+  return { ...mocked, useAuth: mockUseAuth(mocked) };
+});
 
 import { SessionsAtOnceSettings } from '../SessionsAtOnceSettings';
 

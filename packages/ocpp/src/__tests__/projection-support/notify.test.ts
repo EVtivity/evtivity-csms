@@ -138,23 +138,31 @@ describe('createProjectionNotifier', () => {
   describe('publishStationMessageTransaction', () => {
     const screen = { stationUuid: 'st-uuid', stationId: 'CS-1', protocol: 'ocpp2.1' };
 
-    it('queues the transaction screen render for an OCPP 2.x station', async () => {
-      const h = makeHarness();
-      await h.notify.publishStationMessageTransaction(screen, 'sess-1', 'updated', 'Charging');
-      expect(jobsNamed('station-message-transaction')).toEqual([
-        [
-          'station-message-transaction',
-          JSON.stringify({
-            sessionId: 'sess-1',
-            internalStationId: 'st-uuid',
-            stationOcppId: 'CS-1',
-            ocppProtocol: 'ocpp2.1',
-            eventType: 'updated',
-            chargingState: 'Charging',
-          }),
-        ],
-      ]);
-    });
+    it.each(['ocpp2.0.1', 'ocpp2.1'])(
+      'queues the transaction screen render for an %s station',
+      async (protocol) => {
+        const h = makeHarness();
+        await h.notify.publishStationMessageTransaction(
+          { ...screen, protocol },
+          'sess-1',
+          'updated',
+          'Charging',
+        );
+        expect(jobsNamed('station-message-transaction')).toEqual([
+          [
+            'station-message-transaction',
+            JSON.stringify({
+              sessionId: 'sess-1',
+              internalStationId: 'st-uuid',
+              stationOcppId: 'CS-1',
+              ocppProtocol: protocol,
+              eventType: 'updated',
+              chargingState: 'Charging',
+            }),
+          ],
+        ]);
+      },
+    );
 
     it('skips OCPP 1.6 and unknown protocols', async () => {
       const h = makeHarness();

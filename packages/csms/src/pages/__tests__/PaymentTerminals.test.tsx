@@ -43,10 +43,12 @@ vi.mock('@/lib/timezone', async (importOriginal) => {
 });
 vi.mock('@/lib/auth', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/auth')>();
-  return {
+  const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
+  const mocked = {
     ...actual,
     useHasPermission: (perm: string) => authState.permissions.includes(perm),
   };
+  return { ...mocked, useAuth: mockUseAuth(mocked) };
 });
 vi.mock('@/components/search-input', () => ({
   SearchInput: ({

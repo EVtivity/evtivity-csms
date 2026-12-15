@@ -41,6 +41,7 @@ import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
 import { ErrorState, EmptyState } from '@/components/ui/content-state';
 import { SaveError } from '@/components/ui/field-error';
 import { FormField } from '@/components/ui/form-field';
+import { useHasPermission } from '@/lib/auth';
 
 interface Schedule {
   id: number;
@@ -73,6 +74,7 @@ export function SchedulesTab(): React.JSX.Element {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const timezone = useUserTimezone();
+  const canWriteReports = useHasPermission('reports:write');
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingSchedule, setEditingSchedule] = useState<Schedule | null>(null);
   const [schedulePage, setSchedulePage] = useState(1);
@@ -293,9 +295,15 @@ export function SchedulesTab(): React.JSX.Element {
   return (
     <Card>
       <CardContent className="pt-6 space-y-4">
-        <div className="flex justify-end">
-          <CreateButton label={t('reports.createSchedule')} onClick={openCreate} />
-        </div>
+        {canWriteReports && (
+          <div className="flex justify-end">
+            <CreateButton
+              access="reports:write"
+              label={t('reports.createSchedule')}
+              onClick={openCreate}
+            />
+          </div>
+        )}
 
         {isLoading && <LoadingLogo size="inline" />}
 
@@ -316,51 +324,53 @@ export function SchedulesTab(): React.JSX.Element {
                         {schedule.isEnabled ? t('reports.enabled') : t('reports.disabled')}
                       </Badge>
                     </div>
-                    <div className="flex flex-wrap gap-2 *:grow sm:*:grow-0">
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => {
-                          toggleMutation.mutate({
-                            id: schedule.id,
-                            isEnabled: !schedule.isEnabled,
-                          });
-                        }}
-                      >
-                        {schedule.isEnabled ? t('reports.disabled') : t('reports.enabled')}
-                      </Button>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => {
-                          runNowMutation.mutate(schedule.id);
-                        }}
-                        disabled={runningId === schedule.id}
-                        className="relative min-w-24"
-                      >
-                        <ButtonPendingLabel pending={runningId === schedule.id}>
-                          {t('reports.runNow')}
-                        </ButtonPendingLabel>
-                      </Button>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => {
-                          openEdit(schedule);
-                        }}
-                      >
-                        {t('reports.editSchedule')}
-                      </Button>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => {
-                          setDeleteId(schedule.id);
-                        }}
-                      >
-                        {t('reports.deleteSchedule')}
-                      </Button>
-                    </div>
+                    {canWriteReports && (
+                      <div className="flex flex-wrap gap-2 *:grow sm:*:grow-0">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => {
+                            toggleMutation.mutate({
+                              id: schedule.id,
+                              isEnabled: !schedule.isEnabled,
+                            });
+                          }}
+                        >
+                          {schedule.isEnabled ? t('reports.disabled') : t('reports.enabled')}
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => {
+                            runNowMutation.mutate(schedule.id);
+                          }}
+                          disabled={runningId === schedule.id}
+                          className="relative min-w-24"
+                        >
+                          <ButtonPendingLabel pending={runningId === schedule.id}>
+                            {t('reports.runNow')}
+                          </ButtonPendingLabel>
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => {
+                            openEdit(schedule);
+                          }}
+                        >
+                          {t('reports.editSchedule')}
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => {
+                            setDeleteId(schedule.id);
+                          }}
+                        >
+                          {t('reports.deleteSchedule')}
+                        </Button>
+                      </div>
+                    )}
                   </div>
                 </CardHeader>
                 <CardContent>
@@ -560,9 +570,10 @@ export function SchedulesTab(): React.JSX.Element {
               <DialogFooter>
                 <CancelButton onClick={closeDialog} />
                 {editingSchedule != null ? (
-                  <SaveButton isPending={isPending} />
+                  <SaveButton access="reports:write" isPending={isPending} />
                 ) : (
                   <CreateButton
+                    access="reports:write"
                     label={t('common.create')}
                     type="submit"
                     disabled={isPending || selectedType === ''}

@@ -19,11 +19,15 @@ vi.mock('react-i18next', async (importOriginal) => ({
   }),
 }));
 // Imported by the other integration tabs; only the storage tab renders here.
-vi.mock('@/lib/auth', () => ({
-  useHasPermission: () => true,
-  useHasAllSiteAccess: () => true,
-  useHasCompanyWidePermission: () => true,
-}));
+vi.mock('@/lib/auth', async () => {
+  const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
+  const mocked = {
+    useHasPermission: () => true,
+    useHasAllSiteAccess: () => true,
+    useHasCompanyWidePermission: () => true,
+  };
+  return { ...mocked, useAuth: mockUseAuth(mocked) };
+});
 vi.mock('@/lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/api')>();
   return { ...actual, api: apiMock };
@@ -61,11 +65,20 @@ const AWS_SETTINGS = {
   's3.provider': 's3',
   's3.bucket': 'my-bucket',
   's3.region': 'us-east-1',
-  's3.accessKeyIdEnc': 'AKIA123',
-  's3.secretAccessKeyEnc': 'secret123',
+  ...storedKeys(),
 };
 
-const KEYS = { 's3.accessKeyIdEnc': 'AKIA123', 's3.secretAccessKeyEnc': 'secret123' };
+// No GET returns a stored key (security case 759): null plus a Configured flag.
+const KEYS = storedKeys();
+
+function storedKeys(): Record<string, unknown> {
+  return {
+    's3.accessKeyIdEnc': null,
+    's3.accessKeyIdConfigured': true,
+    's3.secretAccessKeyEnc': null,
+    's3.secretAccessKeyConfigured': true,
+  };
+}
 
 function renderStorage(settings: Record<string, unknown>, search = '?sub=storage'): void {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -193,10 +206,13 @@ describe('Storage settings tabs', () => {
     expect(field('compatible', 'endpoint').value).toBe('https://minio.example.com');
   });
 
-  it('shows no stored key in another provider tab', () => {
+  it('shows a stored key as configured, never its value, and not in another provider tab', () => {
     renderStorage(AWS_SETTINGS);
-    expect(field('aws', 'access-key').value).toBe('AKIA123');
+    expect(field('aws', 'access-key').value).toBe('');
+    expect(field('aws', 'access-key').placeholder).toBe('settings.secretStoredPlaceholder');
+    expect(field('aws', 'secret-key').placeholder).toBe('settings.secretStoredPlaceholder');
     expect(field('r2', 'access-key').value).toBe('');
+    expect(field('r2', 'access-key').placeholder).toBe('');
     expect(field('wasabi', 'secret-key').value).toBe('');
     expect(field('compatible', 'bucket').value).toBe('');
   });
@@ -305,11 +321,18 @@ describe('Cloudflare R2 tab', () => {
       accessKeyId: 'r2-key',
       secretAccessKey: 'r2-secret',
     });
+    // The settings mock still holds AWS: the saved keys are cleared from the
+    // form (no GET returns them), so each new destination takes them again.
+    expect(field('r2', 'access-key').value).toBe('');
+    type('r2', 'access-key', 'r2-key');
+    type('r2', 'secret-key', 'r2-secret');
     type('r2', 'jurisdiction', 'fedramp');
     save('r2');
     await waitFor(() => {
       expect(lastBody().endpoint).toBe(`https://${ACCOUNT}.fedramp.r2.cloudflarestorage.com`);
     });
+    type('r2', 'access-key', 'r2-key');
+    type('r2', 'secret-key', 'r2-secret');
     type('r2', 'jurisdiction', 'us');
     save('r2');
     await waitFor(() => {
@@ -395,6 +418,11 @@ describe('Wasabi tab', () => {
     proofKinds(['password']);
     renderStorage(WASABI);
     type('wasabi', 'region', 'ap-southeast-1');
+    // A stored key never follows a new service URL and no GET returns it, so
+    // the save waits for both keys.
+    expect(saveButton('wasabi').disabled).toBe(true);
+    type('wasabi', 'access-key', 'AKIA123');
+    type('wasabi', 'secret-key', 'secret123');
     const proof = await within(panel('wasabi')).findByTestId('storage-proof');
     fireEvent.click(proof);
     save('wasabi');

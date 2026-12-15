@@ -112,6 +112,7 @@ export function Reservations(): React.JSX.Element {
         subtitle={t('reservations.subtitle')}
         actions={
           <CreateButton
+            access="reservations:write"
             label={t('reservations.create')}
             onClick={() => {
               void navigate('/reservations/new');

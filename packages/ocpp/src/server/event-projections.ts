@@ -126,6 +126,7 @@ import {
 } from '@evtivity/lib';
 import { enqueueMaintenanceFanout } from '@evtivity/services/maintenance.service';
 import { enqueueStationRefresh } from '@evtivity/services/station-message.service';
+import { sendOcppCommandAndWait } from '@evtivity/services/ocpp-command';
 import { markStationLimitChecksOutOfDate } from '@evtivity/services/station-limit-check-marks';
 import { closeStationAttachmentOnIccidChange } from '@evtivity/services/sim-inventory.service';
 import {
@@ -158,6 +159,11 @@ import { PROJECTION_RETRY_DEFAULTS, runProjectionWithRetry } from './projection-
 import type { ProjectionAttempt } from './projection-retry.js';
 import { SERVER_SHUTDOWN_DISCONNECT_REASON } from './graceful-shutdown.js';
 import { drainOfflineCommandQueue } from './offline-queue-drain.js';
+import {
+  InventoryReportRequester,
+  recordInventoryReportAnswer,
+  recordInventoryReportPart,
+} from './inventory-report.js';
 import {
   DEFAULT_LOCATION,
   DEFAULT_MEASURAND,
@@ -225,6 +231,12 @@ export function registerProjections(
   const logger = createLogger('event-projections');
 
   const lookups = createProjectionLookups(sql);
+  const inventoryReports = new InventoryReportRequester({
+    sql,
+    logger,
+    send: (stationOcppId, action, payload, version, sendOptions) =>
+      sendOcppCommandAndWait(stationOcppId, action, payload, version, { ...sendOptions, pubsub }),
+  });
   const notify = createProjectionNotifier({ sql, eventBus, pubsub, logger });
   const deps: ProjectionDeps = {
     sql,
@@ -574,6 +586,11 @@ export function registerProjections(
     if (stationUuid == null) return;
     const ocppProtocol = (event.payload as { ocppProtocol?: string }).ocppProtocol ?? null;
 
+    // After a boot, ask again for the inventory report while it is still needed.
+    if ((event.payload as { afterBoot?: boolean }).afterBoot === true) {
+      inventoryReports.request(stationUuid, 'boot');
+    }
+
     // Drain offline command queue for this station: each command claimed
     // before it is published, so it is sent at most once.
     const stationOcppId = event.aggregateId;
@@ -614,13 +631,15 @@ export function registerProjections(
     }
 
     // Both versions: OCPP 1.6 stations get the Idle screen through the
-    // vendor DataTransfer (station-message.service.ts).
+    // vendor DataTransfer (station-message.service.ts). After a boot every
+    // slot is sent again: the station may have lost its display messages.
     if (ocppProtocol != null) {
       try {
         await enqueueStationRefresh({
           stationOcppId,
           internalStationId: stationUuid,
           ocppProtocol,
+          afterBoot: (event.payload as { afterBoot?: boolean }).afterBoot === true,
         });
       } catch (err) {
         logger.debug({ err, stationOcppId }, 'Station-message refresh not queued; continuing');
@@ -894,7 +913,8 @@ export function registerProjections(
 
     // Refresh display-message slots before the config push: the push block
     // below early-returns when debounced and must stay the LAST block in this
-    // handler.
+    // handler. A boot render sends every slot again (the station may have lost
+    // its display messages); it shares its job with the station.Ready one.
     try {
       const [msgStationRow] = await sql`
         SELECT ocpp_protocol FROM charging_stations WHERE id = ${stationUuid}
@@ -905,6 +925,7 @@ export function registerProjections(
           stationOcppId: event.aggregateId,
           internalStationId: stationUuid,
           ocppProtocol: msgProtocol,
+          afterBoot: true,
         });
       }
     } catch (err) {
@@ -1143,42 +1164,12 @@ export function registerProjections(
         await notify.notifyOcpiPush('location', { siteId });
       }
 
-      // We just learned about a new EVSE/connector by auto-discovery. The
-      // 'Unknown' default in connectors.connector_type lets the listing
-      // surface the row, but the spec-defined way to learn the real plug
-      // shape is to ask the station for its device-model report. OCPP 2.1's
-      // GetBaseReport(ConfigurationInventory) returns a NotifyReport that
-      // includes Connector.ConnectorType variables, which the NotifyReport
-      // projection above writes into connectors.connector_type (guarded so
-      // it only overwrites 'Unknown', never an operator pick). OCPP 1.6 has
-      // no equivalent, so skip there.
+      // A connector learned by auto-discovery has no type or rated power yet:
+      // ask the station for its FullInventory report (inventory-report.ts).
       if (didAutoCreateConnector) {
-        await attempt.once('get-base-report', async () => {
-          try {
-            const [stationRow] = await sql`
-          SELECT ocpp_protocol FROM charging_stations WHERE id = ${stationUuid}
-        `;
-            const ocppProtocol = stationRow?.['ocpp_protocol'] as string | undefined;
-            if (isOcpp2x(ocppProtocol)) {
-              // event.aggregateId is the station's OCPP string id (set by the
-              // StatusNotification handler), so we can publish directly without
-              // another DB lookup.
-              await publishOcppCommand(pubsub, {
-                stationId: event.aggregateId,
-                action: 'GetBaseReport',
-                payload: {
-                  requestId: Math.floor(Math.random() * 2_000_000_000),
-                  reportBase: 'ConfigurationInventory',
-                },
-                version: ocppProtocol,
-              });
-            }
-          } catch (err) {
-            logger.warn(
-              { err, stationUuid },
-              'auto-discovery GetBaseReport(ConfigurationInventory) publish failed',
-            );
-          }
+        await attempt.once('inventory-report', () => {
+          inventoryReports.request(stationUuid, 'discovered');
+          return Promise.resolve();
         });
       }
 
@@ -2927,6 +2918,9 @@ export function registerProjections(
 
     const payload = event.payload;
     const reportData = payload.reportData as Array<Record<string, unknown>> | undefined;
+    // Each part is stored on its own; the last part completes an inventory
+    // report, also when it carries no data.
+    await recordInventoryReportPart(sql, stationUuid, payload.requestId, payload.tbc);
     if (reportData == null || reportData.length === 0) return;
 
     for (const entry of reportData) {
@@ -3738,6 +3732,17 @@ export function registerProjections(
         ? { error }
         : { response: event.payload.response as Record<string, unknown> | undefined },
       { pubsub, log: logger },
+    );
+  });
+
+  safeSubscribe('command.GetBaseReport', async (event: DomainEvent) => {
+    const stationUuid = await lookups.resolveStationUuid(event.aggregateId);
+    if (stationUuid == null) return;
+    await recordInventoryReportAnswer(
+      sql,
+      stationUuid,
+      event.payload.request as Record<string, unknown> | undefined,
+      event.payload.response as Record<string, unknown> | undefined,
     );
   });
 

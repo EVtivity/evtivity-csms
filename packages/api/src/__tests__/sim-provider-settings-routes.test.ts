@@ -139,7 +139,7 @@ describe('SIM provider settings routes', () => {
       ];
     });
 
-    it('returns the API key to a caller with settings.system:read', async () => {
+    it('never returns the API key, also to a caller with every permission (case 759)', async () => {
       const res = await app.inject({
         method: 'GET',
         url: '/settings/sim-providers',
@@ -150,7 +150,7 @@ describe('SIM provider settings routes', () => {
       expect(body['hologram']).toEqual({
         enabled: true,
         orgId: '1234',
-        apiKey: 'hologram-key',
+        apiKey: null,
         apiKeyConfigured: true,
       });
       expect(body['retentionDays']).toBe(30);
@@ -170,7 +170,7 @@ describe('SIM provider settings routes', () => {
       expect(hologram['apiKeyConfigured']).toBe(true);
     });
 
-    it('returns the 1NCE block and hides its secret without settings.system:read', async () => {
+    it('returns the 1NCE block and never its secret (case 759)', async () => {
       stored.rows.push(
         { key: 'sim.1nce.enabled', value: true },
         { key: 'sim.1nce.clientId', value: 'client-1' },
@@ -184,7 +184,7 @@ describe('SIM provider settings routes', () => {
       expect(full.json<Record<string, unknown>>()['1nce']).toEqual({
         enabled: true,
         clientId: 'client-1',
-        clientSecret: 'one-secret',
+        clientSecret: null,
         clientSecretConfigured: true,
       });
       mockRequestHasPermission.mockResolvedValue(false);

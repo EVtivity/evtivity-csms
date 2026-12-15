@@ -3,8 +3,10 @@
 
 import { Link2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { useWriteAllowed, type WriteAccess } from '@/lib/write-access';
 
 interface AttachButtonProps {
+  access: WriteAccess;
   /** Defaults to button, so the button never submits a form it sits in. */
   type?: 'button' | 'submit';
   label: string;
@@ -18,13 +20,16 @@ interface AttachButtonProps {
 
 /** Links two records (pair a payment terminal with a station, attach a SIM): a link icon. */
 export function AttachButton({
+  access,
   label,
   onClick,
   variant = 'outline',
   disabled,
   size,
   type = 'button',
-}: AttachButtonProps): React.JSX.Element {
+}: AttachButtonProps): React.JSX.Element | null {
+  const allowed = useWriteAllowed(access);
+  if (!allowed) return null;
   return (
     <Button
       type={type}

@@ -851,7 +851,7 @@ describe('Payment routes - handler logic', () => {
       expect(body.connectWebhookSecret).toBeNull();
     });
 
-    it('returns the secrets decrypted to a caller with settings.system:read', async () => {
+    it('never returns a secret, also to a caller with every permission (case 759)', async () => {
       setupDbResults([
         { key: 'stripe.secretKeyEnc', value: 'enc_sk' },
         { key: 'stripe.webhookSecretEnc', value: 'enc_whsec' },
@@ -865,23 +865,18 @@ describe('Payment routes - handler logic', () => {
       });
 
       expect(response.statusCode).toBe(200);
-      expect(mockRequestHasPermission).toHaveBeenCalledWith(
-        expect.anything(),
-        'settings.system:read',
-      );
       const body = response.json();
-      expect(body.secretKey).toBe('decrypted:enc_sk');
+      expect(body.secretKey).toBeNull();
       expect(body.secretKeyConfigured).toBe(true);
-      expect(body.webhookSecret).toBe('decrypted:enc_whsec');
+      expect(body.webhookSecret).toBeNull();
       expect(body.webhookSecretConfigured).toBe(true);
       expect(body.connectWebhookSecret).toBeNull();
       expect(body.connectWebhookSecretConfigured).toBe(false);
+      expect(response.body).not.toContain('enc_sk');
+      expect(response.body).not.toContain('decrypted:');
     });
 
-    it('returns only whether each secret is stored without settings.system:read', async () => {
-      // Also the answer for an API key whose scope leaves settings.system:read out:
-      // requestHasPermission applies the key scope like authorize().
-      mockRequestHasPermission.mockResolvedValueOnce(false);
+    it('returns only whether each secret is stored', async () => {
       setupDbResults([
         { key: 'stripe.publishableKey', value: 'pk_test_123' },
         { key: 'stripe.secretKeyEnc', value: 'enc_sk' },

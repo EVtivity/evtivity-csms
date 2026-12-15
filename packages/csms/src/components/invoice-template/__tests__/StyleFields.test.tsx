@@ -14,6 +14,12 @@ vi.mock('react-i18next', () => ({
       opts != null && Object.keys(opts).length > 0 ? `${key}:${JSON.stringify(opts)}` : key,
   }),
 }));
+// The write buttons read the viewer's permissions: this viewer holds them all.
+vi.mock('@/lib/auth', async () => {
+  const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
+  const mocked = { useHasPermission: () => true };
+  return { ...mocked, useAuth: mockUseAuth(mocked) };
+});
 vi.mock('@/lib/api', () => {
   class ApiError extends Error {
     constructor(

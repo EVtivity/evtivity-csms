@@ -782,6 +782,22 @@
         "received": "Recibido",
         "payer": "Pagador",
         "unassigned": "Sin Asignar"
+      },
+      "sessionRevenue": {
+        "revenue": "Ingresos (con impuestos)",
+        "revenueInfo": "Ingresos de las sesiones de carga y de las tarifas de reserva del período, menos reembolsos, impuestos incluidos.",
+        "revenuePerSession": "Ingreso/sesión",
+        "revenuePerSessionInfo": "Ingreso medio de una sesión de carga completada en el período, impuestos incluidos.",
+        "transactions": "Transacciones",
+        "transactionsInfo": "Sesiones de carga facturadas y cobros de tarifas de reserva del período.",
+        "netRevenue": "Ingresos (sin impuestos)",
+        "netRevenueInfo": "Ingresos del período sin impuestos. El importe cobrado de cada sesión se divide según la tasa de impuesto de su tarifa.",
+        "tax": "Impuestos recaudados",
+        "taxInfo": "Impuestos incluidos en los ingresos del período. Se deben a la autoridad fiscal y no son beneficio.",
+        "electricityCost": "Costo de electricidad",
+        "electricityCostInfo": "Costo mayorista de electricidad de las sesiones iniciadas en el período, según las tarifas configuradas de cada sitio.",
+        "profit": "Ganancia",
+        "profitInfo": "Ingresos del período sin impuestos menos su costo de electricidad. Se excluyen las sesiones sin costo de electricidad y las sesiones a cuenta no pagadas hasta que se pague su factura."
       }
     }
   },
@@ -1224,7 +1240,8 @@
     "picker": {
       "noSitesPicked": "Aún no se ha añadido ningún sitio. Busque un sitio abajo para añadirlo.",
       "removeSite": "Quitar {{name}}"
-    }
+    },
+    "freeVendPlatformFeeAllSites": "Solo un usuario con acceso a todos los sitios puede activar la Carga Libre aquí, porque este sitio cobra una comisión de plataforma."
   },
   "stations": {
     "title": "Estaciones",
@@ -2624,6 +2641,7 @@
     "ssoLinkDescription": "El SSO inicia sesión en una cuenta con contraseña existente solo después de permitir el vínculo. El primer inicio de sesión con SSO vincula entonces la cuenta a su usuario del proveedor de identidad.",
     "ssoLinked": "Vinculada: esta cuenta inicia sesión con su usuario del proveedor de identidad.",
     "ssoLinkPending": "Permitido: el próximo inicio de sesión con SSO vincula esta cuenta.",
+    "ssoLinkNotAllowed": "No permitido: el inicio de sesión único no puede iniciar sesión con esta cuenta.",
     "ssoLinkAllow": "Permitir inicio de sesión con SSO",
     "ssoLinkWithdraw": "Retirar",
     "ssoLinkProofHint": "Confirme su identidad para permitir que el inicio de sesión único acceda como esta cuenta.",
@@ -2917,7 +2935,7 @@
     },
     "invoices": {
       "unbilledTitle": "Sesiones sin facturar",
-      "unbilledDescription": "Sesiones a cuenta de esta flota que ninguna factura ha facturado y que terminaron antes del final del mes. Las sesiones que terminan después pasan a la siguiente factura.",
+      "unbilledDescription": "Sesiones a cuenta de esta flota que aún no figuran en ninguna factura.",
       "period": "Mes",
       "sessions": "Sesiones",
       "energy": "Energía",
@@ -2933,7 +2951,9 @@
         "zero_cost": "Sin importe",
         "uncosted": "Sin costo final"
       },
-      "existingInvoice": "Ya existe una factura para este mes. Emita una nota de crédito para volver a facturar el mes:",
+      "monthInvoiced": "{{month}} está facturado: <invoice>{{number}}</invoice>. Las sesiones que aparecen a continuación no figuran en ella y pasan a la siguiente factura.",
+      "monthNotInvoiced": "{{month}} aún no está facturado.",
+      "nothingToInvoice": "No hay nada que facturar en {{month}}.",
       "generate": "Generar factura",
       "generateTitle": "Generar factura de flota",
       "generateConfirm": "¿Emitir la factura de {{period}} por {{total}} y enviarla con su PDF a los contactos de facturación? Una factura emitida solo se corrige con una nota de crédito.",
@@ -3406,7 +3426,8 @@
     "deactivationReason": "Motivo de Desactivación",
     "fleet": "Flota",
     "noFleet": "Sin flota",
-    "fleetHint": "La flota propietaria de esta tarjeta RFID. Una tarjeta sin miembro carga en la cuenta de la flota, y se puede entregar a un miembro de la flota."
+    "fleetHint": "La flota propietaria de esta tarjeta RFID. Una tarjeta sin miembro carga en la cuenta de la flota, y se puede entregar a un miembro de la flota.",
+    "driverNeedsDriversWrite": "Solo los usuarios que pueden editar conductores pueden vincular una tarjeta RFID a un conductor."
   },
   "commands": {
     "advancedCommand": "Comando avanzado",
@@ -3772,6 +3793,7 @@
     "webhookSigningSecretFailed": "El secreto de firma no se cambió.",
     "smtpSaveFailed": "Error al guardar configuración SMTP.",
     "smtpProofHint": "El host y el puerto deciden adónde se envían la contraseña SMTP y cada correo, así que cambiarlos requiere una nueva confirmación.",
+    "smtpPasswordClearedOnMove": "Al cambiar el host o el puerto se elimina la contraseña guardada. Vuelva a introducir la contraseña para seguir enviando correos electrónicos.",
     "twilio": "SMS Twilio",
     "twilioDescription": "Configurar Twilio para enviar notificaciones SMS.",
     "twilioAccountSid": "Account SID",
@@ -4378,8 +4400,8 @@
     "adyenWebhookNoEndpoints": "No hay ningún webhook de EVtivity en esta URL en esta cuenta de comercio.",
     "adyenWebhookNotConfigured": "Guarde la clave API y la cuenta de comercio para crear o listar el webhook.",
     "adyenWebhookLoadFailed": "No se pudo leer el webhook de Adyen.",
-    "secretStoredPlaceholder": "Valor guardado oculto",
-    "secretStoredHint": "Hay un valor guardado. Para verlo se necesita el permiso de lectura de «Settings - System». Deje el campo vacío para conservarlo o introduzca un valor nuevo para reemplazarlo.",
+    "secretStoredPlaceholder": "Configurado",
+    "secretStoredHint": "Hay un valor guardado. Deje el campo vacío para conservarlo o introduzca un valor nuevo para reemplazarlo.",
     "secretRemove": "Eliminar valor guardado",
     "secretRemovePending": "El valor guardado se elimina al guardar.",
     "secretRemoveUndo": "Conservar",
@@ -4391,6 +4413,9 @@
     "aiApiKey": "Clave de API",
     "aiBaseUrl": "URL base (opcional)",
     "aiBaseUrlHint": "Déjelo vacío para usar el endpoint oficial. Debe ser una URL https en un host público.",
+    "aiBaseUrlKeyCleared": "Al cambiar la URL base se eliminan la clave de API guardada de este proveedor y las claves personales que los usuarios guardaron para él. Vuelva a introducir la clave en este formulario para que este proveedor siga funcionando.",
+    "aiBaseUrlPersonalKeysCleared": "Al cambiar la URL base se eliminan las claves de API personales que los usuarios guardaron para este proveedor. Una clave que introduzca aquí se guarda después de la nueva URL base.",
+    "aiBaseUrlProofHint": "La URL base decide adónde se envía la clave de API, por lo que cambiarla requiere una nueva confirmación.",
     "aiProvider": "Proveedor",
     "aiProviderNone": "Sin definir",
     "aiProviderNoKey": "Este proveedor aún no tiene clave de API.",
@@ -5270,7 +5295,7 @@
     "FLEET_BILLING_OLD_PODS_CONNECTED": "Todavía hay conectado un proceso de una versión anterior. Termine la actualización y después cambie la facturación de la flota.",
     "FLEET_BILLING_VERSION_CHECK_STALE": "La comprobación de versiones del worker no se ha ejecutado recientemente, por lo que no se puede confirmar la actualización. Compruebe que el worker está en ejecución y después cambie la facturación de la flota.",
     "FLEET_BILLING_CONTACT_REQUIRED": "La flota necesita al menos un contacto de facturación para la facturación automática y el envío de facturas por correo.",
-    "FLEET_INVOICE_PERIOD_EXISTS": "La flota ya tiene una factura para este periodo. Emita una nota de crédito para volver a facturarlo.",
+    "FLEET_INVOICE_PERIOD_EXISTS": "Este mes ya tiene una factura.",
     "FLEET_INVOICE_NOTHING_TO_BILL": "La flota no tiene sesiones sin facturar con importe para este periodo.",
     "FLEET_HAS_OPEN_BILLING": "La flota tiene sesiones facturadas a su cuenta y no se puede eliminar. Desactive la facturación a cuenta en su lugar.",
     "FLEET_HAS_RESERVATIONS": "La flota tiene reservas de flota y no se puede eliminar. Las reservas se conservan como historial.",
@@ -6045,7 +6070,6 @@
     "createVehicle": "Crear vehículo",
     "vehicleDetails": "Detalles del vehículo",
     "confirmDeleteDesc": "Este vehículo se eliminará permanentemente.",
-    "editVehicle": "Editar vehículo",
     "deleteVehicle": "Eliminar vehículo",
     "noVehicles": "Sin vehículos",
     "make": "Marca",
@@ -7201,13 +7225,13 @@
     "saveFailed": "Error al guardar la plantilla.",
     "resetSuccess": "Plantilla restablecida.",
     "enabled": "Habilitar mensajes de estación",
-    "enabledDesc": "Interruptor maestro para enviar contenido a las pantallas de estaciones OCPP 2.1 en todos los estados.",
+    "enabledDesc": "Activa los mensajes de pantalla para estaciones OCPP 2.x en todos los estados de la estación.",
     "pricingFormat": "Formato de precios",
     "pricingFormatDesc": "Formato usado para la variable pricingDisplay en la plantilla Disponible.",
     "refreshSeconds": "Intervalo de actualización durante la carga (segundos)",
     "refreshSecondsDesc": "Frecuencia con la que se actualiza el mensaje del estado Cargando. Valores bajos aumentan el tráfico OCPP.",
     "eventMessageTtlSeconds": "TTL de mensaje de evento (segundos)",
-    "eventMessageTtlSecondsDesc": "Cuánto tiempo los mensajes únicos basados en eventos (fallo de pago, autorización requerida) permanecen en la pantalla de la estación antes de borrarse automáticamente. Se usa como endDateTime de OCPP 2.1 y como borrado de respaldo en proceso para OCPP 1.6.",
+    "eventMessageTtlSecondsDesc": "Cuánto tiempo los mensajes únicos basados en eventos (fallo de pago, autorización requerida) permanecen en la pantalla de la estación antes de borrarse automáticamente. Se usa como endDateTime de OCPP 2.x y como borrado de respaldo en proceso para OCPP 1.6.",
     "brandLine": "Línea de marca",
     "brandLineDesc": "Texto opcional usado por la variable brandLine. Vacío usa el nombre de la empresa.",
     "displayLanguage": "Idioma de la pantalla",
@@ -9778,7 +9802,7 @@
     },
     "payments": {
       "title": "Pagos",
-      "subtitle": "Todos los pagos: pagos registrados, pagos con tarjeta de crédito de sesiones y reservas, y reembolsos. Un pago con tarjeta de crédito que pagó una factura también aparece como pago registrado con el método Proveedor de pagos; filtre por Origen para ver solo uno de ellos.",
+      "subtitle": "Todos los pagos y reembolsos. Filtre por Origen para acotar la lista.",
       "search": "Buscar",
       "searchPlaceholder": "Pagador o referencia",
       "recordPayment": "Registrar pago",

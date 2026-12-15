@@ -67,6 +67,7 @@ export function DriverPortalAccessCard({
 
   const inviteButton = (
     <EmailButton
+      access={canWrite}
       label={inviteLabel}
       disabled={disabledReason != null}
       onClick={() => {

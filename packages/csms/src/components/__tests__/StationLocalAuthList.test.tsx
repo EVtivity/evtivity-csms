@@ -22,6 +22,11 @@ vi.mock('@/lib/api', () => {
   return { api: { get: getMock, post: postMock }, ApiError };
 });
 vi.mock('@/components/ui/toast', () => ({ useToast: () => ({ toast: toastMock }) }));
+vi.mock('@/lib/auth', async () => {
+  const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
+  const mocked = { useHasPermission: () => true };
+  return { ...mocked, useAuth: mockUseAuth(mocked) };
+});
 vi.mock('@/lib/timezone', () => ({ formatDateTime: (value: string) => value }));
 
 import { StationLocalAuthList } from '../StationLocalAuthList';

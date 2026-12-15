@@ -148,6 +148,7 @@ export function FirmwareCampaignProgressDetail(): React.JSX.Element {
               </div>
               <div className="shrink-0">
                 <AbortButton
+                  access="settings.firmware:write"
                   onClick={() => {
                     setCancelOpen(true);
                   }}

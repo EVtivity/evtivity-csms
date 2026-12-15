@@ -9,6 +9,11 @@ import { ResetButton } from '../reset-button';
 import { RemoveIconButton } from '../remove-icon-button';
 import { SaveButton } from '../save-button';
 
+// The shared buttons read the viewer's permissions; these tests pass access="local".
+vi.mock('@/lib/auth', () => ({
+  useAuth: (select: (s: { permissions: string[] }) => unknown) => select({ permissions: [] }),
+}));
+
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
@@ -29,7 +34,7 @@ function renderInForm(button: React.ReactNode): ReturnType<typeof vi.fn> {
 describe('shared action buttons inside a form', () => {
   it('runs the Add action without submitting the form', () => {
     const onClick = vi.fn();
-    const onSubmit = renderInForm(<CreateButton label="Add" onClick={onClick} />);
+    const onSubmit = renderInForm(<CreateButton access="local" label="Add" onClick={onClick} />);
     fireEvent.click(screen.getByRole('button', { name: 'Add' }));
     expect(onClick).toHaveBeenCalledTimes(1);
     expect(onSubmit).not.toHaveBeenCalled();
@@ -41,7 +46,7 @@ describe('shared action buttons inside a form', () => {
     const onSubmit = renderInForm(
       <>
         <RefreshButton label="Refresh" onClick={onRefresh} />
-        <RemoveIconButton title="Remove" onClick={onRemove} />
+        <RemoveIconButton access="local" title="Remove" onClick={onRemove} />
       </>,
     );
     fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
@@ -55,8 +60,8 @@ describe('shared action buttons inside a form', () => {
     const onReset = vi.fn();
     const onSubmit = renderInForm(
       <>
-        <ResetButton onClick={onReset} />
-        <SaveButton isPending={false} />
+        <ResetButton access="local" onClick={onReset} />
+        <SaveButton access="local" isPending={false} />
       </>,
     );
     fireEvent.click(screen.getByRole('button', { name: 'common.reset' }));
@@ -67,13 +72,17 @@ describe('shared action buttons inside a form', () => {
   });
 
   it('submits the form when the caller asks for a submit button', () => {
-    const onSubmit = renderInForm(<CreateButton label="Add" onClick={vi.fn()} type="submit" />);
+    const onSubmit = renderInForm(
+      <CreateButton access="local" label="Add" onClick={vi.fn()} type="submit" />,
+    );
     fireEvent.click(screen.getByRole('button', { name: 'Add' }));
     expect(onSubmit).toHaveBeenCalledTimes(1);
   });
 
   it('draws a create or add action in the brand primary with a Plus icon, never green', () => {
-    render(<CreateButton label="Add Driver" onClick={vi.fn()} title="hint" fullWidth />);
+    render(
+      <CreateButton access="local" label="Add Driver" onClick={vi.fn()} title="hint" fullWidth />,
+    );
     const button = screen.getByRole('button', { name: 'Add Driver' });
     expect(button.className).toContain('bg-primary');
     expect(button.className).not.toContain('bg-success');

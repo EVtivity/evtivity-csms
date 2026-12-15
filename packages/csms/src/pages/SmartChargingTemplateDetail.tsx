@@ -393,9 +393,16 @@ export function SmartChargingTemplateDetail(): React.JSX.Element {
           actions={
             canManageTemplate && (
               <>
-                {!editing && <EditButton label={t('common.edit')} onClick={startEdit} />}
+                {!editing && (
+                  <EditButton
+                    access="smartCharging:write"
+                    label={t('common.edit')}
+                    onClick={startEdit}
+                  />
+                )}
                 {!editing && (
                   <DuplicateButton
+                    access="smartCharging:write"
                     label={t('common.duplicate')}
                     disabled={duplicateMutation.isPending}
                     onClick={() => {
@@ -404,18 +411,21 @@ export function SmartChargingTemplateDetail(): React.JSX.Element {
                   />
                 )}
                 <PushButton
+                  access="smartCharging:write"
                   label={t('smartCharging.push')}
                   onClick={() => {
                     setPushOpen(true);
                   }}
                 />
                 <RemoveButton
+                  access="smartCharging:write"
                   label={t('smartCharging.clearFromStations')}
                   onClick={() => {
                     setClearOpen(true);
                   }}
                 />
                 <RemoveButton
+                  access="smartCharging:write"
                   label={t('common.delete')}
                   onClick={() => {
                     setDeleteOpen(true);
@@ -739,7 +749,7 @@ export function SmartChargingTemplateDetail(): React.JSX.Element {
                     setHasSubmitted(false);
                   }}
                 />
-                <SaveButton isPending={updateMutation.isPending} />
+                <SaveButton access="smartCharging:write" isPending={updateMutation.isPending} />
                 {updateMutation.isError && (
                   <SaveError>
                     {getApiErrorCode(updateMutation.error) === 'PROFILE_ID_IN_USE'

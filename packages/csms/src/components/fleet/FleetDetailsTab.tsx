@@ -139,13 +139,16 @@ export function FleetDetailsTab({ fleetId, fleet }: FleetDetailsTabProps): React
         title={t('common.details')}
         actions={
           <div className="flex flex-wrap gap-2 *:grow sm:*:grow-0">
-            {canWrite && !editing && <EditButton label={t('common.edit')} onClick={startEdit} />}
+            {canWrite && !editing && (
+              <EditButton access="fleets:write" label={t('common.edit')} onClick={startEdit} />
+            )}
             {hasAllSiteAccess && (
               <DisabledWithReason
                 reason={driverCount > 0 ? t('fleets.removeDriversFirst') : ''}
                 active={driverCount > 0}
               >
                 <RemoveButton
+                  access="fleets:write"
                   label={t('common.delete')}
                   onClick={() => {
                     deleteMutation.reset();
@@ -184,7 +187,7 @@ export function FleetDetailsTab({ fleetId, fleet }: FleetDetailsTabProps): React
                   setEditing(false);
                 }}
               />
-              <SaveButton isPending={updateMutation.isPending} />
+              <SaveButton access="fleets:write" isPending={updateMutation.isPending} />
             </div>
           </form>
         ) : (

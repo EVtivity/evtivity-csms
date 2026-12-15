@@ -205,9 +205,10 @@ describe('Site AI card (TC-AI-US-11, decision D17)', () => {
     surfaces: [],
   };
 
-  it('lets an all-site user with sites:write change the budget, with no insights switch', async () => {
+  it('lets an all-site user with sites:write and settings.ai:write change the budget, with no insights switch', async () => {
     perms.add('aiUsage:read');
     perms.add('sites:write');
+    perms.add('settings.ai:write');
     apiMock.get.mockResolvedValue(siteUsage);
     apiMock.patch.mockResolvedValue({});
     wrap(<SiteAiCard siteId="s1" site={{ aiMonthlyTokenBudget: null }} />);
@@ -229,6 +230,16 @@ describe('Site AI card (TC-AI-US-11, decision D17)', () => {
     apiMock.get.mockResolvedValue(siteUsage);
     wrap(<SiteAiCard siteId="s1" site={{ aiMonthlyTokenBudget: 10 }} />);
     expect(await screen.findByText('aiUsage.allSitesOnly')).toBeTruthy();
+    expect(screen.getByLabelText<HTMLInputElement>('aiUsage.siteBudget').disabled).toBe(true);
+    expect(screen.queryByRole('button', { name: /save/i })).toBeNull();
+  });
+
+  it('is read-only without settings.ai:write: the budget overrides the company AI budget', async () => {
+    perms.add('aiUsage:read');
+    perms.add('sites:write');
+    apiMock.get.mockResolvedValue(siteUsage);
+    wrap(<SiteAiCard siteId="s1" site={{ aiMonthlyTokenBudget: 10 }} />);
+    expect(await screen.findByText('aiUsage.percentUsed(160)')).toBeTruthy();
     expect(screen.getByLabelText<HTMLInputElement>('aiUsage.siteBudget').disabled).toBe(true);
     expect(screen.queryByRole('button', { name: /save/i })).toBeNull();
   });

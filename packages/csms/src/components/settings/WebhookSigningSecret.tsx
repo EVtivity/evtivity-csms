@@ -11,6 +11,7 @@ import { FormField } from '@/components/ui/form-field';
 import { api } from '@/lib/api';
 import { getErrorMessage } from '@/lib/error-message';
 import { SaveError } from '@/components/ui/field-error';
+import { useHasCompanyWidePermission } from '@/lib/auth';
 
 const PATH = '/v1/settings/notifications/webhook-signing-secret';
 const QUERY_KEY = ['settings', 'webhook-signing-secret'];
@@ -22,6 +23,7 @@ const QUERY_KEY = ['settings', 'webhook-signing-secret'];
 export function WebhookSigningSecret(): React.JSX.Element {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
+  const canWriteSystem = useHasCompanyWidePermission('settings.system:write');
   const [shown, setShown] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<'regenerate' | 'remove' | null>(null);
 
@@ -74,31 +76,33 @@ export function WebhookSigningSecret(): React.JSX.Element {
           </div>
         </div>
       )}
-      <div className="flex justify-end gap-2">
-        {configured && (
+      {canWriteSystem && (
+        <div className="flex justify-end gap-2">
+          {configured && (
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                setConfirm('remove');
+              }}
+            >
+              {t('settings.webhookSigningSecretRemove')}
+            </Button>
+          )}
           <Button
             type="button"
-            variant="outline"
+            disabled={generate.isPending}
             onClick={() => {
-              setConfirm('remove');
+              if (configured) setConfirm('regenerate');
+              else generate.mutate();
             }}
           >
-            {t('settings.webhookSigningSecretRemove')}
+            {configured
+              ? t('settings.webhookSigningSecretRegenerate')
+              : t('settings.webhookSigningSecretGenerate')}
           </Button>
-        )}
-        <Button
-          type="button"
-          disabled={generate.isPending}
-          onClick={() => {
-            if (configured) setConfirm('regenerate');
-            else generate.mutate();
-          }}
-        >
-          {configured
-            ? t('settings.webhookSigningSecretRegenerate')
-            : t('settings.webhookSigningSecretGenerate')}
-        </Button>
-      </div>
+        </div>
+      )}
       {(generate.isError || remove.isError) && (
         <SaveError>
           {t('settings.webhookSigningSecretFailed')}{' '}

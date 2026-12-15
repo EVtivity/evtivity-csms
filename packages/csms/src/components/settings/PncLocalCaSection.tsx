@@ -160,6 +160,7 @@ export function PncLocalCaSection({
         )}
         {canWrite && ca != null && !ca.configured && (
           <CreateButton
+            access={canWrite}
             label={t('settings.pncLocalCaCreate')}
             onClick={() => {
               setConfirmOpen(true);
@@ -168,6 +169,7 @@ export function PncLocalCaSection({
         )}
         {canWrite && ca?.configured === true && !ca.cpoSubCa && (
           <CreateButton
+            access={canWrite}
             label={t('settings.pncLocalCpoCreate')}
             onClick={() => {
               setCpoConfirmOpen(true);

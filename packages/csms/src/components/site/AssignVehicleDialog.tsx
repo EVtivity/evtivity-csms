@@ -190,6 +190,7 @@ function AssignForm({
       <DialogFooter>
         <CancelButton onClick={onClose} />
         <SaveButton
+          access="sessions:write"
           isPending={mutation.isPending}
           label={t('sites.fleetReadiness.assignVehicle')}
         />

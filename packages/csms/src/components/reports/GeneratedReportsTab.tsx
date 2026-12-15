@@ -31,6 +31,7 @@ import { reportStatusVariant } from '@/lib/status-variants';
 import { LoadingLogo } from '@/components/loading-logo';
 import { useReportTypes } from '@/hooks/use-report-types';
 import { EmptyState, TableStateRow } from '@/components/ui/content-state';
+import { useHasPermission } from '@/lib/auth';
 
 /** The sort keys of `GET /v1/reports` (the API list sort definition in `lib/sorts/`). */
 const REPORT_SORT_KEYS = [
@@ -71,6 +72,7 @@ export function GeneratedReportsTab(): React.JSX.Element {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const timezone = useUserTimezone();
+  const canWriteReports = useHasPermission('reports:write');
   const [deleteId, setDeleteId] = useState<string | null>(null);
   const [typeFilter, setTypeFilter] = useState('');
   const { all: reportTypes } = useReportTypes();
@@ -205,15 +207,17 @@ export function GeneratedReportsTab(): React.JSX.Element {
                           {t('reports.download')}
                         </Button>
                       )}
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => {
-                          setDeleteId(report.id);
-                        }}
-                      >
-                        {t('reports.deleteReport')}
-                      </Button>
+                      {canWriteReports && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => {
+                            setDeleteId(report.id);
+                          }}
+                        >
+                          {t('reports.deleteReport')}
+                        </Button>
+                      )}
                     </div>
                   </TableCell>
                 </TableRow>

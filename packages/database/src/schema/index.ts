@@ -19,6 +19,7 @@ export * from './load-management.js';
 export * from './display-messages.js';
 export * from './station-message-templates.js';
 export * from './station-message-pushes.js';
+export * from './station-inventory-reports.js';
 export * from './reports.js';
 export * from './invoices.js';
 export * from './received-payments.js';

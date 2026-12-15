@@ -20,6 +20,7 @@ import { AccountAvatar, type AvatarData } from '@/components/AccountAvatar';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
 import type { ListSort } from '@/hooks/use-list-sort';
 import { RemoveIconButton } from '@/components/remove-icon-button';
+import type { WriteAccess } from '@/lib/write-access';
 
 export const DRIVERS_COLUMNS: ColumnMeta[] = [
   {
@@ -73,6 +74,8 @@ interface DriversTableProps {
   onRetry?: (() => void) | undefined;
   emptyMessage?: string;
   onRemove?: (driverId: string) => void;
+  /** Who may use the remove button (the permissions of the caller's remove route); hidden without it. */
+  removeAccess?: WriteAccess;
   removeDisabled?: boolean;
   visibility?: ColumnVisibility;
   extraColumn?: DriversTableExtraColumn;
@@ -90,6 +93,7 @@ export function DriversTable({
   onRetry,
   emptyMessage,
   onRemove,
+  removeAccess = false,
   removeDisabled,
   visibility,
   extraColumn,
@@ -204,6 +208,7 @@ export function DriversTable({
                   {hasRemove && (
                     <TableCell>
                       <RemoveIconButton
+                        access={removeAccess}
                         title={t('common.remove')}
                         onClick={(e) => {
                           e.stopPropagation();

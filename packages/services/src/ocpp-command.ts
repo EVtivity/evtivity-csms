@@ -7,6 +7,7 @@ import {
   createLogger,
   OCPP_COMMAND_RESULTS_CHANNEL,
   type OCPP_VERSION_MISMATCH,
+  type PubSubClient,
   publishOcppCommand,
 } from '@evtivity/lib';
 import { getPubSub } from '@evtivity/lib/pubsub-instance';
@@ -57,18 +58,19 @@ export interface CommandResult {
  * wait (default 35 s) for a caller that must not hold on a slow station; the
  * result is then `timedOut` after that time. `noQueue` never holds the command
  * for a station that is not connected (result `offline`), for a command that
- * means nothing on a later reconnect.
+ * means nothing on a later reconnect. `pubsub` sends through that client instead
+ * of the process-wide one (the OCPP server, which sets none).
  */
 export async function sendOcppCommandAndWait(
   stationOcppId: string,
   action: string,
   payload: Record<string, unknown>,
   version?: string,
-  options: { timeoutMs?: number; noQueue?: boolean } = {},
+  options: { timeoutMs?: number; noQueue?: boolean; pubsub?: PubSubClient } = {},
 ): Promise<CommandResult> {
   const timeoutMs = options.timeoutMs ?? RESPONSE_TIMEOUT_MS;
   const commandId = crypto.randomUUID();
-  const pubsub = getPubSub();
+  const pubsub = options.pubsub ?? getPubSub();
 
   const noQueue = options.noQueue;
 

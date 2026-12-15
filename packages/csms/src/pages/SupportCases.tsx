@@ -145,6 +145,7 @@ export function SupportCases(): React.JSX.Element {
         subtitle={t('supportCases.subtitle')}
         actions={
           <CreateButton
+            access="support:write"
             label={t('supportCases.createCase')}
             onClick={() => {
               void navigate('/support-cases/new');

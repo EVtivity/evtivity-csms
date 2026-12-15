@@ -2,18 +2,32 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 /**
- * A secret of the payment provider settings GETs. The GET returns the value
- * only to users who also hold `settings.system:read`; everyone else gets null
- * plus whether a value is stored.
+ * A stored secret as a settings GET returns it: never the value (owner
+ * decision 2026-12-14, security case 759), only whether one is stored. The
+ * dedicated routes return `<field>: null` with `<field>Configured`, the generic
+ * `GET /v1/settings` returns `<key>Enc: null` with `<key>Configured`.
  */
 export interface StoredSecret {
-  /** The decrypted value, or null when unset or not returned to this user. */
+  /** Always null from the API: no GET returns a stored secret. */
   value: string | null;
   /** A value is stored. */
   configured: boolean;
 }
 
-/** A value is stored but the GET did not return it to this user. */
+/**
+ * The stored secret of an `*Enc` key of `GET /v1/settings` (or another reply
+ * of the same shape, such as `GET /v1/pnc/settings`): its
+ * `<key without Enc>Configured` flag.
+ */
+export function settingSecret(
+  settings: Record<string, unknown> | undefined,
+  key: string,
+): StoredSecret {
+  const flag = `${key.endsWith('Enc') ? key.slice(0, -3) : key}Configured`;
+  return { value: null, configured: settings?.[flag] === true };
+}
+
+/** A value is stored but the GET did not return it (always, since case 759). */
 export function isHiddenSecret(secret: StoredSecret): boolean {
   return secret.configured && secret.value == null;
 }
@@ -25,10 +39,9 @@ export function isHiddenSecret(secret: StoredSecret): boolean {
  * of the form is never sent, so a dirty form cannot put back a secret another
  * user rotated after it loaded.
  *
- * - Value shown (returned by the GET): send it when the user changed it; an
- *   emptied field sends '' and clears the secret.
- * - Value hidden: send what the user typed. An empty field keeps the stored
- *   value; only an explicit remove sends '' and clears it.
+ * - Value hidden (a value is stored): send what the user typed. An empty
+ *   field keeps the stored value; only an explicit remove sends '' and clears it.
+ * - Nothing stored: send the field when the user changed it.
  */
 export function secretChange(
   input: string,
@@ -42,4 +55,15 @@ export function secretChange(
     return removing ? '' : undefined;
   }
   return value !== taken.trim() ? value : undefined;
+}
+
+/**
+ * The body part of one secret field: `{ [name]: value }` when `secretChange`
+ * gave a value to send, else nothing (the stored value stays).
+ */
+export function secretField<K extends string>(
+  name: K,
+  change: string | undefined,
+): Partial<Record<K, string>> {
+  return change !== undefined ? ({ [name]: change } as Partial<Record<K, string>>) : {};
 }

@@ -310,7 +310,11 @@ print(data)`;
         <CardHeader>
           <div className="flex items-center justify-between">
             <CardTitle>{t('settings.apiKeys')}</CardTitle>
-            <CreateButton label={t('settings.createApiKey')} onClick={handleOpenCreate} />
+            <CreateButton
+              access="settings.apiKeys:write"
+              label={t('settings.createApiKey')}
+              onClick={handleOpenCreate}
+            />
           </div>
         </CardHeader>
         <CardContent className="space-y-4">
@@ -355,6 +359,7 @@ print(data)`;
                       </TableCell>
                       <TableCell className="text-right">
                         <EditIconButton
+                          access="settings.apiKeys:write"
                           title={t('settings.apiKeyEditPermissions')}
                           onClick={() => {
                             resetProof();
@@ -368,6 +373,7 @@ print(data)`;
                           }}
                         />
                         <RemoveIconButton
+                          access="settings.apiKeys:write"
                           title={t('settings.apiKeyRevoke')}
                           onClick={() => {
                             setRevokeId(key.id);
@@ -486,6 +492,7 @@ print(data)`;
                   }}
                 />
                 <CreateButton
+                  access="settings.apiKeys:write"
                   type="submit"
                   disabled={createMutation.isPending}
                   label={t('settings.createApiKey')}

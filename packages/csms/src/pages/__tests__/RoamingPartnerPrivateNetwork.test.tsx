@@ -20,10 +20,14 @@ vi.mock('@/lib/api', () => ({
   api: { get: getMock, post: postMock, patch: patchMock, delete: vi.fn() },
   getApiErrorFieldDetails: () => ({}),
 }));
-vi.mock('@/lib/auth', () => ({
-  useHasPermission: () => canWrite.value,
-  useAuth: (selector: (s: { user: null }) => unknown) => selector({ user: null }),
-}));
+vi.mock('@/lib/auth', async () => {
+  const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
+  const mocked = {
+    useHasPermission: () => canWrite.value,
+    useAuth: (selector: (s: Record<string, unknown>) => unknown) => selector({ user: null }),
+  };
+  return { ...mocked, useAuth: mockUseAuth(mocked) };
+});
 vi.mock('@/hooks/use-paginated-query', () => ({
   usePaginatedQuery: () => ({ data: [], page: 1, totalPages: 1, setPage: vi.fn() }),
 }));

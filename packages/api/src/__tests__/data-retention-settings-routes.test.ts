@@ -225,6 +225,25 @@ describe('data retention settings routes', () => {
       ]);
     });
 
+    it('refuses an AI retention change without settings.ai:write and writes nothing', async () => {
+      const { requestHasPermission } = await import('../middleware/rbac.js');
+      vi.mocked(requestHasPermission).mockImplementation(
+        async (_r, permission) => permission !== 'settings.ai:write',
+      );
+      try {
+        const res = await put({
+          'ai.conversationRetentionDays': 60,
+          'logs.access.retentionDays': 10,
+        });
+        expect(res.statusCode).toBe(403);
+        expect(res.json<{ code: string }>().code).toBe('INSUFFICIENT_PERMISSIONS');
+        expect(written).toEqual([]);
+        expect(mockWriteAudit).not.toHaveBeenCalled();
+      } finally {
+        vi.mocked(requestHasPermission).mockImplementation(async () => true);
+      }
+    });
+
     it('writes nothing when every value equals the stored one', async () => {
       stored.rows = [{ key: 'logs.access.retentionDays', value: 30 }];
       const res = await put({ 'logs.access.retentionDays': 30 });

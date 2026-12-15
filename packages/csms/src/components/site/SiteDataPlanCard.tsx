@@ -77,6 +77,7 @@ export function SiteDataPlanCard({ siteId, dataPlan }: Props): React.JSX.Element
               </Select>
             </FormField>
             <SaveButton
+              access="sites:write"
               type="button"
               isPending={saveMutation.isPending}
               disabled={choice === current || saveMutation.isPending}

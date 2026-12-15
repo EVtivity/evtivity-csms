@@ -123,6 +123,7 @@ function CurrentAttachmentCard({ sim, timezone }: SimAttachmentsTabProps): React
 
   const attachButton = (
     <AttachButton
+      access={canAttach}
       label={t('sims.detail.attachments.attach')}
       disabled={sim.status === 'inactive'}
       onClick={() => {
@@ -149,6 +150,7 @@ function CurrentAttachmentCard({ sim, timezone }: SimAttachmentsTabProps): React
             ))}
           {attachment != null && !attachment.confirmed && canAttach && (
             <VerifyButton
+              access={canAttach}
               label={t('stations.sim.confirmSim')}
               onClick={() => {
                 setConfirmOpen(true);
@@ -157,6 +159,7 @@ function CurrentAttachmentCard({ sim, timezone }: SimAttachmentsTabProps): React
           )}
           {attachment != null && canWriteSims && (
             <DetachButton
+              access="sims:write"
               label={t('sims.detail.attachments.detach')}
               onClick={() => {
                 setDetachOpen(true);

@@ -244,7 +244,7 @@ export function InvoicePaymentSettings({ settings }: Props): React.JSX.Element {
           </FormField>
 
           <div className="flex flex-wrap gap-2">
-            {canWrite && <SaveButton isPending={mutation.isPending} />}
+            {canWrite && <SaveButton access={canWrite} isPending={mutation.isPending} />}
             <InvoicePreviewButton sourcesOverride={sourcesOverride} />
           </div>
           {mutation.isSuccess && <SavedMessage>{t('settings.invoicePaymentSaved')}</SavedMessage>}

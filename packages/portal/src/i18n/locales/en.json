@@ -750,7 +750,7 @@
     "FLEET_BILLING_OLD_PODS_CONNECTED": "A process of an older release is still connected. Finish the upgrade, then change the fleet billing.",
     "FLEET_BILLING_VERSION_CHECK_STALE": "The worker's version check has not run recently, so the upgrade cannot be confirmed. Check that the worker is running, then change the fleet billing.",
     "FLEET_BILLING_CONTACT_REQUIRED": "The fleet needs at least one billing contact for automatic invoicing and invoice emails.",
-    "FLEET_INVOICE_PERIOD_EXISTS": "The fleet already has an invoice for this period. Credit it to bill the period again.",
+    "FLEET_INVOICE_PERIOD_EXISTS": "This month already has an invoice.",
     "FLEET_INVOICE_NOTHING_TO_BILL": "The fleet has no unbilled sessions with a cost to invoice for this period.",
     "FLEET_HAS_OPEN_BILLING": "The fleet has sessions billed to its account and cannot be deleted. Turn off account billing instead.",
     "FLEET_HAS_RESERVATIONS": "The fleet has fleet reservations and cannot be deleted. Reservations are kept as history.",

@@ -12,7 +12,7 @@ vi.mock('@/lib/auth', () => ({
   useHasAllSiteAccess: () => true,
   useHasPermission: () => true,
   useAuth: (select?: (s: Record<string, unknown>) => unknown) => {
-    const state = { user: null };
+    const state = { user: null, permissions: ['users:write'] };
     return select != null ? select(state) : state;
   },
 }));

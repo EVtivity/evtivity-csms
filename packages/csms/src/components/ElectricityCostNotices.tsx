@@ -95,6 +95,7 @@ export function RecalculateElectricityCostAction({
   return (
     <>
       <RecalculateButton
+        access="sites:write"
         label={t('sites.electricityCostRecalculate')}
         size={size}
         disabled={mutation.isPending}

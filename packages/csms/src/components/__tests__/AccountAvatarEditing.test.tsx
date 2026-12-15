@@ -24,13 +24,17 @@ vi.mock('react-i18next', () => ({
 vi.mock('@/lib/api', () => ({
   api: { get: getMock, patch: patchMock, put: putMock, delete: deleteMock, post: vi.fn() },
 }));
-vi.mock('@/lib/auth', () => ({
-  useHasPermission: (perm: string) => auth.permissions.includes(perm),
-  useHasAllSiteAccess: () => true,
-  useHasCompanyWidePermission: (perm: string) => auth.permissions.includes(perm),
-  useAuth: (select: (s: Record<string, unknown>) => unknown) =>
-    select({ user: { id: auth.userId } }),
-}));
+vi.mock('@/lib/auth', async () => {
+  const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
+  const mocked = {
+    useHasPermission: (perm: string) => auth.permissions.includes(perm),
+    useHasAllSiteAccess: () => true,
+    useHasCompanyWidePermission: (perm: string) => auth.permissions.includes(perm),
+    useAuth: (select: (s: Record<string, unknown>) => unknown) =>
+      select({ user: { id: auth.userId } }),
+  };
+  return { ...mocked, useAuth: mockUseAuth(mocked) };
+});
 vi.mock('@/lib/timezone', () => ({
   useUserTimezone: () => 'UTC',
   formatDateTime: (value: string) => value,
@@ -108,7 +112,7 @@ function wrap(children: React.ReactNode): void {
   render(<QueryClientProvider client={queryClient}>{children}</QueryClientProvider>);
 }
 
-function renderUser(id: string): void {
+function renderUser(id: string, openEdit = true): void {
   getMock.mockResolvedValue({ data: [], factorProofKinds: [] });
   wrap(
     <UserDetailsTab
@@ -118,7 +122,7 @@ function renderUser(id: string): void {
       canAdminister
     />,
   );
-  fireEvent.click(screen.getByRole('button', { name: 'common.edit' }));
+  if (openEdit) fireEvent.click(screen.getByRole('button', { name: 'common.edit' }));
 }
 
 afterEach(() => {
@@ -152,8 +156,9 @@ describe('driver avatar in the Details edit form', () => {
   it('keeps the avatar read-only without drivers:write', () => {
     auth.permissions = [];
     wrap(<DriverDetailsTab driver={DRIVER} timezone="UTC" />);
-    fireEvent.click(screen.getByRole('button', { name: /common\.edit/ }));
-    expect(screen.getByText('avatar-read-only')).toBeTruthy();
+    // Without drivers:write the Details form, and with it the avatar editor, never opens.
+    expect(screen.queryByRole('button', { name: /common\.edit/ })).toBeNull();
+    expect(screen.queryByText('set-avatar')).toBeNull();
   });
 });
 
@@ -168,8 +173,10 @@ describe('user avatar in the Details edit form', () => {
     });
   });
 
-  it('edits the own avatar through /v1/users/me/avatar, users:write or not', async () => {
-    auth.permissions = [];
+  // UserDetail sends the own user to the Profile page, so the Details tab edits another
+  // user's avatar only, with users:write; the own id still maps to the own avatar route.
+  it('edits the own avatar through /v1/users/me/avatar with users:write', async () => {
+    auth.permissions = ['users:write'];
     deleteMock.mockResolvedValue({ avatar: null });
     renderUser('usr_me');
     fireEvent.click(screen.getByText('remove-avatar'));
@@ -178,9 +185,10 @@ describe('user avatar in the Details edit form', () => {
     });
   });
 
-  it("keeps another user's avatar read-only without users:write", () => {
+  it("offers no edit of another user's details or avatar without users:write", () => {
     auth.permissions = [];
-    renderUser('usr_other');
-    expect(screen.getByText('avatar-read-only')).toBeTruthy();
+    renderUser('usr_other', false);
+    expect(screen.queryByRole('button', { name: 'common.edit' })).toBeNull();
+    expect(screen.queryByText('remove-avatar')).toBeNull();
   });
 });

@@ -10,7 +10,7 @@ import { zodSchema } from '../lib/zod-schema.js';
 import { successResponse, paginatedResponse } from '../lib/response-schemas.js';
 import { paginationQuery } from '../lib/pagination.js';
 import type { PaginatedResponse } from '../lib/pagination.js';
-import { authorize } from '../middleware/rbac.js';
+import { authorize, selfService } from '../middleware/rbac.js';
 import { isAllSiteUser } from '../lib/site-access.js';
 import { logTimeRangeQuery, parseLogTimeRange } from '../lib/date-range.js';
 import { accessLogListSort } from '../lib/sorts/access-log-list-sort.js';
@@ -29,6 +29,7 @@ async function allowAllSiteUsersOnly(
 }
 import { getPubSub } from '@evtivity/lib/pubsub-instance';
 import { containsPattern } from '../lib/like-pattern.js';
+import { redactClientLogMetadata, redactStoredLogMetadata } from '../lib/access-log-redaction.js';
 
 // Tell the CSMS so the Access Logs page reloads itself. The 'api' category is
 // announced separately (throttled) from app.ts. Best-effort.
@@ -74,6 +75,15 @@ const createLogBody = z.object({
     .describe('Additional metadata for the log entry'),
 });
 
+/** The only events a signed-in user records for itself, without `logs:write`. */
+export const SELF_ACCESS_LOG_ACTIONS = ['login', 'logout'] as const;
+
+const createSelfLogBody = z.object({
+  action: z
+    .enum(SELF_ACCESS_LOG_ACTIONS)
+    .describe('The sign-in or sign-out of the signed-in user; any other value answers 400'),
+});
+
 const listLogsQuery = paginationQuery.extend({
   category: z
     .enum(['browser', 'csms', 'api', 'portal'])
@@ -99,6 +109,16 @@ const listLogsQuery = paginationQuery.extend({
  */
 function clientReported(metadata: Record<string, unknown> | undefined): Record<string, unknown> {
   return { ...(metadata ?? {}), clientReported: true };
+}
+
+/**
+ * A client entry with metadata: redacted by the API log rules before it is
+ * stored, since `GET /v1/access-logs` shows it to every `logs:read` holder.
+ */
+function clientReportedRedacted(
+  metadata: Record<string, unknown> | undefined,
+): Record<string, unknown> {
+  return clientReported(redactClientLogMetadata(metadata));
 }
 
 export function accessLogRoutes(app: FastifyInstance): void {
@@ -127,7 +147,42 @@ export function accessLogRoutes(app: FastifyInstance): void {
         category: 'action',
         remoteAddress: request.ip,
         userAgent: request.headers['user-agent'] ?? null,
-        metadata: clientReported(metadata),
+        metadata: clientReportedRedacted(metadata),
+      });
+      notifyAccessLog('csms');
+
+      await reply.status(201).send({ success: true });
+    },
+  );
+
+  // Every signed-in user, fleet users included, records its own sign-in and
+  // sign-out here. The actor is the session's user, never a body field.
+  app.post(
+    '/access-logs/me',
+    {
+      onRequest: [selfService()],
+      schema: {
+        tags: ['Access Logs'],
+        summary: 'Record the sign-in or sign-out of the current user',
+        description:
+          'Records login or logout for the signed-in user as an action entry marked clientReported (metadata). Needs a signed-in session, no permission; an API key answers 403 SESSION_REQUIRED. Other actions answer 400.',
+        operationId: 'createOwnAccessLog',
+        security: [{ bearerAuth: [] }],
+        body: zodSchema(createSelfLogBody),
+        response: { 201: successResponse },
+      },
+    },
+    async (request, reply) => {
+      const { action } = request.body as z.infer<typeof createSelfLogBody>;
+      const { userId } = request.user as { userId: string };
+
+      await db.insert(accessLogs).values({
+        userId,
+        action,
+        category: 'action',
+        remoteAddress: request.ip,
+        userAgent: request.headers['user-agent'] ?? null,
+        metadata: clientReported(undefined),
       });
       notifyAccessLog('csms');
 
@@ -159,7 +214,7 @@ export function accessLogRoutes(app: FastifyInstance): void {
         category: 'portal',
         remoteAddress: request.ip,
         userAgent: request.headers['user-agent'] ?? null,
-        metadata: clientReported(metadata),
+        metadata: clientReportedRedacted(metadata),
       });
       notifyAccessLog('portal');
 
@@ -262,8 +317,12 @@ export function accessLogRoutes(app: FastifyInstance): void {
           .where(where),
       ]);
 
-      return { data, total: countRows[0]?.count ?? 0 } satisfies PaginatedResponse<
-        (typeof data)[number]
+      const redacted = data.map((row) => ({
+        ...row,
+        metadata: redactStoredLogMetadata(row.category, row.path, row.metadata),
+      }));
+      return { data: redacted, total: countRows[0]?.count ?? 0 } satisfies PaginatedResponse<
+        (typeof redacted)[number]
       >;
     },
   );

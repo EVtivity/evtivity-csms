@@ -12,10 +12,14 @@ const h = vi.hoisted(() => ({
   fleetUser: false,
 }));
 
-vi.mock('@/lib/auth', () => ({
-  useHasPermission: (p: string) => h.perms.has(p),
-  useIsFleetUser: () => h.fleetUser,
-}));
+vi.mock('@/lib/auth', async () => {
+  const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
+  const mocked = {
+    useHasPermission: (p: string) => h.perms.has(p),
+    useIsFleetUser: () => h.fleetUser,
+  };
+  return { ...mocked, useAuth: mockUseAuth(mocked) };
+});
 vi.mock('react-i18next', () => ({
   initReactI18next: { type: '3rdParty', init: () => undefined },
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),

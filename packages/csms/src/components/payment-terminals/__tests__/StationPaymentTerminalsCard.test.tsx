@@ -43,10 +43,9 @@ vi.mock('@/lib/timezone', async (importOriginal) => {
 });
 vi.mock('@/lib/auth', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/auth')>();
-  return {
-    ...actual,
-    useHasPermission: (perm: string) => authState.permissions.includes(perm),
-  };
+  const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
+  const mocked = { useHasPermission: (perm: string) => authState.permissions.includes(perm) };
+  return { ...actual, ...mocked, useAuth: mockUseAuth(mocked) };
 });
 vi.mock('@/components/ui/toast', () => ({ useToast: () => ({ toast: vi.fn() }) }));
 

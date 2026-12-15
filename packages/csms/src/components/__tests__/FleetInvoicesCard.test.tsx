@@ -4,7 +4,8 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { MemoryRouter } from 'react-router';
+import type { ReactNode } from 'react';
+import { BrowserRouter, MemoryRouter } from 'react-router';
 
 const h = vi.hoisted(() => ({
   get: vi.fn(),
@@ -15,6 +16,20 @@ const h = vi.hoisted(() => ({
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
+  Trans: ({
+    i18nKey,
+    values,
+    components,
+  }: {
+    i18nKey: string;
+    values?: Record<string, unknown>;
+    components?: Record<string, ReactNode>;
+  }) => (
+    <>
+      {`${i18nKey}:${String(values?.['month'])}`}
+      {components?.['invoice']}
+    </>
+  ),
 }));
 vi.mock('@/lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/api')>()),
@@ -36,7 +51,12 @@ vi.mock('@/lib/timezone', () => ({
 }));
 vi.mock('@/components/ui/toast', () => ({ useToast: () => ({ toast: h.toast }) }));
 
-import { FleetInvoiceListCard, FleetUnbilledSessionsCard } from '../fleet/FleetInvoicesCard';
+import {
+  FLEET_UNBILLED_DRIVER_SORT_KEYS,
+  FleetInvoiceListCard,
+  FleetUnbilledSessionsCard,
+} from '../fleet/FleetInvoicesCard';
+import { FLEET_MEMBER_SORT_KEYS } from '../fleet/FleetMemberInvoices';
 import type { FleetInvoiceRow, FleetUnbilledPreview } from '../fleet/FleetInvoicesCard';
 import { previousMonth } from '@/lib/fleet-invoice';
 
@@ -279,9 +299,47 @@ describe('FleetInvoicesCard', () => {
       }),
     );
     wrap();
-    expect(await screen.findByTestId('fleet-invoice-existing')).toBeTruthy();
+    const line = await screen.findByTestId('fleet-invoice-existing');
+    expect(line.textContent).toContain('fleets.invoices.monthInvoiced');
+    expect(within(line).getByText('INV-202610-0001').getAttribute('href')).toBe('/invoices/inv_1');
+    expect(screen.queryByTestId('fleet-invoice-not-invoiced')).toBeNull();
     const button = screen.getByRole('button', { name: 'fleets.invoices.generate' });
     expect((button as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('says the month is not invoiced yet while it has no invoice', async () => {
+    mockGet(preview());
+    wrap();
+    expect((await screen.findByTestId('fleet-invoice-not-invoiced')).textContent).toBe(
+      'fleets.invoices.monthNotInvoiced',
+    );
+    expect(screen.queryByTestId('fleet-invoice-existing')).toBeNull();
+  });
+
+  it('says there is nothing to invoice, without the empty text, when no session waits', async () => {
+    mockGet(preview({ sessionCount: 0, drivers: [], excluded: [], excludedCount: 0 }));
+    wrap();
+    expect((await screen.findByTestId('fleet-invoice-nothing')).textContent).toBe(
+      'fleets.invoices.nothingToInvoice',
+    );
+    expect(screen.queryByTestId('fleet-invoice-not-invoiced')).toBeNull();
+    expect(screen.queryByText('fleets.invoices.noUnbilled')).toBeNull();
+  });
+
+  it('keeps the empty text under the invoiced line when no session waits', async () => {
+    mockGet(
+      preview({
+        sessionCount: 0,
+        drivers: [],
+        excluded: [],
+        excludedCount: 0,
+        existingInvoice: { id: 'inv_1', invoiceNumber: 'INV-202610-0001', status: 'issued' },
+      }),
+    );
+    wrap();
+    expect(await screen.findByTestId('fleet-invoice-existing')).toBeTruthy();
+    expect(screen.getByText('fleets.invoices.noUnbilled')).toBeTruthy();
+    expect(screen.queryByTestId('fleet-invoice-nothing')).toBeNull();
   });
 
   it('lists the fleet invoices and sends one after the confirmation', async () => {
@@ -564,5 +622,207 @@ describe('FleetInvoicesCard billing recipient moves', () => {
     await screen.findByTestId('member-row-drv_3');
     expect(screen.queryByRole('button', { name: 'billingRecipient.billToDriver' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'billingRecipient.billToFleet' })).toBeNull();
+  });
+});
+
+describe('FleetInvoicesCard summary cards and sorted tables', () => {
+  // The URL sort reads window.location, so these tests use the app's BrowserRouter.
+  function wrapInBrowser(recipient: 'fleet' | 'member' = 'fleet'): void {
+    window.history.replaceState(null, '', '/fleets/flt_1?tab=billing&sub=unbilled');
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <BrowserRouter>
+          <FleetUnbilledSessionsCard fleetId="flt_1" recipient={recipient} />
+          <FleetInvoiceListCard fleetId="flt_1" />
+        </BrowserRouter>
+      </QueryClientProvider>,
+    );
+  }
+
+  function firstColumn(sortKey: string): string[] {
+    const table = screen.getByTestId(`sort-${sortKey}`).closest('table') as HTMLElement;
+    return Array.from(table.querySelectorAll('tbody tr')).map((tr) =>
+      (tr.querySelector('td') as HTMLElement).textContent.trim(),
+    );
+  }
+
+  function header(sortKey: string): HTMLElement {
+    return screen.getByTestId(`sort-${sortKey}`).closest('th') as HTMLElement;
+  }
+
+  const drivers: FleetUnbilledPreview['drivers'] = [
+    {
+      driverId: 'drv_1',
+      driverName: 'Anna Berg',
+      sessionCount: 2,
+      energyWh: 24000,
+      netCents: 2000,
+      taxCents: 200,
+      totalCents: 2200,
+    },
+    {
+      driverId: 'drv_2',
+      driverName: 'Zoe Ng',
+      sessionCount: 1,
+      energyWh: 12000,
+      netCents: 1000,
+      taxCents: 100,
+      totalCents: 1100,
+    },
+    {
+      driverId: 'drv_3',
+      driverName: 'Carl Diaz',
+      sessionCount: 5,
+      energyWh: 6000,
+      netCents: 300,
+      taxCents: 30,
+      totalCents: 330,
+    },
+  ];
+
+  afterEach(() => {
+    window.history.replaceState(null, '', '/');
+  });
+
+  it('shows the five month figures as stat cards in one row', async () => {
+    mockGet(preview({ drivers }));
+    wrapInBrowser();
+    const grid = await screen.findByTestId('stat-grid');
+    const cards = Array.from(grid.children) as HTMLElement[];
+    expect(cards).toHaveLength(5);
+    const pairs: Array<[string, string]> = [
+      ['fleets.invoices.sessions', '3'],
+      ['fleets.invoices.energy', '36.00 kWh'],
+      ['fleets.invoices.net', '$30.00'],
+      ['fleets.invoices.tax', '$3.00'],
+      ['fleets.invoices.total', '$33.00'],
+    ];
+    pairs.forEach(([label, value], i) => {
+      const card = cards[i] as HTMLElement;
+      expect(within(card).getByText(label)).toBeTruthy();
+      expect(within(card).getByText(value)).toBeTruthy();
+      expect(card.querySelector('a')).toBeNull();
+    });
+  });
+
+  it('sorts the driver table up, down and back to the server order, one column at a time', async () => {
+    mockGet(preview({ drivers }));
+    wrapInBrowser();
+    await screen.findByText('Carl Diaz');
+    expect(firstColumn('driverTotal')).toEqual(['Anna Berg', 'Zoe Ng', 'Carl Diaz']);
+
+    fireEvent.click(screen.getByTestId('sort-driverTotal'));
+    await waitFor(() => {
+      expect(firstColumn('driverTotal')).toEqual(['Carl Diaz', 'Zoe Ng', 'Anna Berg']);
+    });
+    expect(header('driverTotal').getAttribute('aria-sort')).toBe('ascending');
+    expect(new URLSearchParams(window.location.search).get('sort')).toBe('driverTotal');
+
+    fireEvent.click(screen.getByTestId('sort-driverTotal'));
+    await waitFor(() => {
+      expect(firstColumn('driverTotal')).toEqual(['Anna Berg', 'Zoe Ng', 'Carl Diaz']);
+    });
+    expect(header('driverTotal').getAttribute('aria-sort')).toBe('descending');
+
+    fireEvent.click(screen.getByTestId('sort-driverSessions'));
+    await waitFor(() => {
+      expect(firstColumn('driverSessions')).toEqual(['Zoe Ng', 'Anna Berg', 'Carl Diaz']);
+    });
+    expect(header('driverTotal').getAttribute('aria-sort')).toBeNull();
+
+    fireEvent.click(screen.getByTestId('sort-driverName'));
+    fireEvent.click(screen.getByTestId('sort-driverName'));
+    await waitFor(() => {
+      expect(firstColumn('driverName')).toEqual(['Zoe Ng', 'Carl Diaz', 'Anna Berg']);
+    });
+    fireEvent.click(screen.getByTestId('sort-driverName'));
+    await waitFor(() => {
+      expect(firstColumn('driverName')).toEqual(['Anna Berg', 'Zoe Ng', 'Carl Diaz']);
+    });
+    expect(new URLSearchParams(window.location.search).has('sort')).toBe(false);
+    expect(header('driverName').getAttribute('aria-sort')).toBeNull();
+  });
+
+  it('sorts every loaded driver before paging and starts again at page 1', async () => {
+    const many = Array.from({ length: 12 }, (_, i) => ({
+      driverId: `drv_${String(i + 1)}`,
+      driverName: `Driver ${String(i + 1).padStart(2, '0')}`,
+      sessionCount: 1,
+      energyWh: 1000,
+      netCents: 100,
+      taxCents: 10,
+      totalCents: 1000 - i,
+    }));
+    mockGet(preview({ drivers: many }));
+    wrapInBrowser();
+    await screen.findByText('Driver 01');
+    fireEvent.click(screen.getAllByRole('button', { name: /common\.next/ })[0] as HTMLElement);
+    expect(await screen.findByText('Driver 11')).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId('sort-driverTotal'));
+    await waitFor(() => {
+      expect(firstColumn('driverTotal')[0]).toBe('Driver 12');
+    });
+    // Page 1 of the whole sorted month: the two cheapest of all twelve drivers lead it.
+    expect(firstColumn('driverTotal').slice(0, 2)).toEqual(['Driver 12', 'Driver 11']);
+    expect(screen.queryByText('Driver 02')).toBeNull();
+    expect(screen.queryByText('Driver 01')).toBeNull();
+  });
+
+  it('gives the driver, member and invoice tables distinct sort keys', async () => {
+    const all = [
+      ...FLEET_UNBILLED_DRIVER_SORT_KEYS,
+      ...FLEET_MEMBER_SORT_KEYS,
+      'invoiceNumber',
+      'periodStart',
+      'billedTo',
+      'status',
+      'issuedAt',
+      'dueAt',
+      'sentAt',
+      'total',
+    ];
+    expect(new Set(all).size).toBe(all.length);
+
+    const members: NonNullable<FleetUnbilledPreview['members']> = [
+      {
+        driverId: 'drv_8',
+        driverName: 'Mia Meyer',
+        sessionCount: 2,
+        energyWh: 20000,
+        netCents: 1000,
+        taxCents: 190,
+        totalCents: 1190,
+        existingInvoice: null,
+        hasEmail: true,
+        hasAddress: true,
+      },
+      {
+        driverId: 'drv_9',
+        driverName: 'Jo Kim',
+        sessionCount: 1,
+        energyWh: 8000,
+        netCents: 500,
+        taxCents: 95,
+        totalCents: 595,
+        existingInvoice: null,
+        hasEmail: true,
+        hasAddress: true,
+      },
+    ];
+    mockGet(preview({ drivers, members }));
+    wrapInBrowser('member');
+    await screen.findByTestId('member-row-drv_8');
+    expect(firstColumn('memberTotal')).toEqual(['Mia Meyer', 'Jo Kim']);
+
+    fireEvent.click(screen.getByTestId('sort-memberTotal'));
+    await waitFor(() => {
+      expect(firstColumn('memberTotal')).toEqual(['Jo Kim', 'Mia Meyer']);
+    });
+    // The member sort leaves the driver table and the invoice list request unsorted.
+    expect(firstColumn('driverTotal')).toEqual(['Anna Berg', 'Zoe Ng', 'Carl Diaz']);
+    expect(header('driverTotal').getAttribute('aria-sort')).toBeNull();
+    expect(h.get.mock.calls.some(([path]) => String(path).includes('sort='))).toBe(false);
   });
 });

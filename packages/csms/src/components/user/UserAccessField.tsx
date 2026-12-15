@@ -228,6 +228,7 @@ function FleetPicks({
             <li key={id} className="flex items-center justify-between gap-2">
               <span className="min-w-0 truncate text-sm">{nameOf(id)}</span>
               <RemoveIconButton
+                access="local"
                 title={t('users.access.removeFleet', { name: nameOf(id) })}
                 onClick={() => {
                   onFleetIdsChange(fleetIds.filter((f) => f !== id));

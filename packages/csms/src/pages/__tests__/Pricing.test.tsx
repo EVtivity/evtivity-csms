@@ -12,7 +12,11 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
 vi.mock('@/lib/api', () => ({ api: { get: getMock } }));
-vi.mock('@/lib/auth', () => ({ useHasCompanyWidePermission: () => true }));
+vi.mock('@/lib/auth', async () => {
+  const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
+  const mocked = { useHasCompanyWidePermission: () => true, useHasPermission: () => true };
+  return { ...mocked, useAuth: mockUseAuth(mocked) };
+});
 vi.mock('@/lib/timezone', () => ({
   formatDateTime: (v: string) => v,
   useUserTimezone: () => 'UTC',

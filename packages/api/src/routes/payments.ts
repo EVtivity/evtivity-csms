@@ -144,26 +144,21 @@ const stripeSettingsResponse = z
       .describe('Stripe publishable API key for client-side Stripe.js')
       .optional(),
     secretKey: z
-      .string()
-      .nullable()
-      .describe(
-        'Stripe secret API key, decrypted. Returned only to callers that also hold settings.system:read; null otherwise and when unset (see secretKeyConfigured).',
-      ),
+      .null()
+      .describe('Stripe secret API key. Never returned: always null (see secretKeyConfigured).'),
     secretKeyConfigured: z.boolean().describe('A Stripe secret API key is stored'),
     webhookSecret: z
-      .string()
-      .nullable()
+      .null()
       .describe(
-        'Signing secret of the platform webhook endpoint at /v1/webhooks/payments/stripe, decrypted. Returned only to callers that also hold settings.system:read; null otherwise and when unset (see webhookSecretConfigured).',
+        'Signing secret of the platform webhook endpoint at /v1/webhooks/payments/stripe. Never returned: always null (see webhookSecretConfigured).',
       ),
     webhookSecretConfigured: z
       .boolean()
       .describe('A signing secret of the platform webhook endpoint is stored'),
     connectWebhookSecret: z
-      .string()
-      .nullable()
+      .null()
       .describe(
-        'Signing secret of the Connect webhook endpoint (connected account events) at /v1/webhooks/payments/stripe, decrypted. Returned only to callers that also hold settings.system:read; null otherwise and when unset (see connectWebhookSecretConfigured).',
+        'Signing secret of the Connect webhook endpoint (connected account events) at /v1/webhooks/payments/stripe. Never returned: always null (see connectWebhookSecretConfigured).',
       ),
     connectWebhookSecretConfigured: z
       .boolean()
@@ -411,12 +406,7 @@ const reconciliationResultItem = z
       .describe('Detailed error entries encountered during reconciliation'),
   })
   .loose();
-import {
-  authorize,
-  authorizeDriverAccounts,
-  authorizeSiteSettings,
-  requestHasPermission,
-} from '../middleware/rbac.js';
+import { authorize, authorizeDriverAccounts, authorizeSiteSettings } from '../middleware/rbac.js';
 import { clearPaymentCaches, paymentContext, paymentRegistry } from '../lib/payments.js';
 import { writePaymentSettings } from '../lib/payment-settings-writes.js';
 import {
@@ -429,7 +419,7 @@ import {
   checkPaymentWebhookUrl,
   splitWebhookEndpoints,
 } from '../lib/payment-webhook-url.js';
-import { decryptForRead, SECRET_SETTINGS_READ_PERMISSION } from '../lib/settings-crypto.js';
+import { isStoredSecret } from '../lib/settings-crypto.js';
 import { siteInScope } from '../lib/site-scope.js';
 
 // Company-wide configuration: a site-restricted user gets this 404 before any
@@ -1321,7 +1311,7 @@ export function paymentRoutes(app: FastifyInstance): void {
         tags: ['Payments'],
         summary: 'Get system Stripe settings',
         description:
-          'Returns the Stripe settings and whether each secret is stored. The secret key and the webhook signing secrets are returned decrypted only when the caller also holds settings.system:read (for an API key, when its scope includes it), like the generic settings GET; otherwise they are null.',
+          'Returns the Stripe settings and whether each secret is stored. The secret key and the webhook signing secrets are never returned: they are null, and each `*Configured` flag says whether one is stored.',
         operationId: 'getStripeSettings',
         security: [{ bearerAuth: [] }],
         response: {
@@ -1336,31 +1326,21 @@ export function paymentRoutes(app: FastifyInstance): void {
       if (!(await requireAllSiteAccess(request, reply, ALL_SITES_SETTING_NOT_FOUND))) return;
       // Push the stripe.* prefix filter to Postgres so the admin Settings
       // page doesn't drag the entire settings table over the wire just to
-      // pick a few keys. Stored secrets are readable only with the permission
-      // of the generic settings GET (P12), so payments:read alone gets whether
-      // each one is stored.
+      // pick a few keys. Stored secrets are never returned (case 759): null,
+      // and a Configured flag says whether each one is stored.
       const rows = await db.select().from(settings).where(like(settings.key, 'stripe.%'));
       const map = new Map<string, unknown>();
       for (const row of rows) {
         map.set(row.key, row.value);
       }
-      const includeSecrets = await requestHasPermission(request, SECRET_SETTINGS_READ_PERMISSION);
-      const stored = (key: string): boolean => {
-        const value = map.get(key);
-        return typeof value === 'string' && value !== '';
-      };
-      const secret = (key: string): string | null => {
-        if (!includeSecrets) return null;
-        const value = decryptForRead(key, map.get(key));
-        return typeof value === 'string' && value !== '' ? value : null;
-      };
+      const stored = (key: string): boolean => isStoredSecret(map.get(key));
       return {
         publishableKey: map.get('stripe.publishableKey') ?? null,
-        secretKey: secret('stripe.secretKeyEnc'),
+        secretKey: null,
         secretKeyConfigured: stored('stripe.secretKeyEnc'),
-        webhookSecret: secret('stripe.webhookSecretEnc'),
+        webhookSecret: null,
         webhookSecretConfigured: stored('stripe.webhookSecretEnc'),
-        connectWebhookSecret: secret('stripe.connectWebhookSecretEnc'),
+        connectWebhookSecret: null,
         connectWebhookSecretConfigured: stored('stripe.connectWebhookSecretEnc'),
       };
     },

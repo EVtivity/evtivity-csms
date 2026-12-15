@@ -230,6 +230,7 @@ vi.mock('@evtivity/database', async () => ({
   readLayoutPowerEquipment: mockReadLayoutPowerEquipment,
   ChargerPlacementSiteTypeError: class extends Error {},
   getCompanyCurrency: vi.fn(() => Promise.resolve('EUR')),
+  getPlatformFeePercent: vi.fn(() => Promise.resolve(5)),
   db: {
     select: vi.fn(() => makeChain()),
     insert: vi.fn(() => makeChain()),
@@ -702,6 +703,68 @@ describe('Site routes - handler logic', () => {
       expect(hidden.statusCode).toBe(200);
       expect(hidden.json()).not.toHaveProperty('powerEquipment');
       expect(mockReadLayoutPowerEquipment).not.toHaveBeenCalled();
+      vi.mocked(requestHasPermission).mockResolvedValue(true);
+    });
+
+    it('carries the platform fee only with payments:read', async () => {
+      const site = {
+        id: VALID_SITE_ID,
+        name: 'My Site',
+        address: null,
+        city: null,
+        state: null,
+        postalCode: null,
+        country: null,
+        latitude: null,
+        longitude: null,
+        timezone: null,
+        contactName: null,
+        contactEmail: null,
+        contactPhone: null,
+        contactIsPublic: false,
+        hoursOfOperation: null,
+        metadata: null,
+        stationMessageLanguage: null,
+        autochargeEnabled: null,
+        aiInsightsEnabled: true,
+        dataPlan: null,
+        layoutSettings: null,
+        aiMonthlyTokenBudget: null,
+        aiInsightsSuppressed: false,
+        aiInsightsSuppressedSources: [],
+        aiInsightsSuppressedAt: null,
+        aiInsightsSuppressedUntil: null,
+        aiInsightsSuppressedBy: null,
+        aiInsightsSuppressedByName: null,
+        aiInsightsSuppressedReason: null,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        stationCount: 5,
+        loadManagementEnabled: false,
+        underMaintenance: false,
+        maxPowerKw: null,
+        totalDrawKw: 0,
+      };
+      setupDbResults([site]);
+      const shown = await app.inject({
+        method: 'GET',
+        url: `/sites/${VALID_SITE_ID}`,
+        headers: { authorization: 'Bearer ' + token },
+      });
+      expect(shown.statusCode).toBe(200);
+      expect(shown.json().platformFeePercent).toBe(5);
+
+      vi.mocked(requestHasPermission).mockImplementation(
+        async (_r, permission) => permission !== 'payments:read',
+      );
+      setupDbResults([site]);
+      const hidden = await app.inject({
+        method: 'GET',
+        url: `/sites/${VALID_SITE_ID}`,
+        headers: { authorization: 'Bearer ' + token },
+      });
+      expect(hidden.statusCode).toBe(200);
+      expect(hidden.json()).not.toHaveProperty('platformFeePercent');
       vi.mocked(requestHasPermission).mockResolvedValue(true);
     });
 

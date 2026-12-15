@@ -301,6 +301,7 @@ export function SessionDetail(): React.JSX.Element {
         <>
           {canStop && (
             <StopButton
+              access={canStopSession}
               label={t('sessions.stopSession')}
               size="header"
               onClick={() => {
@@ -310,6 +311,7 @@ export function SessionDetail(): React.JSX.Element {
           )}
           {canEnd && (
             <StopButton
+              access={canEndSession}
               label={t('sessions.endSession')}
               size="header"
               onClick={() => {
@@ -322,6 +324,7 @@ export function SessionDetail(): React.JSX.Element {
             session.invoiceId == null &&
             session.driverId != null && (
               <BillToButton
+                access={canMoveBilling}
                 recipient={session.memberBilled === true ? 'fleet' : 'member'}
                 size="header"
                 onClick={() => {

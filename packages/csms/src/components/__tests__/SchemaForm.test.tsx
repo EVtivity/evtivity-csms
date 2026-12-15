@@ -11,6 +11,12 @@ vi.mock('react-i18next', () => ({
     i18n: { language: 'en' },
   }),
 }));
+// The write buttons read the viewer's permissions: this viewer holds them all.
+vi.mock('@/lib/auth', async () => {
+  const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
+  const mocked = { useHasPermission: () => true };
+  return { ...mocked, useAuth: mockUseAuth(mocked) };
+});
 
 import { SchemaForm } from '../SchemaForm';
 

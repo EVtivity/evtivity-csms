@@ -316,6 +316,7 @@ export function FleetReservationsTab({ fleetId }: FleetReservationsTabProps): Re
         actions={
           canWrite ? (
             <CreateButton
+              access="reservations:write"
               label={t('fleets.newBulkReservation')}
               onClick={() => {
                 resetForm();
@@ -388,6 +389,7 @@ export function FleetReservationsTab({ fleetId }: FleetReservationsTabProps): Re
                   <TableCell className="text-right">
                     {canWrite && canCancel(fr.status) && (
                       <RemoveIconButton
+                        access="reservations:write"
                         title={t('fleets.cancelFleetReservation')}
                         onClick={() => {
                           setCancelId(fr.id);
@@ -504,6 +506,7 @@ export function FleetReservationsTab({ fleetId }: FleetReservationsTabProps): Re
               </div>
               <div>
                 <CreateButton
+                  access="local"
                   label={t('fleets.addStation')}
                   variant="outline"
                   size="sm"
@@ -525,6 +528,7 @@ export function FleetReservationsTab({ fleetId }: FleetReservationsTabProps): Re
                 }}
               />
               <CreateButton
+                access="reservations:write"
                 type="submit"
                 disabled={createMutation.isPending}
                 label={t('common.create')}

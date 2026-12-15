@@ -33,7 +33,7 @@ import { useUrlSearch } from '@/hooks/use-url-search';
 import { useListSort } from '@/hooks/use-list-sort';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
 import { api } from '@/lib/api';
-import { useHasAllSiteAccess } from '@/lib/auth';
+import { useHasAllSiteAccess, useHasPermission } from '@/lib/auth';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import {
   Dialog,
@@ -103,6 +103,8 @@ export function UsersPage(): React.JSX.Element {
   const [filterAccess, setFilterAccess] = useState('');
   // A site-restricted user never sees a fleet user, so it gets no access filter.
   const showAccessFilter = useHasAllSiteAccess();
+  // Resend Invite needs users:write, as the API.
+  const canWriteUsers = useHasPermission('users:write');
   const listSort = useListSort(USER_SORT_KEYS);
 
   const listSearch = useUrlSearch();
@@ -183,6 +185,7 @@ export function UsersPage(): React.JSX.Element {
         subtitle={t('users.subtitle')}
         actions={
           <CreateButton
+            access="users:write"
             label={t('users.addUser')}
             onClick={() => {
               void navigate('/users/new');
@@ -367,7 +370,7 @@ export function UsersPage(): React.JSX.Element {
                       e.stopPropagation();
                     }}
                   >
-                    {user.mustResetPassword && (
+                    {canWriteUsers && user.mustResetPassword && (
                       <Button
                         variant="ghost"
                         size="sm"

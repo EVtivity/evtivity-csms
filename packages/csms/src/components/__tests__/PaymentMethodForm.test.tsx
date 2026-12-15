@@ -4,6 +4,21 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
 
+// The auth store the shared write buttons read resolves the theme with matchMedia on load.
+vi.hoisted(() => {
+  Object.defineProperty(window, 'matchMedia', {
+    writable: true,
+    value: (query: string) => ({
+      matches: false,
+      media: query,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+      addListener: () => undefined,
+      removeListener: () => undefined,
+    }),
+  });
+});
+
 const { postMock } = vi.hoisted(() => ({ postMock: vi.fn() }));
 
 vi.mock('@/lib/api', async (importOriginal) => {
@@ -12,12 +27,14 @@ vi.mock('@/lib/api', async (importOriginal) => {
 });
 
 vi.mock('react-i18next', () => ({
+  initReactI18next: { type: '3rdParty', init: () => undefined },
   useTranslation: () => ({
     t: (key: string) => (key.startsWith('errors.') ? `translated:${key}` : key),
   }),
 }));
 
 import { ApiError } from '@/lib/api';
+import { useAuth } from '@/lib/auth';
 import { PaymentMethodForm } from '../PaymentMethodForm';
 
 const simulatedSession = {
@@ -36,6 +53,8 @@ beforeAll(async () => {
 
 beforeEach(() => {
   postMock.mockReset();
+  // An operator who may save a driver's credit card (payments:write, no role ceiling).
+  useAuth.setState({ role: 'operator', permissions: ['payments:write'], hasAllSiteAccess: true });
 });
 
 afterEach(() => {

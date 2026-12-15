@@ -24,17 +24,24 @@ import { SaveButton } from '../save-button';
 import { ImportButton } from '../import-button';
 import { PushButton } from '../push-button';
 import { GenerateButton } from '../generate-button';
+import type { WriteAccess } from '@/lib/write-access';
+
+// The shared buttons read the viewer's permissions; these tests pass access="local".
+vi.mock('@/lib/auth', () => ({
+  useAuth: (select: (s: { permissions: string[] }) => unknown) => select({ permissions: [] }),
+}));
 
 afterEach(() => {
   cleanup();
 });
 
 type Labeled = (props: {
+  access: WriteAccess;
   label: string;
   onClick: () => void;
   disabled?: boolean;
   size?: 'default' | 'header';
-}) => React.JSX.Element;
+}) => React.JSX.Element | null;
 
 // Each shared labeled button with its Lucide icon class and its color.
 const BUTTONS: [string, Labeled, string, string][] = [
@@ -58,7 +65,7 @@ describe('shared labeled action buttons', () => {
   it.each(BUTTONS)(
     '%s draws its icon and label at the default 40 px height',
     (_, Comp, icon, color) => {
-      render(<Comp label="Act" onClick={vi.fn()} />);
+      render(<Comp access="local" label="Act" onClick={vi.fn()} />);
       const button = screen.getByRole('button', { name: 'Act' });
       expect(button.querySelector('svg')?.getAttribute('class')).toContain(icon);
       expect(button.className).toContain(color);
@@ -74,7 +81,7 @@ describe('shared labeled action buttons', () => {
     });
     render(
       <form onSubmit={onSubmit}>
-        <Comp label="Act" onClick={onClick} />
+        <Comp access="local" label="Act" onClick={onClick} />
       </form>,
     );
     fireEvent.click(screen.getByRole('button', { name: 'Act' }));
@@ -84,7 +91,7 @@ describe('shared labeled action buttons', () => {
 
   it.each(BUTTONS)('%s takes the detail page header size and stays disabled', (_, Comp) => {
     const onClick = vi.fn();
-    render(<Comp label="Act" onClick={onClick} size="header" disabled />);
+    render(<Comp access="local" label="Act" onClick={onClick} size="header" disabled />);
     const button = screen.getByRole('button', { name: 'Act' });
     expect(button.className).toContain('h-11');
     expect(button.className).toContain('sm:h-10');
@@ -96,11 +103,11 @@ describe('shared labeled action buttons', () => {
   it('draws Attach, Upload, Download and Send blue when they are the main action', () => {
     render(
       <>
-        <AttachButton label="Pair" onClick={vi.fn()} variant="default" />
-        <UploadButton label="Upload" onClick={vi.fn()} variant="default" />
+        <AttachButton access="local" label="Pair" onClick={vi.fn()} variant="default" />
+        <UploadButton access="local" label="Upload" onClick={vi.fn()} variant="default" />
         <DownloadButton label="Download" onClick={vi.fn()} variant="default" />
-        <SendButton label="Send" onClick={vi.fn()} />
-        <SendButton label="Test" onClick={vi.fn()} variant="outline" />
+        <SendButton access="local" label="Send" onClick={vi.fn()} />
+        <SendButton access="local" label="Test" onClick={vi.fn()} variant="outline" />
       </>,
     );
     for (const name of ['Pair', 'Upload', 'Download', 'Send']) {
@@ -132,7 +139,7 @@ describe('shared labeled action buttons', () => {
   });
 
   it('shows the pending ring over the Upload label and keeps its icon in the row', () => {
-    render(<UploadButton label="Upload Letterhead" onClick={vi.fn()} pending />);
+    render(<UploadButton access="local" label="Upload Letterhead" onClick={vi.fn()} pending />);
     const button = screen.getByRole('button', { name: 'Upload Letterhead' });
     expect(button).toHaveProperty('disabled', true);
     expect(screen.getByTestId('button-pending-spinner')).toBeTruthy();
@@ -167,7 +174,13 @@ describe('shared labeled action buttons', () => {
     render(
       <>
         <RefreshButton label="Refresh from Station" onClick={vi.fn()} size="sm" compact />
-        <UploadButton label="Push Configuration" onClick={vi.fn()} size="sm" compact />
+        <UploadButton
+          access="local"
+          label="Push Configuration"
+          onClick={vi.fn()}
+          size="sm"
+          compact
+        />
       </>,
     );
     for (const name of ['Refresh from Station', 'Push Configuration']) {
@@ -181,7 +194,9 @@ describe('shared labeled action buttons', () => {
   });
 
   it('hides the Generate label below sm when phoneCompact, named by the label', () => {
-    render(<GenerateButton label="Rechnung erstellen" onClick={vi.fn()} phoneCompact />);
+    render(
+      <GenerateButton access="local" label="Rechnung erstellen" onClick={vi.fn()} phoneCompact />,
+    );
     const button = screen.getByRole('button', { name: 'Rechnung erstellen' });
     expect(button.getAttribute('title')).toBe('Rechnung erstellen');
     expect(button.querySelector('svg.lucide-file-plus')).not.toBeNull();
@@ -191,14 +206,14 @@ describe('shared labeled action buttons', () => {
   });
 
   it('keeps the Generate label visible and sets no title unless phoneCompact', () => {
-    render(<GenerateButton label="Generate Report" onClick={vi.fn()} />);
+    render(<GenerateButton access="local" label="Generate Report" onClick={vi.fn()} />);
     const button = screen.getByRole('button', { name: 'Generate Report' });
     expect(button.getAttribute('title')).toBeNull();
     expect(button.querySelector('.max-sm\\:sr-only')).toBeNull();
   });
 
   it('keeps the label visible and sets no title unless compact', () => {
-    render(<UploadButton label="Upload Logo" onClick={vi.fn()} />);
+    render(<UploadButton access="local" label="Upload Logo" onClick={vi.fn()} />);
     const button = screen.getByRole('button', { name: 'Upload Logo' });
     expect(button.getAttribute('title')).toBeNull();
     expect(button.querySelector('.sm\\:max-\\[85rem\\]\\:sr-only')).toBeNull();
@@ -206,7 +221,15 @@ describe('shared labeled action buttons', () => {
 
   it('shows the pending ring over the Start label and refuses clicks while pending', () => {
     const onClick = vi.fn();
-    render(<StartButton label="Run Tests" onClick={onClick} pending className="col-span-2" />);
+    render(
+      <StartButton
+        access="local"
+        label="Run Tests"
+        onClick={onClick}
+        pending
+        className="col-span-2"
+      />,
+    );
     const button = screen.getByRole('button', { name: 'Run Tests' });
     expect(button).toHaveProperty('disabled', true);
     expect(button.className.split(' ')).toEqual(expect.arrayContaining(['relative', 'col-span-2']));
@@ -236,8 +259,8 @@ describe('shared labeled action buttons', () => {
   it('draws Save outline when another action is the main one, blue by default', () => {
     render(
       <>
-        <SaveButton isPending={false} label="Save Draft" variant="outline" />
-        <SaveButton isPending={false} label="Save" />
+        <SaveButton access="local" isPending={false} label="Save Draft" variant="outline" />
+        <SaveButton access="local" isPending={false} label="Save" />
       </>,
     );
     expect(screen.getByRole('button', { name: 'Save Draft' }).className).toContain(
@@ -257,7 +280,7 @@ describe.each([
 ] as const)('%s pending', (_name, Component, iconClass) => {
   it('keeps the label, shows the ring and refuses clicks while pending', () => {
     const onClick = vi.fn();
-    render(<Component label="Go" onClick={onClick} pending />);
+    render(<Component access="local" label="Go" onClick={onClick} pending />);
     const button = screen.getByRole('button', { name: 'Go' });
     expect(button).toHaveProperty('disabled', true);
     expect(screen.getByTestId('button-pending-spinner')).toBeTruthy();
@@ -267,7 +290,7 @@ describe.each([
   });
 
   it('shows no ring while idle', () => {
-    render(<Component label="Go" onClick={vi.fn()} />);
+    render(<Component access="local" label="Go" onClick={vi.fn()} />);
     expect(screen.queryByTestId('button-pending-spinner')).toBeNull();
     expect(screen.getByRole('button', { name: 'Go' })).toHaveProperty('disabled', false);
   });

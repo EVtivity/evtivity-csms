@@ -227,6 +227,7 @@ export function GenerateTab({ onGenerated }: { onGenerated: () => void }): React
           {generateMutation.isError && <SaveError error={generateMutation.error} />}
 
           <GenerateButton
+            access="reports:write"
             type="submit"
             label={t('reports.generate')}
             pending={generateMutation.isPending}

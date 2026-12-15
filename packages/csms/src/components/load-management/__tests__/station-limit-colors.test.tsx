@@ -7,6 +7,21 @@
 import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';
+
+// The auth store the shared write buttons read resolves the theme with matchMedia on load.
+vi.hoisted(() => {
+  Object.defineProperty(window, 'matchMedia', {
+    writable: true,
+    value: (query: string) => ({
+      matches: false,
+      media: query,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+      addListener: () => undefined,
+      removeListener: () => undefined,
+    }),
+  });
+});
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import {
   STATION_LIMIT_SEVERITY,

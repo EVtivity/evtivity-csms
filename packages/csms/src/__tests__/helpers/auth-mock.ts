@@ -7,6 +7,7 @@ import { permissionCatalog } from '@evtivity/lib/permissions';
 interface AuthHooksMock {
   useHasPermission?: (permission: string) => boolean;
   useHasAllSiteAccess?: () => boolean;
+  useHasCompanyWidePermission?: (permission: string) => boolean;
   useIsFleetUser?: () => boolean;
   useAuth?: (select: (state: Record<string, unknown>) => unknown) => unknown;
 }

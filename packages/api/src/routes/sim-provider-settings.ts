@@ -28,13 +28,13 @@ import {
   SimProviderError,
   type SimProviderId,
 } from '@evtivity/services/station-sim.service';
-import { authorize, requestHasPermission } from '../middleware/rbac.js';
+import { authorize } from '../middleware/rbac.js';
 import { rejectUnknownBodyKeys, zodSchema } from '../lib/zod-schema.js';
 import { errorWith, itemResponse, successResponse } from '../lib/response-schemas.js';
 import { ERROR_CODES } from '../lib/error-codes.generated.js';
 import { getAuditActor } from '../lib/audit-actor.js';
 import { requireAllSiteAccess } from '../lib/site-access.js';
-import { isEncryptedAtRest, SECRET_SETTINGS_READ_PERMISSION } from '../lib/settings-crypto.js';
+import { isEncryptedAtRest } from '../lib/settings-crypto.js';
 import {
   clearSimCaches,
   readSimSettings,
@@ -61,11 +61,8 @@ const simProviderSettingsResponse = z
         enabled: z.boolean().describe('Hologram is on'),
         orgId: z.string().describe('Hologram organization id (digits), empty when unset'),
         apiKey: z
-          .string()
-          .nullable()
-          .describe(
-            'Hologram API key, decrypted. Returned only to callers that also hold settings.system:read; null otherwise and when unset (see apiKeyConfigured).',
-          ),
+          .null()
+          .describe('Hologram API key. Never returned: always null (see apiKeyConfigured).'),
         apiKeyConfigured: z.boolean().describe('A Hologram API key is stored'),
       })
       .describe('Hologram account'),
@@ -74,10 +71,9 @@ const simProviderSettingsResponse = z
         enabled: z.boolean().describe('1NCE is on'),
         clientId: z.string().describe('1NCE Management API client id, empty when unset'),
         clientSecret: z
-          .string()
-          .nullable()
+          .null()
           .describe(
-            '1NCE client secret, decrypted. Returned only to callers that also hold settings.system:read; null otherwise and when unset (see clientSecretConfigured).',
+            '1NCE client secret. Never returned: always null (see clientSecretConfigured).',
           ),
         clientSecretConfigured: z.boolean().describe('A 1NCE client secret is stored'),
       })
@@ -261,7 +257,7 @@ export function simProviderSettingsRoutes(app: FastifyInstance): void {
         tags: ['Settings'],
         summary: 'Get SIM provider settings',
         description:
-          'Returns the SIM provider accounts and the station signal settings. The Hologram API key and the 1NCE client secret are returned decrypted only when the caller also holds settings.system:read; otherwise they are null and apiKeyConfigured or clientSecretConfigured says whether one is stored.',
+          'Returns the SIM provider accounts and the station signal settings. The Hologram API key and the 1NCE client secret are never returned: they are null, and apiKeyConfigured or clientSecretConfigured says whether one is stored.',
         operationId: 'getSimProviderSettings',
         security: [{ bearerAuth: [] }],
         response: {
@@ -277,7 +273,7 @@ export function simProviderSettingsRoutes(app: FastifyInstance): void {
         [...stored].map(([key, value]) => ({ key, value })),
         simEncryptionKey(),
       );
-      const includeSecrets = await requestHasPermission(request, SECRET_SETTINGS_READ_PERMISSION);
+      // Stored secrets are never returned (case 759): null with a Configured flag.
       const storedKey = stored.get(SIM_SETTING_KEYS.hologramApiKeyEnc);
       const storedSecret = stored.get(SIM_SETTING_KEYS.oneNceClientSecretEnc);
       const oneNce = parsed['1nce'];
@@ -285,13 +281,13 @@ export function simProviderSettingsRoutes(app: FastifyInstance): void {
         hologram: {
           enabled: parsed.hologram.enabled,
           orgId: parsed.hologram.orgId,
-          apiKey: includeSecrets && parsed.hologram.apiKey !== '' ? parsed.hologram.apiKey : null,
+          apiKey: null,
           apiKeyConfigured: typeof storedKey === 'string' && storedKey !== '',
         },
         '1nce': {
           enabled: oneNce.enabled,
           clientId: oneNce.clientId,
-          clientSecret: includeSecrets && oneNce.clientSecret !== '' ? oneNce.clientSecret : null,
+          clientSecret: null,
           clientSecretConfigured: typeof storedSecret === 'string' && storedSecret !== '',
         },
         retentionDays: parsed.retentionDays,

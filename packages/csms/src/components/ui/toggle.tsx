@@ -42,7 +42,7 @@ export interface ToggleProps
     Omit<React.ButtonHTMLAttributes<HTMLButtonElement>, 'size'>,
     VariantProps<typeof toggleVariants> {
   checked?: boolean;
-  onCheckedChange?: (checked: boolean) => void;
+  onCheckedChange?: ((checked: boolean) => void) | undefined;
 }
 
 const Toggle = React.forwardRef<HTMLButtonElement, ToggleProps>(

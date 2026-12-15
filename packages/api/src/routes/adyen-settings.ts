@@ -19,7 +19,7 @@ import {
   WebhookExistsError,
 } from '@evtivity/payments';
 import type { AdyenCredentialInfo, WebhookEndpointInfo } from '@evtivity/payments';
-import { authorize, requestHasPermission } from '../middleware/rbac.js';
+import { authorize } from '../middleware/rbac.js';
 import { zodSchema } from '../lib/zod-schema.js';
 import { errorWith, itemResponse, successResponse } from '../lib/response-schemas.js';
 import { ERROR_CODES } from '../lib/error-codes.generated.js';
@@ -31,7 +31,7 @@ import {
   checkPaymentWebhookUrl,
   splitWebhookEndpoints,
 } from '../lib/payment-webhook-url.js';
-import { decryptForRead, SECRET_SETTINGS_READ_PERMISSION } from '../lib/settings-crypto.js';
+
 import { requireAllSiteAccess } from '../lib/site-access.js';
 
 // Payment provider settings are company-wide configuration: a site-restricted
@@ -65,28 +65,19 @@ const adyenSettingsResponse = z
     authorisationAdjustment: z
       .boolean()
       .describe('Raise holds with an authorization adjustment instead of a top-up charge'),
-    apiKey: z
-      .string()
-      .nullable()
-      .describe(
-        'Adyen API key, decrypted. Returned only to callers that also hold settings.system:read; null otherwise and when unset (see apiKeyConfigured).',
-      ),
+    apiKey: z.null().describe('Adyen API key. Never returned: always null (see apiKeyConfigured).'),
     apiKeyConfigured: z.boolean().describe('An Adyen API key is stored'),
     hmacKey: z
-      .string()
-      .nullable()
-      .describe(
-        'Webhook HMAC key in hex, decrypted. Returned only to callers that also hold settings.system:read; null otherwise and when unset (see hmacKeyConfigured).',
-      ),
+      .null()
+      .describe('Webhook HMAC key in hex. Never returned: always null (see hmacKeyConfigured).'),
     hmacKeyConfigured: z.boolean().describe('A webhook HMAC key is stored'),
     hmacKeyPreviousConfigured: z
       .boolean()
       .describe('A previous HMAC key is stored and still accepted (key rotation)'),
     webhookPassword: z
-      .string()
-      .nullable()
+      .null()
       .describe(
-        'Webhook Basic auth password, decrypted. Returned only to callers that also hold settings.system:read; null otherwise and when unset (see webhookPasswordConfigured).',
+        'Webhook Basic auth password. Never returned: always null (see webhookPasswordConfigured).',
       ),
     webhookPasswordConfigured: z.boolean().describe('A webhook Basic auth password is stored'),
     webhookUrlPath: z
@@ -226,12 +217,6 @@ function plainString(value: unknown): string | null {
   return typeof value === 'string' && value !== '' ? value : null;
 }
 
-/** The plaintext of an `*Enc` setting, decrypted like the generic settings GET (P12). */
-function decryptedSecret(map: Map<string, unknown>, key: string): string | null {
-  const value = decryptForRead(key, map.get(key));
-  return typeof value === 'string' && value !== '' ? value : null;
-}
-
 function encryptionKey(): string {
   const key = config.SETTINGS_ENCRYPTION_KEY;
   if (key === '') throw new Error('SETTINGS_ENCRYPTION_KEY environment variable is required');
@@ -297,7 +282,7 @@ export function adyenSettingsRoutes(app: FastifyInstance): void {
         tags: ['Payments'],
         summary: 'Get Adyen settings',
         description:
-          'Returns the Adyen settings and whether each secret is stored. The API key, HMAC key and webhook password are returned decrypted only when the caller also holds settings.system:read (for an API key, when its scope includes it), like the generic settings GET; otherwise they are null. The previous HMAC key is reported only as stored or not.',
+          'Returns the Adyen settings and whether each secret is stored. The API key, HMAC key and webhook password are never returned: they are null, and each `*Configured` flag says whether one is stored. The previous HMAC key is reported only as stored or not.',
         operationId: 'getAdyenSettings',
         security: [{ bearerAuth: [] }],
         response: {
@@ -309,11 +294,8 @@ export function adyenSettingsRoutes(app: FastifyInstance): void {
     async (request, reply) => {
       if (!(await requireAllSiteAccess(request, reply, ALL_SITES_SETTING_NOT_FOUND))) return;
       const map = await readAdyenSettings();
-      // Stored secrets are readable only with the permission of the generic
-      // settings GET (P12); payments:read alone gets whether each is stored.
-      const includeSecrets = await requestHasPermission(request, SECRET_SETTINGS_READ_PERMISSION);
-      const secret = (key: string): string | null =>
-        includeSecrets ? decryptedSecret(map, key) : null;
+      // Stored secrets are never returned (case 759): null, and a Configured
+      // flag says whether each is stored.
       const region = map.get('adyen.liveRegion');
       return {
         merchantAccount: plainString(map.get('adyen.merchantAccount')),
@@ -323,12 +305,12 @@ export function adyenSettingsRoutes(app: FastifyInstance): void {
         clientKey: plainString(map.get('adyen.clientKey')),
         webhookUsername: plainString(map.get('adyen.webhookUsername')),
         authorisationAdjustment: map.get('adyen.authorisationAdjustment') === true,
-        apiKey: secret('adyen.apiKeyEnc'),
+        apiKey: null,
         apiKeyConfigured: configured(map.get('adyen.apiKeyEnc')),
-        hmacKey: secret('adyen.hmacKeyEnc'),
+        hmacKey: null,
         hmacKeyConfigured: configured(map.get('adyen.hmacKeyEnc')),
         hmacKeyPreviousConfigured: configured(map.get('adyen.hmacKeyPreviousEnc')),
-        webhookPassword: secret('adyen.webhookPasswordEnc'),
+        webhookPassword: null,
         webhookPasswordConfigured: configured(map.get('adyen.webhookPasswordEnc')),
         webhookUrlPath: ADYEN_WEBHOOK_URL_PATH,
       };

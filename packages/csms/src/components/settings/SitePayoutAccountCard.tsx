@@ -19,6 +19,7 @@ import { useToast } from '@/components/ui/toast';
 import { LoadingLogo } from '@/components/loading-logo';
 import { api, getApiErrorFieldDetails } from '@/lib/api';
 import { useHasPermission } from '@/lib/auth';
+import { useRoleCeilingAllows } from '@/lib/permission-ceiling';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import { providerErrorMessage } from './payment-provider-errors';
 import { DisabledWithReason } from '@/components/ui/disabled-with-reason';
@@ -85,7 +86,11 @@ export function SitePayoutAccountCard({
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const timezone = useUserTimezone();
-  const canWrite = useHasPermission('payments:write');
+  // The payout routes use authorizeSiteSettings('payments:write'): the role
+  // ceiling must also reach sites:write.
+  const canWritePayments = useHasPermission('payments:write');
+  const ceilingReachesSites = useRoleCeilingAllows('sites:write');
+  const canWrite = canWritePayments && ceilingReachesSites;
 
   const [createOpen, setCreateOpen] = useState(false);
   const [emailOpen, setEmailOpen] = useState(false);
@@ -231,6 +236,7 @@ export function SitePayoutAccountCard({
 
   const emailButton = (
     <EmailButton
+      access={canWrite}
       label={t('payments.payoutAccountEmailContact')}
       disabled={siteContactEmail == null}
       onClick={() => {
@@ -255,7 +261,11 @@ export function SitePayoutAccountCard({
           <div className="space-y-3">
             <p className="text-muted-foreground">{t('payments.payoutAccountNone')}</p>
             {canWrite && (
-              <CreateButton label={t('payments.payoutAccountCreate')} onClick={openCreate} />
+              <CreateButton
+                access={canWrite}
+                label={t('payments.payoutAccountCreate')}
+                onClick={openCreate}
+              />
             )}
           </div>
         ) : (

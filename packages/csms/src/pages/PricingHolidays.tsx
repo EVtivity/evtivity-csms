@@ -157,6 +157,7 @@ export function PricingHolidays(): React.JSX.Element {
         canWrite ? (
           <>
             <CreateButton
+              access={canWrite}
               label={t('pricing.bulkAdd')}
               variant="outline"
               onClick={() => {
@@ -164,6 +165,7 @@ export function PricingHolidays(): React.JSX.Element {
               }}
             />
             <CreateButton
+              access={canWrite}
               label={t('pricing.addHoliday')}
               onClick={() => {
                 setCreateOpen(true);
@@ -196,6 +198,7 @@ export function PricingHolidays(): React.JSX.Element {
                     {canWrite && (
                       <TableCell className="text-right">
                         <RemoveIconButton
+                          access={canWrite}
                           title={t('pricing.deleteHoliday')}
                           onClick={() => {
                             setDeleteTarget(holiday);
@@ -257,6 +260,7 @@ export function PricingHolidays(): React.JSX.Element {
                 }}
               />
               <CreateButton
+                access={canWrite}
                 type="submit"
                 disabled={createMutation.isPending || name.trim() === '' || date.trim() === ''}
                 label={t('common.create')}
@@ -299,6 +303,7 @@ export function PricingHolidays(): React.JSX.Element {
                 }}
               />
               <CreateButton
+                access={canWrite}
                 type="submit"
                 disabled={bulkMutation.isPending || bulkText.trim() === ''}
                 label={t('pricing.bulkAdd')}

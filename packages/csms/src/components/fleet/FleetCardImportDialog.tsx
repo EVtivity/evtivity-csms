@@ -184,6 +184,7 @@ export function FleetCardImportDialog({
             <CancelButton onClick={close} label={result != null ? t('common.close') : undefined} />
             {result == null && (
               <ImportButton
+                access={['fleets:read', 'fleetCards:write']}
                 label={t('fleets.cards.import.submit')}
                 onClick={submit}
                 disabled={mutation.isPending}

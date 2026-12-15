@@ -105,6 +105,7 @@ export function LegalDocumentList({
           actions={
             canWrite && (
               <CreateButton
+                access={canWrite}
                 label={t('legalDocuments.documents.add')}
                 disabled={atLimit}
                 title={atLimit ? t('legalDocuments.documents.limitReached') : undefined}
@@ -184,6 +185,7 @@ export function LegalDocumentList({
                           />
                           {!doc.system && (
                             <RetireIconButton
+                              access={canWrite}
                               title={t('legalDocuments.documents.archive')}
                               onClick={() => {
                                 archive.reset();
@@ -241,6 +243,7 @@ export function LegalDocumentList({
                     {canWrite && (
                       <TableCell onClick={stop}>
                         <RestoreIconButton
+                          access={canWrite}
                           title={t('legalDocuments.documents.unarchive')}
                           onClick={() => {
                             setUnarchiving(doc);

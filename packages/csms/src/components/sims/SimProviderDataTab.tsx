@@ -110,6 +110,7 @@ function SimProviderCard({
   const canReset = canWrite && sim.capabilities?.networkReset === true;
   const resetButton = (
     <ResetButton
+      access={canReset}
       label={t('stations.sim.resetNetwork')}
       disabled={inactive}
       onClick={() => {

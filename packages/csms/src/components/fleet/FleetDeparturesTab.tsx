@@ -194,12 +194,14 @@ export function FleetDeparturesTab({ fleetId }: FleetDeparturesTabProps): React.
           canWrite ? (
             <>
               <ImportButton
+                access="fleets:write"
                 label={t('fleets.departures.importCsv')}
                 onClick={() => {
                   setImportOpen(true);
                 }}
               />
               <CreateButton
+                access="fleets:write"
                 label={t('fleets.departures.addDeparture')}
                 onClick={() => {
                   setDepartureDialog({ departure: null });
@@ -341,12 +343,14 @@ export function FleetDeparturesTab({ fleetId }: FleetDeparturesTabProps): React.
                         ) : (
                           <div className="flex items-center justify-end gap-1">
                             <EditIconButton
+                              access="fleets:write"
                               title={t('fleets.departures.editDeparture')}
                               onClick={() => {
                                 setDepartureDialog({ departure: d });
                               }}
                             />
                             <RemoveIconButton
+                              access="fleets:write"
                               title={t('fleets.departures.cancelDeparture')}
                               onClick={() => {
                                 setCancelTarget(d);
@@ -375,6 +379,7 @@ export function FleetDeparturesTab({ fleetId }: FleetDeparturesTabProps): React.
         actions={
           canWrite ? (
             <CreateButton
+              access="fleets:write"
               label={t('fleets.departures.addSchedule')}
               onClick={() => {
                 setScheduleDialog({ schedule: null });
@@ -437,12 +442,14 @@ export function FleetDeparturesTab({ fleetId }: FleetDeparturesTabProps): React.
                     <TableCell className="text-right">
                       <div className="flex items-center justify-end gap-1">
                         <EditIconButton
+                          access="fleets:write"
                           title={t('fleets.departures.editSchedule')}
                           onClick={() => {
                             setScheduleDialog({ schedule: s });
                           }}
                         />
                         <RemoveIconButton
+                          access="fleets:write"
                           title={t('fleets.departures.deleteSchedule')}
                           onClick={() => {
                             setDeleteTarget(s);

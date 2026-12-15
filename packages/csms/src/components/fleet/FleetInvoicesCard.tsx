@@ -3,7 +3,7 @@
 
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
-import { useTranslation } from 'react-i18next';
+import { Trans, useTranslation } from 'react-i18next';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CheckCircle, Download, FileMinus, Mail } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
@@ -13,7 +13,8 @@ import { EmptyState, ErrorState, LoadingState } from '@/components/ui/content-st
 import { GuidedEmptyState } from '@/components/ui/guided-empty-state';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { FormField } from '@/components/ui/form-field';
-import { DescriptionItem, DescriptionList } from '@/components/ui/description-list';
+import { StatTile } from '@/components/ui/stat-tile';
+import { StatGrid } from '@/components/dashboard/StatCard';
 import { MonthPicker } from '@/components/ui/month-picker';
 import { Pagination } from '@/components/ui/pagination';
 import { Select } from '@/components/ui/select';
@@ -46,6 +47,7 @@ import type { AccountInvoiceRecipient } from './FleetBillingTab';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
 import { useListSort, type ListSort } from '@/hooks/use-list-sort';
 import { useClientPage } from '@/hooks/use-client-page';
+import { useClientSort, type ClientSortAccessors } from '@/hooks/use-client-sort';
 
 /** The sort keys of `GET /v1/fleets/:id/invoices` (`fleetInvoiceListSort` in the API). */
 const FLEET_INVOICE_SORT_KEYS = [
@@ -116,6 +118,27 @@ export interface FleetInvoiceRow extends DriverInvoice {
   periodEnd: string | null;
   sentAt: string | null;
 }
+
+type FleetUnbilledDriverRow = FleetUnbilledPreview['drivers'][number];
+
+/** The sort keys of the unbilled drivers table, sorted in the browser (distinct from the member table's). */
+export const FLEET_UNBILLED_DRIVER_SORT_KEYS = [
+  'driverName',
+  'driverSessions',
+  'driverEnergy',
+  'driverTotal',
+] as const;
+type FleetUnbilledDriverSortKey = (typeof FLEET_UNBILLED_DRIVER_SORT_KEYS)[number];
+
+const DRIVER_SORT_VALUES: ClientSortAccessors<FleetUnbilledDriverRow, FleetUnbilledDriverSortKey> =
+  {
+    driverName: (row) => row.driverName,
+    driverSessions: (row) => row.sessionCount,
+    driverEnergy: (row) => row.energyWh,
+    driverTotal: (row) => row.totalCents,
+  };
+
+const EMPTY_DRIVERS: FleetUnbilledDriverRow[] = [];
 
 const PAGE_SIZE = 10;
 
@@ -197,7 +220,13 @@ function FleetUnbilledCard({
     refetchInterval: () => (Date.now() < pollUntil ? BATCH_POLL_MS : false),
   });
   // The month's totals cover every row, so the rows page in the browser.
-  const driverRows = useClientPage(data?.drivers ?? [], period);
+  const driverSort = useListSort(FLEET_UNBILLED_DRIVER_SORT_KEYS);
+  const sortedDrivers = useClientSort(
+    data?.drivers ?? EMPTY_DRIVERS,
+    driverSort,
+    DRIVER_SORT_VALUES,
+  );
+  const driverRows = useClientPage(sortedDrivers.rows, `${period}|${sortedDrivers.pageKey}`);
   const excludedRows = useClientPage(data?.excluded ?? [], period);
 
   const generate = useMutation({
@@ -252,6 +281,7 @@ function FleetUnbilledCard({
           </FormField>
           {canWrite && (
             <GenerateButton
+              access="invoices:write"
               label={t('fleets.invoices.generate')}
               disabled={!canGenerate || generate.isPending}
               onClick={() => {
@@ -274,36 +304,39 @@ function FleetUnbilledCard({
         />
       ) : (
         <>
-          {data.existingInvoice != null && (
-            <p className="rounded-md border p-3" data-testid="fleet-invoice-existing">
-              {t('fleets.invoices.existingInvoice', {
-                number: data.existingInvoice.invoiceNumber,
-              })}{' '}
-              <EntityLink
-                to={`/invoices/${data.existingInvoice.id}`}
-                className="text-link hover:underline"
-              >
-                {data.existingInvoice.invoiceNumber}
-              </EntityLink>
+          {data.existingInvoice != null ? (
+            <p className="text-muted-foreground" data-testid="fleet-invoice-existing">
+              <Trans
+                i18nKey="fleets.invoices.monthInvoiced"
+                values={{ month: monthLabel, number: data.existingInvoice.invoiceNumber }}
+                components={{
+                  invoice: (
+                    <EntityLink
+                      to={`/invoices/${data.existingInvoice.id}`}
+                      className="text-link hover:underline"
+                    >
+                      {data.existingInvoice.invoiceNumber}
+                    </EntityLink>
+                  ),
+                }}
+              />
+            </p>
+          ) : data.sessionCount > 0 ? (
+            <p className="text-muted-foreground" data-testid="fleet-invoice-not-invoiced">
+              {t('fleets.invoices.monthNotInvoiced', { month: monthLabel })}
+            </p>
+          ) : (
+            <p className="text-muted-foreground" data-testid="fleet-invoice-nothing">
+              {t('fleets.invoices.nothingToInvoice', { month: monthLabel })}
             </p>
           )}
-          <DescriptionList layout="grid" className="grid-cols-2 sm:grid-cols-5 md:grid-cols-5">
-            <DescriptionItem label={t('fleets.invoices.sessions')}>
-              {data.sessionCount}
-            </DescriptionItem>
-            <DescriptionItem label={t('fleets.invoices.energy')}>
-              {kwh(data.energyWh)}
-            </DescriptionItem>
-            <DescriptionItem label={t('fleets.invoices.net')}>
-              {money(data.netCents)}
-            </DescriptionItem>
-            <DescriptionItem label={t('fleets.invoices.tax')}>
-              {money(data.taxCents)}
-            </DescriptionItem>
-            <DescriptionItem label={t('fleets.invoices.total')}>
-              {money(data.totalCents)}
-            </DescriptionItem>
-          </DescriptionList>
+          <StatGrid>
+            <StatTile label={t('fleets.invoices.sessions')} value={data.sessionCount} />
+            <StatTile label={t('fleets.invoices.energy')} value={kwh(data.energyWh)} />
+            <StatTile label={t('fleets.invoices.net')} value={money(data.netCents)} />
+            <StatTile label={t('fleets.invoices.tax')} value={money(data.taxCents)} />
+            <StatTile label={t('fleets.invoices.total')} value={money(data.totalCents)} />
+          </StatGrid>
           {data.beforeDiscount === true && (
             <p
               className="text-sm text-muted-foreground"
@@ -321,12 +354,15 @@ function FleetUnbilledCard({
             </p>
           )}
           {data.drivers.length === 0 ? (
-            <EmptyState>{t('fleets.invoices.noUnbilled')}</EmptyState>
+            data.existingInvoice != null && (
+              <EmptyState>{t('fleets.invoices.noUnbilled')}</EmptyState>
+            )
           ) : (
             <div className="space-y-2">
               {move.canMove && fleetDriverIds(data).length > 0 && (
                 <div className="flex justify-end">
                   <BillToButton
+                    access={move.canMove}
                     recipient="member"
                     label={t('billingRecipient.billAllToDrivers')}
                     onClick={() => {
@@ -343,10 +379,30 @@ function FleetUnbilledCard({
                 <Table>
                   <TableHeader>
                     <TableRow>
-                      <TableHead>{t('fleets.invoices.driver')}</TableHead>
-                      <TableHead className="text-right">{t('fleets.invoices.sessions')}</TableHead>
-                      <TableHead className="text-right">{t('fleets.invoices.energy')}</TableHead>
-                      <TableHead className="text-right">{t('fleets.invoices.total')}</TableHead>
+                      <SortableTableHead sortKey="driverName" sort={driverSort}>
+                        {t('fleets.invoices.driver')}
+                      </SortableTableHead>
+                      <SortableTableHead
+                        sortKey="driverSessions"
+                        sort={driverSort}
+                        className="text-right"
+                      >
+                        {t('fleets.invoices.sessions')}
+                      </SortableTableHead>
+                      <SortableTableHead
+                        sortKey="driverEnergy"
+                        sort={driverSort}
+                        className="text-right"
+                      >
+                        {t('fleets.invoices.energy')}
+                      </SortableTableHead>
+                      <SortableTableHead
+                        sortKey="driverTotal"
+                        sort={driverSort}
+                        className="text-right"
+                      >
+                        {t('fleets.invoices.total')}
+                      </SortableTableHead>
                       {move.canMove && (
                         <TableHead className="text-right">{t('common.actions')}</TableHead>
                       )}
@@ -389,6 +445,7 @@ function FleetUnbilledCard({
                           <TableCell className="text-right">
                             {driver.driverId != null && (
                               <BillToButton
+                                access={move.canMove}
                                 recipient="member"
                                 onClick={() => {
                                   if (driver.driverId == null) return;

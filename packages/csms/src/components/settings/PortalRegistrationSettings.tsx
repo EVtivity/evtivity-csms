@@ -10,6 +10,7 @@ import { getErrorMessage } from '@/lib/error-message';
 import { useSavedToast } from '@/components/saved-message';
 import { useLoadedValues } from '@/hooks/use-loaded-values';
 import { SettingToggleRow } from '@/components/ui/setting-toggle-row';
+import { useHasCompanyWidePermission } from '@/lib/auth';
 
 const KEY = 'portal.registrationEnabled';
 
@@ -24,6 +25,7 @@ interface Props {
 export function PortalRegistrationSettings({ settings }: Props): React.JSX.Element {
   const { t } = useTranslation();
   const { toast } = useToast();
+  const canWriteSystem = useHasCompanyWidePermission('settings.system:write');
   const savedToast = useSavedToast();
   const queryClient = useQueryClient();
   const stored = settings?.[KEY];
@@ -57,11 +59,15 @@ export function PortalRegistrationSettings({ settings }: Props): React.JSX.Eleme
           description={t('settings.portalRegistration.enabledDesc')}
           offDescription={t('settings.portalRegistration.offEffect')}
           checked={enabled}
-          disabled={mutation.isPending}
-          onCheckedChange={(checked) => {
-            setValues({ enabled: checked });
-            mutation.mutate(checked);
-          }}
+          disabled={!canWriteSystem || mutation.isPending}
+          onCheckedChange={
+            canWriteSystem
+              ? (checked) => {
+                  setValues({ enabled: checked });
+                  mutation.mutate(checked);
+                }
+              : undefined
+          }
         />
       </CardContent>
     </Card>

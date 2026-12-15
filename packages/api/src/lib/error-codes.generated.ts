@@ -182,12 +182,12 @@ export const ERROR_CODES = {
   INVOICE_IS_CREDIT_NOTE: 'INVOICE_IS_CREDIT_NOTE',
   INVOICE_LETTERHEAD_REJECTED: 'INVOICE_LETTERHEAD_REJECTED',
   INVOICE_LETTERHEAD_TOO_LARGE: 'INVOICE_LETTERHEAD_TOO_LARGE',
-  INVOICE_NOT_PAYABLE: 'INVOICE_NOT_PAYABLE',
   INVOICE_NO_DRIVER: 'INVOICE_NO_DRIVER',
   INVOICE_NO_DRIVER_EMAIL: 'INVOICE_NO_DRIVER_EMAIL',
   INVOICE_NO_SESSIONS: 'INVOICE_NO_SESSIONS',
   INVOICE_NOT_FOUND: 'INVOICE_NOT_FOUND',
   INVOICE_NOT_ISSUED: 'INVOICE_NOT_ISSUED',
+  INVOICE_NOT_PAYABLE: 'INVOICE_NOT_PAYABLE',
   INVOICE_NOT_VOIDABLE: 'INVOICE_NOT_VOIDABLE',
   INVOICE_NUMBER_PATTERN_OVERLAP: 'INVOICE_NUMBER_PATTERN_OVERLAP',
   INVOICE_NUMBER_TAKEN: 'INVOICE_NUMBER_TAKEN',
@@ -675,12 +675,12 @@ export type ErrorCode =
   | 'INVOICE_IS_CREDIT_NOTE'
   | 'INVOICE_LETTERHEAD_REJECTED'
   | 'INVOICE_LETTERHEAD_TOO_LARGE'
-  | 'INVOICE_NOT_PAYABLE'
   | 'INVOICE_NO_DRIVER'
   | 'INVOICE_NO_DRIVER_EMAIL'
   | 'INVOICE_NO_SESSIONS'
   | 'INVOICE_NOT_FOUND'
   | 'INVOICE_NOT_ISSUED'
+  | 'INVOICE_NOT_PAYABLE'
   | 'INVOICE_NOT_VOIDABLE'
   | 'INVOICE_NUMBER_PATTERN_OVERLAP'
   | 'INVOICE_NUMBER_TAKEN'
@@ -1166,8 +1166,7 @@ export const ERROR_MESSAGES: Record<ErrorCode, string> = {
   FLEET_INVITATION_RATE_LIMITED: 'Too many invitations were sent. Try again later.',
   FLEET_INVOICE_NOTHING_TO_BILL:
     'The fleet has no unbilled sessions with a cost to invoice for this period.',
-  FLEET_INVOICE_PERIOD_EXISTS:
-    'The fleet already has an invoice for this period. Credit it to bill the period again.',
+  FLEET_INVOICE_PERIOD_EXISTS: 'This month already has an invoice.',
   FLEET_NOT_FOUND: 'Fleet not found',
   FLEET_RESERVATION_ALREADY_CANCELLED: 'Fleet reservation is already cancelled',
   FLEET_RESERVATION_CREATE_FAILED: 'Failed to create fleet reservation',
@@ -1208,12 +1207,12 @@ export const ERROR_MESSAGES: Record<ErrorCode, string> = {
   INVOICE_LETTERHEAD_REJECTED:
     'The letterhead was refused. Upload a PDF of one or two A4 pages without forms, links, scripts, attachments or encryption.',
   INVOICE_LETTERHEAD_TOO_LARGE: 'The letterhead PDF is larger than 2 MB.',
-  INVOICE_NOT_PAYABLE: 'This invoice cannot take a payment',
   INVOICE_NO_DRIVER: 'This invoice has no driver to send to',
   INVOICE_NO_DRIVER_EMAIL: 'The driver of this invoice has no email address',
   INVOICE_NO_SESSIONS: 'No uninvoiced sessions found for this driver in the selected date range',
   INVOICE_NOT_FOUND: 'Invoice not found',
   INVOICE_NOT_ISSUED: 'The invoice must be issued for this action',
+  INVOICE_NOT_PAYABLE: 'This invoice cannot take a payment',
   INVOICE_NOT_VOIDABLE:
     'Only a draft invoice can be voided. Correct an issued invoice with a credit note',
   INVOICE_NUMBER_PATTERN_OVERLAP:

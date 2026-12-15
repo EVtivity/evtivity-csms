@@ -87,6 +87,7 @@ export function PricingGroupTariffsTab({
       actions={
         canWrite ? (
           <CreateButton
+            access={canWrite}
             label={t('pricing.createTariff')}
             onClick={() => {
               void navigate(`/pricing/${groupId}/tariffs/new`);

@@ -42,11 +42,15 @@ vi.mock('@/lib/api', () => {
     ApiError,
   };
 });
-vi.mock('@/lib/auth', () => ({
-  useHasAllSiteAccess: () => state.allSites,
-  useHasPermission: (p: string) => (p.endsWith(':write') ? state.canWrite : true),
-  useHasCompanyWidePermission: () => state.allSites,
-}));
+vi.mock('@/lib/auth', async () => {
+  const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
+  const mocked = {
+    useHasAllSiteAccess: () => state.allSites,
+    useHasPermission: (p: string) => (p.endsWith(':write') ? state.canWrite : true),
+    useHasCompanyWidePermission: () => state.allSites,
+  };
+  return { ...mocked, useAuth: mockUseAuth(mocked) };
+});
 vi.mock('@/lib/timezone', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/timezone')>()),
   useUserTimezone: () => 'UTC',

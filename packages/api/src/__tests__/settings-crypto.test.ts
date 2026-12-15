@@ -23,6 +23,8 @@ import {
   decryptForRead,
   encryptForWrite,
   clearSettingsDecryptCache,
+  readSettingsWithSecretFlags,
+  settingItemForReply,
 } from '../lib/settings-crypto.js';
 
 beforeEach(() => {
@@ -134,5 +136,42 @@ describe('decryptForRead', () => {
     expect(decrypt).toHaveBeenCalledTimes(258);
     expect(decryptForRead('smtp.passwordEnc', 'cipher-1')).toBe('plain:cipher-1');
     expect(decrypt).toHaveBeenCalledTimes(259);
+  });
+});
+
+// Security case 759: a settings reply never holds a stored secret.
+describe('readSettingsWithSecretFlags', () => {
+  it('returns every *Enc key as null with its Configured flag and passes other keys', () => {
+    const stored = encryptString('plain-secret', 'unit-test-key');
+    const reply = readSettingsWithSecretFlags([
+      { key: 'smtp.host', value: 'mail.example.com' },
+      { key: 'smtp.passwordEnc', value: stored },
+      { key: 'ftp.passwordEnc', value: '' },
+    ]);
+    expect(reply).toEqual({
+      'smtp.host': 'mail.example.com',
+      'smtp.passwordEnc': null,
+      'smtp.passwordConfigured': true,
+      'ftp.passwordEnc': null,
+      'ftp.passwordConfigured': false,
+    });
+    expect(JSON.stringify(reply)).not.toContain('plain-secret');
+    expect(JSON.stringify(reply)).not.toContain(stored);
+  });
+});
+
+describe('settingItemForReply', () => {
+  it('returns a stored secret as null with configured, any other key as stored', () => {
+    expect(settingItemForReply('ai.openai.apiKeyEnc', 'cipher')).toEqual({
+      key: 'ai.openai.apiKeyEnc',
+      value: null,
+      configured: true,
+    });
+    expect(settingItemForReply('ai.openai.apiKeyEnc', '')).toEqual({
+      key: 'ai.openai.apiKeyEnc',
+      value: null,
+      configured: false,
+    });
+    expect(settingItemForReply('smtp.host', 'mail')).toEqual({ key: 'smtp.host', value: 'mail' });
   });
 });

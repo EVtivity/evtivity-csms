@@ -22,6 +22,8 @@ import {
 } from '@/components/ui/table';
 import { Pagination } from '@/components/ui/pagination';
 import { api } from '@/lib/api';
+import { useHasAllSiteAccess } from '@/lib/auth';
+import { configTemplateManageable, type ConfigTemplateScope } from '@/lib/config-template-access';
 import { formatDateTime } from '@/lib/timezone';
 import { useUserTimezone } from '@/lib/timezone';
 import { LoadingLogo } from '@/components/loading-logo';
@@ -37,6 +39,8 @@ interface ConfigTemplate {
   variables: unknown[];
   matchingStationsCount: number;
   createdAt: string;
+  stationId: string | null;
+  targetFilter: ConfigTemplateScope['targetFilter'];
 }
 
 export function ConfigTemplates({ embedded }: { embedded?: boolean } = {}): React.JSX.Element {
@@ -44,6 +48,8 @@ export function ConfigTemplates({ embedded }: { embedded?: boolean } = {}): Reac
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const timezone = useUserTimezone();
+  // Templates for every site are listed to site users too, but only all-site users delete them.
+  const hasAllSiteAccess = useHasAllSiteAccess();
   const [page, setPage] = useState(1);
   const listSort = useListSort(CONFIG_TEMPLATE_SORT_KEYS);
   // A new sort starts again at page 1.
@@ -79,6 +85,7 @@ export function ConfigTemplates({ embedded }: { embedded?: boolean } = {}): Reac
   const createBtn = (
     <CreateButton
       label={t('common.create')}
+      access="settings.stationConfig:write"
       onClick={() => {
         void navigate('/station-configurations/new');
       }}
@@ -162,12 +169,15 @@ export function ConfigTemplates({ embedded }: { embedded?: boolean } = {}): Reac
                             e.stopPropagation();
                           }}
                         >
-                          <RemoveIconButton
-                            title={t('common.delete')}
-                            onClick={() => {
-                              setDeleteTarget(template);
-                            }}
-                          />
+                          {configTemplateManageable(template, hasAllSiteAccess) && (
+                            <RemoveIconButton
+                              title={t('common.delete')}
+                              access="settings.stationConfig:write"
+                              onClick={() => {
+                                setDeleteTarget(template);
+                              }}
+                            />
+                          )}
                         </TableCell>
                       </TableRow>
                     ))}

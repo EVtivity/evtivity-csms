@@ -22,6 +22,18 @@ vi.mock('@/components/ui/toast', () => ({ useToast: () => ({ toast: toastMock })
 
 import { UpdateCheckSettings } from '../UpdateCheckSettings';
 
+// The viewer holds the write permissions of the controls under test, at every site.
+vi.mock('@/lib/auth', async () => {
+  const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
+  const granted = new Set<string>([]);
+  const mocked = {
+    useHasPermission: (perm: string) => granted.has(perm),
+    useHasAllSiteAccess: () => true,
+    useHasCompanyWidePermission: (perm: string) => granted.has(perm),
+  };
+  return { ...mocked, useAuth: mockUseAuth(mocked) };
+});
+
 function setup(settings: Record<string, unknown> | undefined, canWrite = true): void {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(

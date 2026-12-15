@@ -13,6 +13,7 @@ import {
 } from '@/components/ui/dialog';
 import { AccountAvatar, type AvatarData } from '@/components/AccountAvatar';
 import type { AvatarChoice } from '@/lib/avatar';
+import type { WriteAccess } from '@/lib/write-access';
 import { AvatarEditor } from './AvatarEditor';
 
 export interface AvatarFieldProps {
@@ -21,6 +22,11 @@ export interface AvatarFieldProps {
   lastName: string | null | undefined;
   /** Stores the choice; without it the field is read-only. */
   onSave?: (choice: AvatarChoice) => Promise<void>;
+  /**
+   * Who may store the avatar: `'self'` (the own avatar), `'users:write'`,
+   * `'drivers:write'`, or `'local'` for a New page that only keeps the choice.
+   */
+  access: WriteAccess;
   /** The editor dialog text; the own-avatar text by default. */
   description?: string;
   /** A line under the avatar, such as when a New page stores it. */
@@ -37,18 +43,22 @@ export function AvatarField({
   firstName,
   lastName,
   onSave,
+  access,
   description,
   hint,
 }: AvatarFieldProps): React.JSX.Element {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
+  // Callers pass onSave only to a viewer who may store the avatar.
+  const editable = onSave != null;
   return (
     <div className="space-y-2" data-testid="avatar-field">
       <p className="text-sm font-medium">{t('avatar.label')}</p>
       <div className="flex flex-wrap items-center gap-4">
         <AccountAvatar avatar={avatar} firstName={firstName} lastName={lastName} size="lg" />
-        {onSave != null && (
+        {editable && (
           <EditButton
+            access={access}
             label={t('avatar.edit')}
             onClick={() => {
               setOpen(true);
@@ -70,6 +80,7 @@ export function AvatarField({
                 firstName={firstName}
                 lastName={lastName}
                 onSave={onSave}
+                access={access}
                 onDone={() => {
                   setOpen(false);
                 }}

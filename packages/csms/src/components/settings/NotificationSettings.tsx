@@ -13,14 +13,16 @@ import { SendButton } from '@/components/send-button';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
-import { PasswordInput } from '@/components/ui/password-input';
+import { InfoNote } from '@/components/ui/info-note';
 import { Textarea } from '@/components/ui/textarea';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { api, getApiErrorFieldDetails } from '@/lib/api';
 import { getErrorMessage } from '@/lib/error-message';
 import { emailPreviewDocument } from '@/lib/email-preview';
 import { SavedMessage, StatusMessage } from '@/components/saved-message';
-import { isEditedField, useLoadedValues, withoutUntouchedSecrets } from '@/hooks/use-loaded-values';
+import { useLoadedValues } from '@/hooks/use-loaded-values';
+import { StoredSecretInput } from './StoredSecretInput';
+import { secretChange, settingSecret, type StoredSecret } from './stored-secret';
 import { useMfaStatus } from '@/components/profile/mfa-status';
 import {
   FactorProofField,
@@ -30,6 +32,7 @@ import {
 } from '@/components/FactorProofField';
 import { SaveError } from '@/components/ui/field-error';
 import { FormField } from '@/components/ui/form-field';
+import { useHasCompanyWidePermission } from '@/lib/auth';
 
 const DEFAULT_EMAIL_WRAPPER = `<!DOCTYPE html>
 <html>
@@ -93,12 +96,13 @@ function notificationValuesFrom(settings: Record<string, unknown> | undefined): 
       host: s('smtp.host'),
       port: s('smtp.port') || '587',
       username: s('smtp.username'),
-      password: s('smtp.passwordEnc'),
+      // No GET returns a stored secret (case 759): the field starts empty.
+      password: '',
       from: s('smtp.from'),
     },
     twilio: {
       accountSid: s('twilio.accountSid'),
-      authToken: s('twilio.authTokenEnc'),
+      authToken: '',
       fromNumber: s('twilio.fromNumber'),
     },
     webhook: {
@@ -131,16 +135,20 @@ export function smtpDestinationChanged(values: SmtpValues, stored: SmtpValues): 
 }
 
 /**
- * The save body of the SMTP card. The password goes when edited, or with a
- * new host or port (the server clears a stored password that is not sent with
- * a destination change, security case 709); otherwise the server keeps the
- * stored one, so a password another admin rotated since stays (case 281).
+ * The save body of the SMTP card. The GET never returns the stored password
+ * (case 759): it goes when typed or removed (`secretChange`), and with a new
+ * host or port it always goes, empty when not typed (the server clears a
+ * stored password that is not sent with a destination change, case 709).
+ * Otherwise the server keeps the stored one, so a password another admin
+ * rotated since stays (case 281).
  */
 export function smtpSaveBody(
   values: SmtpValues,
   base: SmtpValues,
   stored: SmtpValues,
   proof: FactorProof | null,
+  secret: StoredSecret,
+  removing: boolean,
 ): SmtpSaveBody {
   const body: SmtpSaveBody = {
     ...(proof != null ? { proof } : {}),
@@ -149,9 +157,9 @@ export function smtpSaveBody(
     username: values.username,
     from: values.from.trim(),
   };
-  if (smtpDestinationChanged(values, stored) || isEditedField(values, base, 'password')) {
-    body.password = values.password;
-  }
+  const password = secretChange(values.password, secret, removing, base.password);
+  if (password !== undefined) body.password = password;
+  else if (smtpDestinationChanged(values, stored)) body.password = '';
   return body;
 }
 
@@ -162,6 +170,8 @@ interface NotificationSettingsProps {
 export function NotificationSettings({ settings }: NotificationSettingsProps): React.JSX.Element {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
+  const canWriteSystem = useHasCompanyWidePermission('settings.system:write');
+  const canSendTest = useHasCompanyWidePermission('notifications:write');
 
   const loaded = useMemo(() => notificationValuesFrom(settings), [settings]);
   const [smtp, setSmtp, takeNextSmtpLoad, smtpTaken] = useLoadedValues(loaded.smtp);
@@ -198,6 +208,10 @@ export function NotificationSettings({ settings }: NotificationSettingsProps): R
   const setTwilioAuthToken = (authToken: string): void => {
     setTwilio((prev) => ({ ...prev, authToken }));
   };
+  const smtpSecret = settingSecret(settings, 'smtp.passwordEnc');
+  const twilioSecret = settingSecret(settings, 'twilio.authTokenEnc');
+  const [smtpRemoving, setSmtpRemoving] = useState(false);
+  const [twilioRemoving, setTwilioRemoving] = useState(false);
   const setTwilioFromNumber = (fromNumber: string): void => {
     setTwilio((prev) => ({ ...prev, fromNumber }));
   };
@@ -352,14 +366,24 @@ export function NotificationSettings({ settings }: NotificationSettingsProps): R
               </FormField>
 
               <FormField id="smtp-password" label={t('settings.smtpPassword')}>
-                <PasswordInput
+                <StoredSecretInput
                   id="smtp-password"
                   value={smtpPassword}
-                  onChange={(e) => {
-                    setSmtpPassword(e.target.value);
-                  }}
+                  onChange={setSmtpPassword}
+                  secret={smtpSecret}
+                  removing={smtpRemoving}
+                  onRemovingChange={setSmtpRemoving}
+                  canWrite={canWriteSystem}
                 />
               </FormField>
+              {smtpSecret.configured &&
+                !smtpRemoving &&
+                smtpPassword.trim() === '' &&
+                smtpDestinationChanged(smtp, loaded.smtp) && (
+                  <InfoNote tone="warning" className="sm:col-span-2">
+                    {t('settings.smtpPasswordClearedOnMove')}
+                  </InfoNote>
+                )}
 
               <FormField id="smtp-from" label={t('settings.smtpFrom')} className="sm:col-span-2">
                 <Input
@@ -388,6 +412,7 @@ export function NotificationSettings({ settings }: NotificationSettingsProps): R
 
             <div className="flex justify-end gap-2">
               <SaveButton
+                access={canWriteSystem}
                 isPending={smtpMutation.isPending}
                 type="button"
                 onClick={() => {
@@ -403,10 +428,15 @@ export function NotificationSettings({ settings }: NotificationSettingsProps): R
                     smtpTaken,
                     loaded.smtp,
                     smtpNeedsProof ? smtpProof : null,
+                    smtpSecret,
+                    smtpRemoving,
                   );
                   smtpMutation.mutate(body, {
                     onSuccess: () => {
-                      takeNextSmtpLoad(sent);
+                      // The reload never returns the password: clear what was typed.
+                      takeNextSmtpLoad({ ...sent, password: '' });
+                      setSmtpRemoving(false);
+                      setSmtpPassword('');
                     },
                   });
                 }}
@@ -421,6 +451,7 @@ export function NotificationSettings({ settings }: NotificationSettingsProps): R
                 className="w-64"
               />
               <SendButton
+                access={canSendTest}
                 variant="outline"
                 label={t('settings.testNotification')}
                 onClick={() => {
@@ -465,12 +496,14 @@ export function NotificationSettings({ settings }: NotificationSettingsProps): R
               </FormField>
 
               <FormField id="twilio-token" label={t('settings.twilioAuthToken')}>
-                <PasswordInput
+                <StoredSecretInput
                   id="twilio-token"
                   value={twilioAuthToken}
-                  onChange={(e) => {
-                    setTwilioAuthToken(e.target.value);
-                  }}
+                  onChange={setTwilioAuthToken}
+                  secret={twilioSecret}
+                  removing={twilioRemoving}
+                  onRemovingChange={setTwilioRemoving}
+                  canWrite={canWriteSystem}
                 />
               </FormField>
 
@@ -492,15 +525,32 @@ export function NotificationSettings({ settings }: NotificationSettingsProps): R
 
             <div className="flex justify-end gap-2">
               <SaveButton
+                access={canWriteSystem}
                 isPending={twilioMutation.isPending}
                 type="button"
                 onClick={() => {
                   const sent = twilio;
-                  twilioMutation.mutate(withoutUntouchedSecrets(sent, twilioTaken, ['authToken']), {
-                    onSuccess: () => {
-                      takeNextTwilioLoad(sent);
+                  const authToken = secretChange(
+                    sent.authToken,
+                    twilioSecret,
+                    twilioRemoving,
+                    twilioTaken.authToken,
+                  );
+                  twilioMutation.mutate(
+                    {
+                      accountSid: sent.accountSid,
+                      fromNumber: sent.fromNumber,
+                      ...(authToken !== undefined ? { authToken } : {}),
                     },
-                  });
+                    {
+                      onSuccess: () => {
+                        // The reload never returns the token: clear what was typed.
+                        takeNextTwilioLoad({ ...sent, authToken: '' });
+                        setTwilioRemoving(false);
+                        setTwilioAuthToken('');
+                      },
+                    },
+                  );
                 }}
               />
               <Input
@@ -513,6 +563,7 @@ export function NotificationSettings({ settings }: NotificationSettingsProps): R
                 className="w-64"
               />
               <SendButton
+                access={canSendTest}
                 variant="outline"
                 label={t('settings.testNotification')}
                 onClick={() => {
@@ -561,6 +612,7 @@ export function NotificationSettings({ settings }: NotificationSettingsProps): R
             </FormField>
             <div className="flex justify-end gap-2">
               <SaveButton
+                access={canWriteSystem}
                 isPending={webhookMutation.isPending}
                 type="button"
                 onClick={() => {
@@ -640,6 +692,7 @@ export function NotificationSettings({ settings }: NotificationSettingsProps): R
                 </FormField>
                 <div className="flex justify-end gap-2">
                   <SaveButton
+                    access={canWriteSystem}
                     isPending={emailLayoutMutation.isPending}
                     type="button"
                     onClick={() => {
@@ -651,15 +704,17 @@ export function NotificationSettings({ settings }: NotificationSettingsProps): R
                       });
                     }}
                   />
-                  <Button
-                    variant="outline"
-                    onClick={() => {
-                      emailLayoutResetMutation.mutate();
-                    }}
-                    disabled={emailLayoutResetMutation.isPending}
-                  >
-                    {t('settings.emailLayoutResetToDefault')}
-                  </Button>
+                  {canWriteSystem && (
+                    <Button
+                      variant="outline"
+                      onClick={() => {
+                        emailLayoutResetMutation.mutate();
+                      }}
+                      disabled={emailLayoutResetMutation.isPending}
+                    >
+                      {t('settings.emailLayoutResetToDefault')}
+                    </Button>
+                  )}
                 </div>
                 {emailLayoutMutation.isSuccess && (
                   <SavedMessage>{t('settings.emailLayoutSaved')}</SavedMessage>

@@ -15,6 +15,7 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Toggle } from '@/components/ui/toggle';
 import { useToast } from '@/components/ui/toast';
 import { api } from '@/lib/api';
+import { useCanAddFleetMemberDirectly } from '@/components/fleet/use-fleet-member-add';
 import { useHasAllSiteAccess, useHasPermission, useIsFleetUser } from '@/lib/auth';
 import { getErrorMessage } from '@/lib/error-message';
 import { useUserTimezone } from '@/lib/timezone';
@@ -77,7 +78,7 @@ export function FleetDriversTab({
   // An operator adds, invites and removes members only with fleets:write, as the API.
   const canAddMembers = canManageMembers && canWrite;
   // A new member of a fleet that bills on account charges on it: payments:write too, as the API.
-  const canAddDirectly = canAddMembers && (!accountBillingEnabled || canWritePayments);
+  const canAddDirectly = useCanAddFleetMemberDirectly(canManageMembers, accountBillingEnabled);
   const canRemove = isFleetUser ? canManageFleetMembers : canAddMembers;
   const canInvite = isFleetUser ? canManageFleetMembers : canAddMembers;
   const canReadInvitations = isFleetUser ? canReadFleetMembers : canManageMembers;
@@ -163,6 +164,7 @@ export function FleetDriversTab({
             <div className="flex flex-wrap gap-2">
               {canInvite && (
                 <CreateButton
+                  access={canInvite}
                   label={t('fleets.invitations.invite')}
                   variant={canAddDirectly ? 'outline' : 'default'}
                   testId="fleet-invite-driver"
@@ -173,6 +175,7 @@ export function FleetDriversTab({
               )}
               {canAddDirectly && (
                 <CreateButton
+                  access={canAddDirectly}
                   label={t('fleets.addDriver')}
                   onClick={() => {
                     void navigate(`/fleets/${fleetId}/drivers/add`);
@@ -227,6 +230,7 @@ export function FleetDriversTab({
               })}
           {...(canRemove
             ? {
+                removeAccess: canRemove,
                 onRemove: (driverId: string): void => {
                   setRemoveDriverId(driverId);
                 },

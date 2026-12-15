@@ -161,6 +161,7 @@ export function PdfBrandingSettings({ settings }: Props): React.JSX.Element {
                 </FileUploadButton>
                 {!isDefaultLogo && (
                   <ResetButton
+                    access={canWrite}
                     label={t('settings.pdfLogoReset')}
                     disabled={!canWrite || logoMutation.isPending}
                     onClick={() => {
@@ -215,7 +216,11 @@ export function PdfBrandingSettings({ settings }: Props): React.JSX.Element {
 
           <div className="flex flex-wrap gap-2">
             {canWrite && (
-              <SaveButton isPending={footerMutation.isPending} disabled={footerInvalid} />
+              <SaveButton
+                access={canWrite}
+                isPending={footerMutation.isPending}
+                disabled={footerInvalid}
+              />
             )}
             <InvoicePreviewButton
               sourcesOverride={

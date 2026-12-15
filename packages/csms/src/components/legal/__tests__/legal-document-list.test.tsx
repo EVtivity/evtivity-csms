@@ -45,9 +45,13 @@ vi.mock('@/lib/api', () => ({
   getApiErrorCode: (err: unknown) =>
     err instanceof ApiError ? ((err.body as { code?: string } | null)?.code ?? null) : null,
 }));
-vi.mock('@/lib/auth', () => ({
-  useHasPermission: (p: string) => (p === 'legalDocuments:write' ? permission.write : true),
-}));
+vi.mock('@/lib/auth', async () => {
+  const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
+  const mocked = {
+    useHasPermission: (p: string) => (p === 'legalDocuments:write' ? permission.write : true),
+  };
+  return { ...mocked, useAuth: mockUseAuth(mocked) };
+});
 vi.mock('@/lib/timezone', () => ({
   useUserTimezone: () => 'UTC',
   formatDateTime: (value: string) => value,

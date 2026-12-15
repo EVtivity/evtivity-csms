@@ -25,9 +25,11 @@ vi.mock('@/lib/api', () => ({
   api: { get: getMock, post: postMock, patch: patchMock },
   getApiErrorCode: (err: unknown) => (err as { code?: string }).code ?? null,
 }));
-vi.mock('@/lib/auth', () => ({
-  useHasPermission: (perm: string) => permission.held.includes(perm),
-}));
+vi.mock('@/lib/auth', async () => {
+  const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
+  const mocked = { useHasPermission: (perm: string) => permission.held.includes(perm) };
+  return { ...mocked, useAuth: mockUseAuth(mocked) };
+});
 vi.mock('@/components/ui/toast', () => ({ useToast: () => ({ toast: toastMock }) }));
 
 import { StationLimitCheckSection } from '../StationLimitCheckSection';

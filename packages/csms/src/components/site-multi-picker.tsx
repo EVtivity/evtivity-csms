@@ -85,6 +85,7 @@ export function SiteMultiPicker({
             <li key={id} className="flex items-center justify-between gap-2">
               <span className="min-w-0 truncate text-sm">{nameOf(id)}</span>
               <RemoveIconButton
+                access="local"
                 title={t('sites.picker.removeSite', { name: nameOf(id) })}
                 disabled={disabled === true}
                 onClick={() => {

@@ -28,5 +28,7 @@ export function stagedManifest(
   dependencies?: Record<string, string>;
   [key: string]: unknown;
 };
+export const REQUIRED_PACKAGE_FILES: readonly string[];
+export function missingPackageFiles(files: readonly string[]): string[];
 export function publishTag(version: string): string;
 export function ts7Violations(pkgDir: string, configNames?: string[]): string[];

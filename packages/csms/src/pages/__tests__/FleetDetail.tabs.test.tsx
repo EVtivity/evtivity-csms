@@ -121,7 +121,7 @@ afterEach(() => {
 });
 
 describe('FleetDetail tabs', () => {
-  it('shows a fleet user only Details, Sessions, Vehicles, Members, Billing and RFID Cards', async () => {
+  it('shows a fleet user only Details, Sessions, Vehicles, Members, RFID Cards and Billing', async () => {
     h.fleetUser = true;
     h.allSites = false;
     h.permissions = new Set([
@@ -138,8 +138,8 @@ describe('FleetDetail tabs', () => {
       'sessions.title',
       'fleets.vehicles',
       'fleets.drivers',
-      'fleets.billingTab',
       'fleets.cards.title',
+      'fleets.billingTab',
     ]);
   });
 
@@ -174,8 +174,8 @@ describe('FleetDetail tabs', () => {
       'fleets.departures.title',
       'fleets.drivers',
       'fleets.pricing',
-      'fleets.billingTab',
       'fleets.cards.title',
+      'fleets.billingTab',
       'fleets.bulkReservations',
       'audit.history',
     ]);

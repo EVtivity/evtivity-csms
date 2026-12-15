@@ -977,7 +977,8 @@ export function supportCaseRoutes(app: FastifyInstance): void {
   app.post(
     '/support-cases/:id/read',
     {
-      onRequest: [authorize('support:write')],
+      // Records only the caller's own read state, so a reader marks cases it opens.
+      onRequest: [authorize('support:read')],
       schema: {
         tags: ['Support Cases'],
         summary: 'Mark a support case as read by the current operator',

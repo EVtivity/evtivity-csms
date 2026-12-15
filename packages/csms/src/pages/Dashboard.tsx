@@ -421,16 +421,13 @@ function DashboardBody({
   const fleetView = useHasPermission('fleets:read') && featureFlags.flags.fleetEnabled;
   // The credit limit and the fleet invoices span every site.
   const fleetBilling = canSeeMoney && (isFleetUser || hasAllSiteAccess);
-  // The money row: the operator Dashboard with payments:read, and the Finance
-  // Manager's Dashboard (payments:read and every site, no dashboard:read, owner
-  // 2026-12-13), as the financial-stats route allows.
-  const moneyRowView = canSeeMoney && (operatorView || (hasAllSiteAccess && !isFleetUser));
+  // The fleet charts are the Fleet Manager's (fleet users) only, as the fleet cards.
+  const fleetUserView = fleetView && isFleetUser;
   const [fleetPick, setFleetPick] = useState<FleetSelection | null>(null);
   const fleetRange = useDateRange();
-  // A fleet user's fleet cards and charts share one picker and range; an
-  // operator gets no fleet cards, only the fleet charts it shows, over all fleets.
+  // A fleet user's fleet cards and charts share one picker and range.
   const fleetSummary = useFleetDashboard({
-    enabled: fleetView && isFleetUser && mode === 'live',
+    enabled: fleetUserView && mode === 'live',
     fleetId: fleetPick?.id ?? null,
     dateQuery: fleetRange.dateQuery,
   });
@@ -440,53 +437,18 @@ function DashboardBody({
   const isChartShown = (id: string): boolean =>
     mode === 'live' &&
     dashboardLayout.layout?.charts.some((c) => c.id === id && !c.hidden) === true;
-  // The fleet charts need fleets:read only, as their summary route does.
-  const operatorFleetCharts = fleetView && !isFleetUser;
   const showFinance = useShowFinance();
   // The finance cards and panels: the Live view only.
   const financeView = showFinance && mode === 'live';
   const chartsAvailable = useChartsAvailable();
-  const fleetEnergyRange = useDateRange();
-  const fleetSessionsRange = useDateRange();
-  const fleetCostRange = useDateRange();
-  const fleetInvoicesRange = useDateRange();
   // View All opens the Billing tab of one fleet: the fleet a fleet user picked, or its only one.
-  // Operators see the invoices of every fleet, which no single page lists.
   const assignedFleetIds = useAuth((s) => s.fleetIds);
   const invoicesFleetId =
     fleetPick?.id ?? (assignedFleetIds.length === 1 ? assignedFleetIds[0] : undefined);
   const fleetInvoicesTarget =
-    isFleetUser && invoicesFleetId != null
+    invoicesFleetId != null
       ? `/fleets/${encodeURIComponent(invoicesFleetId)}?tab=billing&sub=invoices`
       : undefined;
-  const operatorFleetEnergy = useFleetDashboard({
-    enabled: operatorFleetCharts && isChartShown('chart.fleetEnergy'),
-    fleetId: null,
-    dateQuery: fleetEnergyRange.dateQuery,
-  });
-  const operatorFleetSessions = useFleetDashboard({
-    enabled: operatorFleetCharts && isChartShown('chart.fleetSessions'),
-    fleetId: null,
-    dateQuery: fleetSessionsRange.dateQuery,
-  });
-  const operatorFleetCost = useFleetDashboard({
-    enabled: operatorFleetCharts && isChartShown('chart.fleetCost'),
-    fleetId: null,
-    dateQuery: fleetCostRange.dateQuery,
-  });
-  const operatorFleetInvoices = useFleetDashboard({
-    enabled: operatorFleetCharts && isChartShown('chart.fleetInvoices'),
-    fleetId: null,
-    dateQuery: fleetInvoicesRange.dateQuery,
-  });
-  /** The summary and range control of one fleet chart: a fleet user's shared one, or the chart's own. */
-  const fleetChart = (
-    summary: typeof fleetSummary,
-    range: ReturnType<typeof useDateRange>,
-  ): { summary: typeof fleetSummary; actions: React.JSX.Element | undefined } =>
-    isFleetUser
-      ? { summary: fleetSummary, actions: undefined }
-      : { summary, actions: dateControl(range) };
 
   const energy = useDateRange();
   const sessions = useDateRange();
@@ -549,7 +511,7 @@ function DashboardBody({
     queryKey: ['dashboard', 'financial-stats'],
     queryFn: () => api.get<FinancialStats>('/v1/dashboard/financial-stats'),
     refetchInterval: REFETCH_INTERVAL,
-    enabled: moneyRowView,
+    enabled: operatorView && canSeeMoney,
   });
 
   const revenueHistory = useQuery({
@@ -1166,9 +1128,9 @@ function DashboardBody({
       <>
         {operatorView && healthRows}
 
-        {fleetView && isFleetUser && renderFleetStatCards()}
+        {fleetUserView && renderFleetStatCards()}
 
-        {moneyRowView && (
+        {operatorView && canSeeMoney && (
           <ScrollSnapRow
             items={[
               { id: 'revenue', content: revenueGrid },
@@ -1695,75 +1657,60 @@ function DashboardBody({
     },
     'chart.fleetEnergy': {
       name: t('dashboard.fleet.energyChart'),
-      visible: fleetView,
-      render: () => {
-        const chart = fleetChart(operatorFleetEnergy, fleetEnergyRange);
-        return (
-          <EnergyChart
-            title={t('dashboard.fleet.energyChart')}
-            data={chart.summary.data?.history ?? []}
-            actions={chart.actions}
-            info={t('dashboard.fleet.energyChartInfo')}
-            state={queryState(chart.summary)}
-          />
-        );
-      },
+      visible: fleetUserView,
+      render: () => (
+        <EnergyChart
+          title={t('dashboard.fleet.energyChart')}
+          data={fleetSummary.data?.history ?? []}
+          info={t('dashboard.fleet.energyChartInfo')}
+          state={queryState(fleetSummary)}
+        />
+      ),
     },
     'chart.fleetSessions': {
       name: t('dashboard.fleet.sessionsChart'),
-      visible: fleetView,
-      render: () => {
-        const chart = fleetChart(operatorFleetSessions, fleetSessionsRange);
-        return (
-          <SessionsChart
-            title={t('dashboard.fleet.sessionsChart')}
-            data={(chart.summary.data?.history ?? []).map((d) => ({
-              date: d.date,
-              count: d.sessions,
-            }))}
-            actions={chart.actions}
-            info={t('dashboard.fleet.sessionsChartInfo')}
-            state={queryState(chart.summary)}
-          />
-        );
-      },
+      visible: fleetUserView,
+      render: () => (
+        <SessionsChart
+          title={t('dashboard.fleet.sessionsChart')}
+          data={(fleetSummary.data?.history ?? []).map((d) => ({
+            date: d.date,
+            count: d.sessions,
+          }))}
+          info={t('dashboard.fleet.sessionsChartInfo')}
+          state={queryState(fleetSummary)}
+        />
+      ),
     },
     'chart.fleetCost': {
       name: t('dashboard.fleet.costChart'),
-      visible: fleetView && canSeeMoney,
-      render: () => {
-        const chart = fleetChart(operatorFleetCost, fleetCostRange);
-        return (
-          <RevenueChart
-            title={t('dashboard.fleet.costChart')}
-            data={(chart.summary.data?.history ?? []).map((d) => ({
-              date: d.date,
-              revenueCents: d.costCents ?? 0,
-              sessionCount: d.sessions,
-            }))}
-            currency={chart.summary.data?.currency ?? companyCurrency}
-            currencyError={company.isError}
-            onRetry={company.refetch}
-            actions={chart.actions}
-            info={t('dashboard.fleet.costChartInfo')}
-            state={queryState(chart.summary)}
-          />
-        );
-      },
+      visible: fleetUserView && canSeeMoney,
+      render: () => (
+        <RevenueChart
+          title={t('dashboard.fleet.costChart')}
+          data={(fleetSummary.data?.history ?? []).map((d) => ({
+            date: d.date,
+            revenueCents: d.costCents ?? 0,
+            sessionCount: d.sessions,
+          }))}
+          currency={fleetSummary.data?.currency ?? companyCurrency}
+          currencyError={company.isError}
+          onRetry={company.refetch}
+          info={t('dashboard.fleet.costChartInfo')}
+          state={queryState(fleetSummary)}
+        />
+      ),
     },
     'chart.fleetInvoices': {
       name: t('dashboard.fleet.invoicesChart'),
-      visible: fleetView && fleetBilling,
-      render: () => {
-        const chart = fleetChart(operatorFleetInvoices, fleetInvoicesRange);
-        return (
-          <FleetInvoicesWidget
-            invoices={chart.summary.data?.invoices ?? []}
-            state={queryState(chart.summary)}
-            viewAllTo={fleetInvoicesTarget}
-          />
-        );
-      },
+      visible: fleetUserView && fleetBilling,
+      render: () => (
+        <FleetInvoicesWidget
+          invoices={fleetSummary.data?.invoices ?? []}
+          state={queryState(fleetSummary)}
+          viewAllTo={fleetInvoicesTarget}
+        />
+      ),
     },
     'chart.financeRevenue': {
       name: t('dashboard.finance.revenueByMonth'),
@@ -1788,7 +1735,7 @@ function DashboardBody({
     'chart.fleetChargingSessions': {
       name: t('dashboard.fleet.chargingSessions'),
       // A fleet user's fleets only: operators keep the Active Sessions item.
-      visible: fleetView && isFleetUser && canSeeSessions,
+      visible: fleetUserView && canSeeSessions,
       render: () => <FleetChargingSessionsWidget fleetId={fleetPick?.id ?? null} />,
     },
   };
@@ -1814,7 +1761,7 @@ function DashboardBody({
       )}
       {/* Historical and Trend keep the Live cards' height so the charts do not
           jump between modes; both share one grid cell, so the taller one sets it. */}
-      {(chartsAvailable || moneyRowView) && (
+      {chartsAvailable && (
         <div className="grid">
           {mode !== 'live' && (
             <div
@@ -1849,14 +1796,15 @@ function DashboardBody({
 
 /**
  * Whether the user has charging content (stat cards and layout charts): the
- * site and company data need dashboard:read, the fleet items fleets:read while
- * Fleets is on. A user with neither sees the finance cards only.
+ * site and company data need dashboard:read, the fleet items a fleet user with
+ * fleets:read while Fleets is on. A user with neither sees the finance cards only.
  */
 function useChartsAvailable(): boolean {
   const operatorView = useHasPermission('dashboard:read');
   const canReadFleets = useHasPermission('fleets:read');
+  const isFleetUser = useIsFleetUser();
   const featureFlags = useFeatureFlags();
-  return operatorView || (canReadFleets && featureFlags.flags.fleetEnabled);
+  return operatorView || (canReadFleets && isFleetUser && featureFlags.flags.fleetEnabled);
 }
 
 /**

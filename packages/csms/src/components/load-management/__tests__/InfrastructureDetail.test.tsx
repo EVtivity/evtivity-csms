@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { MemoryRouter } from 'react-router';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
@@ -38,6 +38,12 @@ import type { DetailNode } from '../infrastructure-detail-tree';
 import { TransformerFacts } from '../TransformerFacts';
 import type { CircuitStationStatus } from '../CircuitStationTable';
 import type { TransformerItem } from '../load-management-types';
+import { useAuth } from '@/lib/auth';
+
+// The viewer may use the load management write controls these tests drive.
+beforeEach(() => {
+  useAuth.setState({ permissions: ['loadManagement:write'] });
+});
 
 const STATION: CircuitStationStatus = {
   id: 'sta_on',
@@ -153,6 +159,7 @@ function renderDetail(
 }
 
 afterEach(() => {
+  useAuth.setState({ permissions: [] });
   cleanup();
   vi.clearAllMocks();
 });

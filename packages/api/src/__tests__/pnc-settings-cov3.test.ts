@@ -173,11 +173,15 @@ describe('PnC settings routes', () => {
       });
     });
 
-    it('decrypts the client secret with the permission', async () => {
+    it('never returns the client secret, also with settings.system:read (case 759)', async () => {
       state.canReadSecrets = true;
       queue(HUBJECT_ROWS);
       const res = await send('GET', '/v1/pnc/settings');
-      expect(res.json()).toMatchObject({ 'pnc.hubject.clientSecretEnc': 'secret' });
+      expect(res.json()).toMatchObject({
+        'pnc.hubject.clientSecretEnc': null,
+        'pnc.hubject.clientSecretConfigured': true,
+      });
+      expect(res.body).not.toContain('"secret"');
     });
   });
 

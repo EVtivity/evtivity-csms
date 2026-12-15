@@ -83,6 +83,7 @@ export function DashboardCustomizeBar({
       </div>
       <div className="shrink-0">
         <ResetButton
+          access="self"
           label={t('dashboard.resetLayout')}
           disabled={isResetting}
           onClick={() => {

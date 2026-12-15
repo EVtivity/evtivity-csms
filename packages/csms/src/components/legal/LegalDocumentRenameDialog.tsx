@@ -109,7 +109,7 @@ export function LegalDocumentRenameDialog({
                 changeOpen(false);
               }}
             />
-            <SaveButton isPending={mutation.isPending} />
+            <SaveButton access="legalDocuments:write" isPending={mutation.isPending} />
           </DialogFooter>
         </DialogForm>
       </DialogContent>

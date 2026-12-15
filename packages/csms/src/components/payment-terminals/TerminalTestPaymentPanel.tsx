@@ -182,6 +182,7 @@ export function TerminalTestPaymentPanel({
         )}
         <div className="flex justify-end">
           <StartButton
+            access={['paymentTerminals:write', 'payments:write']}
             type="submit"
             label={t('paymentTerminals.testPayment.start')}
             onClick={() => undefined}

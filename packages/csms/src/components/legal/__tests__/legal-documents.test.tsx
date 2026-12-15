@@ -57,6 +57,12 @@ import { LegalDraftEditor } from '../LegalDraftEditor';
 import { LegalPublishDialog } from '../LegalPublishDialog';
 import { LegalRequirementCard } from '../LegalRequirementCard';
 
+// The viewer may use the write controls these tests drive.
+vi.mock('@/lib/auth', () => ({
+  useAuth: (select: (s: Record<string, unknown>) => unknown) =>
+    select({ permissions: ['legalDocuments:write'] }),
+}));
+
 function wrap(node: React.ReactNode): void {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(

@@ -121,6 +121,7 @@ export function DriverTokenCreate(): React.JSX.Element {
               />
               <CreateButton
                 label={t('common.create')}
+                access={['tokens:write', 'drivers:write']}
                 type="submit"
                 disabled={createMutation.isPending}
               />

@@ -3,8 +3,10 @@
 
 import { CircleCheck } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { useWriteAllowed, type WriteAccess } from '@/lib/write-access';
 
 interface MarkPaidButtonProps {
+  access: WriteAccess;
   /** Defaults to button, so the button never submits a form it sits in. */
   type?: 'button' | 'submit';
   label: string;
@@ -16,12 +18,15 @@ interface MarkPaidButtonProps {
 
 /** Records a payment received outside the system for an invoice: outline with a check icon. */
 export function MarkPaidButton({
+  access,
   label,
   onClick,
   disabled,
   size,
   type = 'button',
-}: MarkPaidButtonProps): React.JSX.Element {
+}: MarkPaidButtonProps): React.JSX.Element | null {
+  const allowed = useWriteAllowed(access);
+  if (!allowed) return null;
   return (
     <Button
       type={type}

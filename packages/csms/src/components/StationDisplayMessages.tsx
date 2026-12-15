@@ -47,6 +47,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { RemoveIconButton } from '@/components/remove-icon-button';
 import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
 import { FormField } from '@/components/ui/form-field';
+import { useHasPermission } from '@/lib/auth';
 
 interface DisplayMessage {
   id: number;
@@ -118,6 +119,7 @@ export function StationDisplayMessages({
   ocppProtocol = null,
 }: StationDisplayMessagesProps): React.JSX.Element {
   const { t } = useTranslation();
+  const canWrite = useHasPermission('stations:write');
   const is201 = ocppProtocol === 'ocpp2.0.1';
   const queryClient = useQueryClient();
   const { toast } = useToast();
@@ -267,16 +269,19 @@ export function StationDisplayMessages({
         emptyMessage={t('stations.noDisplayMessages')}
         actions={
           <div className="flex flex-wrap gap-2 *:grow sm:*:grow-0">
-            <RefreshButton
-              label={t('stations.refreshMessages')}
-              pending={refreshMutation.isPending}
-              disabled={!isOnline}
-              isPending={refreshMutation.isPending}
-              onClick={() => {
-                refreshMutation.mutate();
-              }}
-            />
+            {canWrite && (
+              <RefreshButton
+                label={t('stations.refreshMessages')}
+                pending={refreshMutation.isPending}
+                disabled={!isOnline}
+                isPending={refreshMutation.isPending}
+                onClick={() => {
+                  refreshMutation.mutate();
+                }}
+              />
+            )}
             <SendButton
+              access="stations:write"
               label={t('stations.sendMessage')}
               disabled={!isOnline}
               onClick={() => {
@@ -332,6 +337,7 @@ export function StationDisplayMessages({
                       // Enabled offline too: the OCPP server queues the clear
                       // and sends it when the station reconnects.
                       <RemoveIconButton
+                        access="stations:write"
                         title={t('stations.clearMessage')}
                         disabled={clearMutation.isPending}
                         onClick={() => {

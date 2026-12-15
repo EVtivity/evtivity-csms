@@ -177,6 +177,7 @@ vi.mock('../lib/session-proof.js', () => ({
 }));
 
 vi.mock('../middleware/rbac.js', () => ({
+  requestHasPermission: vi.fn(() => Promise.resolve(true)),
   authorize:
     () =>
     async (

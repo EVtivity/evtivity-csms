@@ -252,7 +252,7 @@ function NamePasskeyForm({
           <SaveError>{getErrorMessage(mutation.error, t, 'passkeys.renameFailed')}</SaveError>
         )}
         <div className="flex flex-wrap gap-2">
-          <SaveButton isPending={mutation.isPending} />
+          <SaveButton access="self" isPending={mutation.isPending} />
           <Button type="button" variant="outline" onClick={onDone}>
             {t('passkeys.keepName')}
           </Button>
@@ -405,6 +405,7 @@ export function ProfilePasskeys(): React.JSX.Element {
                     <TableCell>
                       <div className="flex items-center justify-end gap-1">
                         <EditIconButton
+                          access="self"
                           title={t('passkeys.rename')}
                           onClick={() => {
                             renameMutation.reset();
@@ -414,6 +415,7 @@ export function ProfilePasskeys(): React.JSX.Element {
                           }}
                         />
                         <RemoveIconButton
+                          access="self"
                           title={t('passkeys.remove')}
                           disabled={lockedByPolicy}
                           onClick={() => {
@@ -474,6 +476,7 @@ export function ProfilePasskeys(): React.JSX.Element {
           supported &&
           enabled && (
             <CreateButton
+              access="self"
               label={t('passkeys.add')}
               onClick={() => {
                 setAdding(true);

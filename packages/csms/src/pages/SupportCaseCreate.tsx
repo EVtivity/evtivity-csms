@@ -264,6 +264,7 @@ export function SupportCaseCreate(): React.JSX.Element {
                 }}
               />
               <CreateButton
+                access="support:write"
                 label={t('common.create')}
                 type="submit"
                 disabled={createMutation.isPending}

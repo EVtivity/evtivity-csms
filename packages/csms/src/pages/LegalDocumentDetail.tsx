@@ -85,6 +85,7 @@ export function LegalDocumentDetail(): React.JSX.Element {
           <EditButton
             size="header"
             label={t('legalDocuments.documents.rename')}
+            access="legalDocuments:write"
             onClick={() => {
               setRenaming(true);
             }}

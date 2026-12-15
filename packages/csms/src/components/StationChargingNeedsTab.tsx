@@ -444,6 +444,7 @@ export function StationChargingNeedsTab({
         actions={
           canWrite ? (
             <CreateButton
+              access={canWrite}
               label={t('stationChargingNeeds.addMonitor')}
               disabled={!isOnline}
               title={isOnline ? undefined : t('stationChargingNeeds.stationOffline')}
@@ -514,6 +515,7 @@ export function StationChargingNeedsTab({
                   <TableCell>
                     {canWrite && rule.status !== 'cleared' && (
                       <RemoveIconButton
+                        access={canWrite}
                         title={t('stationChargingNeeds.clearMonitor')}
                         disabled={clearMutation.isPending}
                         onClick={() => {
@@ -629,6 +631,7 @@ export function StationChargingNeedsTab({
                 }}
               />
               <CreateButton
+                access={canWrite}
                 type="submit"
                 disabled={createMutation.isPending}
                 label={t('common.create')}

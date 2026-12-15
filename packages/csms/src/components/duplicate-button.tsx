@@ -3,8 +3,10 @@
 
 import { Copy } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { useWriteAllowed, type WriteAccess } from '@/lib/write-access';
 
 interface DuplicateButtonProps {
+  access: WriteAccess;
   /** Defaults to button, so the button never submits a form it sits in. */
   type?: 'button' | 'submit';
   label: string;
@@ -16,12 +18,15 @@ interface DuplicateButtonProps {
 
 /** Copies a record (a template) into a new one: outline with a copy icon. */
 export function DuplicateButton({
+  access,
   label,
   onClick,
   disabled,
   size,
   type = 'button',
-}: DuplicateButtonProps): React.JSX.Element {
+}: DuplicateButtonProps): React.JSX.Element | null {
+  const allowed = useWriteAllowed(access);
+  if (!allowed) return null;
   return (
     <Button
       type={type}

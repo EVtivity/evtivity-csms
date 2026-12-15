@@ -3,8 +3,10 @@
 
 import { Star } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { useWriteAllowed, type WriteAccess } from '@/lib/write-access';
 
 interface MakeDefaultButtonProps {
+  access: WriteAccess;
   /** Defaults to button, so the button never submits a form it sits in. */
   type?: 'button' | 'submit';
   label: string;
@@ -16,12 +18,15 @@ interface MakeDefaultButtonProps {
 
 /** Makes a record the default or main one of its kind (a template, the main image): outline with a star icon. */
 export function MakeDefaultButton({
+  access,
   label,
   onClick,
   disabled,
   size,
   type = 'button',
-}: MakeDefaultButtonProps): React.JSX.Element {
+}: MakeDefaultButtonProps): React.JSX.Element | null {
+  const allowed = useWriteAllowed(access);
+  if (!allowed) return null;
   return (
     <Button
       type={type}

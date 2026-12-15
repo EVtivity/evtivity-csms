@@ -23,7 +23,7 @@ import { RemoveButton } from '@/components/remove-button';
 import { api } from '@/lib/api';
 import { FieldLabel } from './FieldHint';
 import { getErrorMessage } from '@/lib/error-message';
-import type { UnitBudgetUnit } from './StationUnitBudgetRows';
+import type { UnitBudgetUnit } from './unit-budget-types';
 import { ContinuousLoadField } from './ContinuousLoadField';
 import {
   continuousLoadError,
@@ -272,6 +272,7 @@ export function UnitBudgetDialog({
             {unit.budget != null && (
               <div className="sm:mr-auto [&>button]:w-full sm:[&>button]:w-auto">
                 <RemoveButton
+                  access="loadManagement:write"
                   label={t('loadManagement.unitBudgetRemove')}
                   disabled={remove.isPending || save.isPending}
                   onClick={() => {
@@ -281,7 +282,11 @@ export function UnitBudgetDialog({
               </div>
             )}
             <CancelButton onClick={onClose} />
-            <SaveButton isPending={save.isPending} disabled={save.isPending || remove.isPending} />
+            <SaveButton
+              access="loadManagement:write"
+              isPending={save.isPending}
+              disabled={save.isPending || remove.isPending}
+            />
           </DialogFooter>
         </DialogForm>
       </DialogContent>
