@@ -17,6 +17,13 @@ vi.mock('../services/ai/mcp/mcp-call.service.js', async (importOriginal) => {
   };
 });
 
+// The Local Controller target check reads the database; it has its own test
+// (ai-local-controller-target.test.ts), and these unit tests run without one.
+vi.mock('../services/ai/tools/local-controller-target.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../services/ai/tools/local-controller-target.js')>()),
+  writeTargetsLocalController: vi.fn(async () => false),
+}));
+
 const { runMcpToolCall } = await import('../services/ai/mcp/tool-call.js');
 const { mcpToolset } = await import('../services/ai/mcp/exposure.js');
 const { mcpClientInfo } = await import('../services/ai/mcp/server.js');

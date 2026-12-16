@@ -512,7 +512,10 @@ function FleetUnbilledCard({
                     {' · '}
                     {session.driverName !== '' ? session.driverName : t('invoices.unknownDriver')}
                     {' · '}
-                    {t(`fleets.invoices.excludedReasons.${session.reason}` as never)}
+                    {t(
+                      // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion
+                      `fleets.invoices.excludedReasons.${session.reason}` as never,
+                    )}
                     {session.finalCostCents != null && session.reason === 'other_currency'
                       ? ` (${formatCents(session.finalCostCents, session.currency)})`
                       : ''}
@@ -729,7 +732,10 @@ function FleetInvoiceList({ fleetId }: { fleetId: string }): React.JSX.Element {
                       </TableCell>
                       <TableCell>
                         <Badge variant={INVOICE_STATUS_VARIANT[row.status]}>
-                          {t(`invoices.status.${row.status}` as never)}
+                          {t(
+                            // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion
+                            `invoices.status.${row.status}` as never,
+                          )}
                         </Badge>
                       </TableCell>
                       <TableCell>

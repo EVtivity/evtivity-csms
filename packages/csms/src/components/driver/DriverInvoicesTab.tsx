@@ -261,7 +261,10 @@ export function DriverInvoicesTab({ driverId, timezone }: Props): React.JSX.Elem
                   </TableCell>
                   <TableCell>
                     <Badge variant={INVOICE_STATUS_VARIANT[inv.status]}>
-                      {t(`invoices.status.${inv.status}` as never)}
+                      {t(
+                        // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion
+                        `invoices.status.${inv.status}` as never,
+                      )}
                     </Badge>
                   </TableCell>
                   <TableCell>
