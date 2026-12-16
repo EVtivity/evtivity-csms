@@ -40,6 +40,7 @@ import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
 import { useListSort, type ListSort } from '@/hooks/use-list-sort';
 import { ErrorState, EmptyState } from '@/components/ui/content-state';
+import { useListPage } from '@/hooks/use-list-page';
 
 interface AuditPage {
   data: AuditEntry[];
@@ -58,7 +59,7 @@ export type AuditSortKey = (typeof AUDIT_SORT_KEYS)[number];
 export function Audit(): React.JSX.Element {
   const timezone = useUserTimezone();
   const { t } = useTranslation();
-  const [page, setPage] = useState(1);
+  const { page, setPage, pageSize: limit, pageCount } = useListPage();
   const [openEntry, setOpenEntry] = useState<AuditEntry | null>(null);
   // Every filter lives in the URL, so it survives Back, a reload and a shared link.
   const [searchParams, setSearchParams] = useSearchParams();
@@ -94,8 +95,6 @@ export function Audit(): React.JSX.Element {
     [setSearchParams],
   );
 
-  const limit = 25;
-
   // Debounce the only free-text filter (entityId) so a 10-keystroke input
   // does not fire 10 audit queries. Selects and date pickers commit at once.
   useEffect(() => {
@@ -117,7 +116,7 @@ export function Audit(): React.JSX.Element {
     for (const [key, value] of Object.entries(range.apiParams)) p.set(key, value);
     for (const [key, value] of Object.entries(listSort.params)) p.set(key, value);
     return p.toString();
-  }, [page, entityType, actor, action, urlEntityId, range.apiParams, listSort.params]);
+  }, [page, limit, entityType, actor, action, urlEntityId, range.apiParams, listSort.params]);
 
   const { data, isLoading, error, refetch } = useQuery<AuditPage>({
     queryKey: ['audit-global', queryString],
@@ -126,7 +125,7 @@ export function Audit(): React.JSX.Element {
 
   const rows = data?.data ?? [];
   const total = data?.total ?? 0;
-  const totalPages = Math.max(1, Math.ceil(total / limit));
+  const totalPages = pageCount(total);
 
   const activeFilterCount =
     (entityType !== '' ? 1 : 0) +

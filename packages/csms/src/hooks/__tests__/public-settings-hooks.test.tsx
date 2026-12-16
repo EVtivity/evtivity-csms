@@ -76,6 +76,7 @@ describe('useFeatureFlags', () => {
       simEnabled: true,
       simStationSignalEnabled: true,
       stationUnitsEnabled: true,
+      localControllerEnabled: true,
       fileStorageEnabled: false,
     };
     getMock.mockResolvedValue(flags);
@@ -109,6 +110,7 @@ describe('useFeatureFlags', () => {
       simEnabled: false,
       simStationSignalEnabled: false,
       stationUnitsEnabled: false,
+      localControllerEnabled: false,
       fileStorageEnabled: true,
     });
   });

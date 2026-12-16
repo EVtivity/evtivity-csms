@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { LC_CERTIFICATE_TYPE, OTHER_CERTIFICATE_VENDOR_ID } from '@evtivity/lib/local-controller';
 import crypto from 'node:crypto';
 import type {
   Logger,
@@ -256,7 +257,9 @@ export class CommandListener {
           payload: {
             certificateChain: payload['certificateChain'],
             // The 1.6 message has no type: it carries the station certificate.
-            certificateType: payload['certificateType'] ?? 'ChargingStationCertificate',
+            // An LCCertificate has none either ([LC-WP] 3.4) and is named by its
+            // customData, so it never becomes a station client certificate.
+            certificateType: certificateSignedType(payload),
             status: response.status,
           },
         });
@@ -291,6 +294,15 @@ export class CommandListener {
         // the URL in the update history and the event is persisted.
         void this.eventBus.publish({
           eventType: 'command.UpdateFirmware',
+          aggregateType: 'ChargingStation',
+          aggregateId: stationId,
+          payload: maskStationCredentials({ request: payload, response }),
+        });
+      } else if (action === 'PublishFirmware') {
+        // A Local Controller that refused to publish a campaign firmware: its
+        // waiting members fail instead of waiting.
+        void this.eventBus.publish({
+          eventType: 'command.PublishFirmware',
           aggregateType: 'ChargingStation',
           aggregateId: stationId,
           payload: maskStationCredentials({ request: payload, response }),
@@ -546,6 +558,17 @@ export class CommandListener {
       // A low signal monitor without an answer is read back (a timeout: the
       // station may hold it) or marked error, so it never stays pending.
       this.publishMonitorFailure(stationId, action, payload, errorMessage, timedOut);
+      // A PublishFirmware the controller answered with a CALLERROR never runs;
+      // a timeout or a send error says nothing (it may still report, or the
+      // command waits in the offline queue).
+      if (action === 'PublishFirmware' && errorMessage.startsWith('CALLERROR ')) {
+        void this.eventBus.publish({
+          eventType: 'command.PublishFirmware',
+          aggregateType: 'ChargingStation',
+          aggregateId: stationId,
+          payload: maskStationCredentials({ request: payload, error: errorMessage }),
+        });
+      }
       if (action === 'UpdateFirmware' || action === 'SignedUpdateFirmware') {
         // A CALL the station received whose reply was lost (closed session,
         // schema-invalid reply) may still run on the station: it stays open
@@ -643,4 +666,25 @@ export class CommandListener {
     }
     this.logger.info('Command listener stopped');
   }
+}
+
+/**
+ * The certificate type a CertificateSigned command installs: its
+ * certificateType, `LCCertificate` for the Local Controller customization
+ * ([LC-WP] 3.4: no certificateType, customData names it), else the station
+ * certificate (the 1.6 message has no type).
+ */
+export function certificateSignedType(payload: Record<string, unknown>): string {
+  const type = payload['certificateType'];
+  if (typeof type === 'string') return type;
+  const customData = payload['customData'] as
+    | { vendorId?: unknown; otherCertificateType?: unknown }
+    | undefined;
+  if (
+    customData?.vendorId === OTHER_CERTIFICATE_VENDOR_ID &&
+    customData.otherCertificateType === LC_CERTIFICATE_TYPE
+  ) {
+    return LC_CERTIFICATE_TYPE;
+  }
+  return 'ChargingStationCertificate';
 }

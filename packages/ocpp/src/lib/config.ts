@@ -2,12 +2,33 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { z } from 'zod';
+import { servedHostsOf } from '@evtivity/lib/local-controller';
 import { proxyEntryProblem } from '@evtivity/lib/trust-proxy';
 import { resolveNotificationTestSinkUrl } from '@evtivity/lib/notification-test-sink';
 
 // Compose passes an unset variable as an empty string.
 function optionalInt<T extends z.ZodType>(schema: T) {
   return z.preprocess((v) => (v === '' ? undefined : v), schema.optional());
+}
+
+// An empty value (compose) counts as unset, so the default applies.
+function envString<T extends z.ZodType>(schema: T) {
+  return z.preprocess((v) => (v === '' ? undefined : v), schema);
+}
+
+/**
+ * The lower-case hosts the CSMS serves, as this process's configuration names
+ * them: the same addresses the API refuses as a controller DNS name.
+ */
+export function ocppServedHosts(c: OcppConfig = config): string[] {
+  return servedHostsOf([
+    c.CSMS_URL,
+    c.PORTAL_URL,
+    c.OCPP_STATION_TLS_URL,
+    c.OCPP_SERVER_URL,
+    c.OCPP_TLS_SERVER_URL,
+    c.OCPI_BASE_URL,
+  ]);
 }
 
 const schema = z.object({
@@ -90,6 +111,14 @@ const schema = z.object({
     .default('false')
     .transform((v) => v === 'true'),
   NOTIFICATIONS_TEST_SINK_URL: z.preprocess((v) => (v === '' ? undefined : v), z.url().optional()),
+  // The public addresses the CSMS serves, with the API's defaults: the Local
+  // Controller CA never signs a controller certificate for one of their hosts.
+  CSMS_URL: envString(z.string().default('http://localhost:7100')),
+  PORTAL_URL: envString(z.string().default('http://localhost:7101')),
+  OCPP_STATION_TLS_URL: envString(z.string().optional()),
+  OCPP_SERVER_URL: envString(z.string().default('ws://ocpp:8080')),
+  OCPP_TLS_SERVER_URL: envString(z.string().default('wss://ocpp:8443')),
+  OCPI_BASE_URL: envString(z.string().optional()),
 });
 
 export type OcppConfig = z.infer<typeof schema>;

@@ -25,6 +25,7 @@ import { api } from '@/lib/api';
 import { formatDateTime } from '@/lib/timezone';
 import { EmptyState, TableStateRow } from '@/components/ui/content-state';
 import { StationStatusBadge } from '@/components/StationStatusBadge';
+import { useListPage } from '@/hooks/use-list-page';
 
 /** The sort keys of `GET /v1/sites/:siteId/maintenance/events/:id/stations` (the API list sort definition in `lib/sorts/`). */
 const FANOUT_STATION_SORT_KEYS = [
@@ -88,12 +89,10 @@ const COMMAND_STATUS_VARIANT: Record<string, 'success' | 'warning' | 'destructiv
   offline: 'outline',
 };
 
-const PAGE_SIZE = 25;
-
 export function MaintenanceEventStations(): React.JSX.Element {
   const { siteId, eventId } = useParams<{ siteId: string; eventId: string }>();
   const { t } = useTranslation();
-  const [page, setPage] = useState(1);
+  const { page, setPage, pageSize, pageCount } = useListPage();
   const listSort = useListSort(FANOUT_STATION_SORT_KEYS);
   // A new sort starts again at page 1.
   const sort = {
@@ -122,12 +121,20 @@ export function MaintenanceEventStations(): React.JSX.Element {
     enabled: siteId != null && eventId != null,
   });
 
-  const params = new URLSearchParams({ page: String(page), limit: String(PAGE_SIZE) });
+  const params = new URLSearchParams({ page: String(page), limit: String(pageSize) });
   if (phaseFilter !== '') params.set('phase', phaseFilter);
   for (const [key, value] of Object.entries(listSort.params)) params.set(key, value);
 
   const { data } = useQuery({
-    queryKey: ['maintenance', 'event-stations', eventId, page, phaseFilter, listSort.params],
+    queryKey: [
+      'maintenance',
+      'event-stations',
+      eventId,
+      page,
+      pageSize,
+      phaseFilter,
+      listSort.params,
+    ],
     queryFn: () =>
       api.get<{ data: FanoutStationRow[]; total: number }>(
         `/v1/sites/${siteId ?? ''}/maintenance/events/${eventId ?? ''}/stations?${params.toString()}`,
@@ -136,7 +143,7 @@ export function MaintenanceEventStations(): React.JSX.Element {
   });
 
   const rows = data?.data ?? [];
-  const totalPages = Math.max(1, Math.ceil((data?.total ?? 0) / PAGE_SIZE));
+  const totalPages = pageCount(data?.total ?? 0);
 
   return (
     <DetailPage

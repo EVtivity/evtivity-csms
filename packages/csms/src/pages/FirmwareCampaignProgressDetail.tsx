@@ -30,6 +30,11 @@ import { EmptyState } from '@/components/ui/content-state';
 import { DescriptionItem, DescriptionList } from '@/components/ui/description-list';
 import { Progress } from '@/components/ui/progress';
 import { FieldError } from '@/components/ui/field-error';
+import { useListPage } from '@/hooks/use-list-page';
+import {
+  CampaignPublicationsCard,
+  type CampaignPublication,
+} from '@/components/firmware-campaign/CampaignPublicationsCard';
 
 /** The sort keys of `GET /v1/firmware-campaigns/:id (stations)` (the API list sort definition in `lib/sorts/`). */
 const CAMPAIGN_STATION_SORT_KEYS = ['station', 'status', 'updatedAt'] as const;
@@ -50,6 +55,7 @@ interface CampaignProgressData {
   createdAt: string;
   updatedAt: string;
   stations: CampaignStation[];
+  publications?: CampaignPublication[];
   stationsTotal: number;
   installedCount: number;
   failedCount: number;
@@ -73,7 +79,7 @@ export function FirmwareCampaignProgressDetail(): React.JSX.Element {
   const queryClient = useQueryClient();
   const { id } = useParams<{ id: string }>();
   const campaignId = id ?? '';
-  const [page, setPage] = useState(1);
+  const { page, setPage, pageSize: limit, pageCount } = useListPage();
   const listSort = useListSort(CAMPAIGN_STATION_SORT_KEYS);
   // A new sort starts again at page 1.
   const sort = {
@@ -85,7 +91,6 @@ export function FirmwareCampaignProgressDetail(): React.JSX.Element {
   };
   const sortQuery = new URLSearchParams(listSort.params).toString();
   const [cancelOpen, setCancelOpen] = useState(false);
-  const limit = 10;
 
   const cancelMutation = useMutation({
     mutationFn: () => api.post(`/v1/firmware-campaigns/${campaignId}/cancel`, {}),
@@ -101,7 +106,7 @@ export function FirmwareCampaignProgressDetail(): React.JSX.Element {
 
   // No refetchInterval: SSE invalidates this query when stations report status.
   const { data: campaign, isLoading } = useQuery({
-    queryKey: ['firmware-campaigns', campaignId, 'progress', page, listSort.params],
+    queryKey: ['firmware-campaigns', campaignId, 'progress', page, limit, listSort.params],
     queryFn: () =>
       api.get<CampaignProgressData>(
         `/v1/firmware-campaigns/${campaignId}?page=${String(page)}&limit=${String(limit)}${sortQuery ? `&${sortQuery}` : ''}`,
@@ -122,7 +127,7 @@ export function FirmwareCampaignProgressDetail(): React.JSX.Element {
   const installedCount = campaign.installedCount;
   const failedCount = campaign.failedCount;
   const completedStations = installedCount + failedCount;
-  const totalPages = Math.ceil(totalStations / limit);
+  const totalPages = pageCount(totalStations);
   const pct = totalStations > 0 ? (completedStations / totalStations) * 100 : 0;
 
   return (
@@ -221,6 +226,8 @@ export function FirmwareCampaignProgressDetail(): React.JSX.Element {
           )}
         </CardContent>
       </Card>
+
+      <CampaignPublicationsCard publications={campaign.publications ?? []} />
 
       <ConfirmDialog
         open={cancelOpen}

@@ -55,9 +55,8 @@ describe('triggerAndWaitForStatus', () => {
 
   it('returns an error when the command fails (no station response)', async () => {
     executeMock.mockResolvedValueOnce([makeRow('Available', '2026-06-04T00:00:00Z')]);
-    subscribeMock.mockImplementation(async (_c: string, cb: (raw: string) => void) => {
+    subscribeMock.mockImplementation(async (_c: string, _cb: (raw: string) => void) => {
       // Never deliver a matching result; force the inner timeout path quickly.
-      void cb;
       return { unsubscribe: unsubscribeMock };
     });
     vi.useFakeTimers();

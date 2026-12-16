@@ -151,7 +151,7 @@ describe('addEvsePlate', () => {
     const s = sceneStation();
     const { plate } = scn.addEvsePlate(stationGroup(scn, s), s, 0, { at: [0, 0, 0], turnY: 0 });
     const planes = plate.children.filter(
-      (c) => (c as THREE.Mesh).geometry instanceof THREE.PlaneGeometry,
+      (c) => (c as unknown as THREE.Mesh).geometry instanceof THREE.PlaneGeometry,
     );
     expect(planes).toHaveLength(0);
   });
@@ -286,7 +286,7 @@ describe('box number plates', () => {
     const s = sceneStation({ unitPlate: { number: 1 } });
     const plate = scn.addUnitPlate(stationGroup(scn, s), s, { at: [0, 0, 0], turnY: 0 });
     const planes = (plate?.children ?? []).filter(
-      (c) => (c as THREE.Mesh).geometry instanceof THREE.PlaneGeometry,
+      (c) => (c as unknown as THREE.Mesh).geometry instanceof THREE.PlaneGeometry,
     );
     expect(planes).toHaveLength(0);
   });

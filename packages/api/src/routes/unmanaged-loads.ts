@@ -40,10 +40,10 @@ const createLoadBody = z
     estimatedDrawKw: z.number().min(0).max(10000).describe('Estimated power draw in kW'),
   })
   .refine((d) => d.panelId == null || d.circuitId == null, {
-    message: 'Provide either panelId or circuitId, not both',
+    error: 'Provide either panelId or circuitId, not both',
   })
   .refine((d) => d.panelId != null || d.circuitId != null, {
-    message: 'One of panelId or circuitId is required',
+    error: 'One of panelId or circuitId is required',
   });
 
 const updateLoadBody = z.object({

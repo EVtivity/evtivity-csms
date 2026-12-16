@@ -764,14 +764,12 @@ export function neviFiltersError(filters: Record<string, unknown>): string | nul
 
 export async function generateNeviReport(
   filters: Record<string, unknown>,
-  format: string,
-  language: UiLanguage,
+  _format: string,
+  _language: UiLanguage,
   siteIds: ReportSiteScope,
 ): Promise<{ data: Buffer; fileName: string }> {
   // NEVI reports are always XLSX (EV-ChART format) with fixed English field
   // names; format and language are part of the generator interface.
-  void format;
-  void language;
   if (!neviFiltersValid(filters)) {
     throw new Error(NEVI_FILTERS_ERROR);
   }

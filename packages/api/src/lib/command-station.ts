@@ -11,6 +11,8 @@ export interface CommandStation {
   id: string;
   /** `ocpp1.6`, `ocpp2.1`, or null before the station first connected. */
   ocppProtocol: string | null;
+  /** `station` or `local_controller` (charging_stations.kind). */
+  kind: string;
 }
 
 /**
@@ -29,11 +31,12 @@ export async function findCommandStation(
       id: chargingStations.id,
       siteId: chargingStations.siteId,
       ocppProtocol: chargingStations.ocppProtocol,
+      kind: chargingStations.kind,
     })
     .from(chargingStations)
     .where(eq(chargingStations.stationId, ocppStationId));
   if (station == null) return null;
   const siteAccessIds = await getUserSiteIds(userId);
   if (!siteInScope(siteAccessIds, station.siteId)) return null;
-  return { id: station.id, ocppProtocol: station.ocppProtocol };
+  return { id: station.id, ocppProtocol: station.ocppProtocol, kind: station.kind };
 }

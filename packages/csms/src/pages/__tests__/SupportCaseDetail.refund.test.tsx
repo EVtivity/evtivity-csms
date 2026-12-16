@@ -90,7 +90,7 @@ const PAYMENT = {
 beforeEach(() => {
   perms.clear();
   getMock.mockImplementation((url: string) => {
-    if (url === '/v1/support-cases/case_1?page=1&limit=20') return Promise.resolve(CASE);
+    if (url === '/v1/support-cases/case_1?page=1&limit=10') return Promise.resolve(CASE);
     if (url === '/v1/sessions/ses_1/payment') return Promise.resolve(PAYMENT);
     if (url.startsWith('/v1/users')) return Promise.resolve({ data: [] });
     if (url === '/v1/security/public') return Promise.resolve({ supportAiEnabled: false });

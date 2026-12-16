@@ -42,6 +42,10 @@ import { seedEuropeDemo } from './seed-demo-europe.js';
 import { demoAcConnectorKw } from './seed-station-defs.js';
 import { seedDemoVehicleAcPhases, seedDemoVehicleLooks } from './seed-demo-vehicles.js';
 import { seedDemoDriverAvatars } from './seed-demo-avatars.js';
+import {
+  seedDemoLocalControllers,
+  type DemoLocalControllerCounts,
+} from './seed-demo-local-controllers.js';
 
 // Demo data of four features that are off or empty in a fresh demo: Plug and
 // Charge (ISO 15118 contracts and the sessions their eMAID tokens started),
@@ -1303,8 +1307,10 @@ export async function seedPaymentTerminalDemo(
  * and Hologram (`sim.hologram.enabled` without an organization or API key, so
  * the SIM pages show the stored data and no Refresh reaches a provider),
  * route-aware charging (`fleetCharging.enabled`, so the Northgate depot
- * plans its departures) and station units (`stationUnits.enabled`, so the
- * Parkhaus Lindenhof station can show its boxes).
+ * plans its departures), station units (`stationUnits.enabled`, so the
+ * Parkhaus Lindenhof station can show its boxes) and Local Controllers
+ * (`localController.enabled`, off on every other install, so the demo
+ * controllers show).
  */
 export async function enableDemoFeatureSettings(sql: postgres.Sql): Promise<void> {
   for (const key of [
@@ -1312,6 +1318,7 @@ export async function enableDemoFeatureSettings(sql: postgres.Sql): Promise<void
     'sim.hologram.enabled',
     'fleetCharging.enabled',
     'stationUnits.enabled',
+    'localController.enabled',
   ]) {
     await sql`
       INSERT INTO settings (key, value) VALUES (${key}, 'true'::jsonb)
@@ -1364,6 +1371,8 @@ export interface DemoFeatureCounts {
   departureSchedules: number;
   /** Station security events of the demo layout sites (seed-demo-layout.ts). */
   securityEvents: number;
+  /** Demo Local Controllers, members and delegated panels this run created. */
+  localControllers: DemoLocalControllerCounts;
 }
 
 /**
@@ -1407,6 +1416,8 @@ export async function seedDemoFeatures(
   const power = await seedSitePower(sql, ctx);
   // After every demo circuit exists: stations without a simulator leave theirs, one test station stays.
   const offlineOffCircuits = await seedDemoOfflineStationsOffCircuits(sql, ctx);
+  // After the power equipment: members move onto a delegated zone of their panel.
+  const localControllers = await seedDemoLocalControllers(sql, ctx);
   const vehicleLooks = await seedDemoVehicleLooks(sql, ctx.actorUserId);
   // After the looks, so a vehicle's body type decides whether it is a DC depot vehicle.
   const vehicleAcPhases = await seedDemoVehicleAcPhases(sql, ctx.actorUserId);
@@ -1443,5 +1454,6 @@ export async function seedDemoFeatures(
     vehicleSessions: vehicleLooks.sessions,
     departureSchedules: layout.departureSchedules,
     securityEvents: layout.securityEvents,
+    localControllers,
   };
 }

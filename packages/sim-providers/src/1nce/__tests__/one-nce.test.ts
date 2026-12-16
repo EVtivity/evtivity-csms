@@ -11,6 +11,7 @@ import {
   ONENCE_PDP_EVENT_TYPES,
   ONENCE_REPORTING_DELAY_HOURS,
   ONENCE_SESSION_DETAIL_FIELDS,
+  ONENCE_STATUS_EVENT_PAGE_SIZE,
   OneNceProvider,
   oneNceFactory,
   pdpEventKind,
@@ -110,10 +111,13 @@ function pdpEvent(
       name: 'Telekom',
       ...(type === 'delete' ? { volume: { tx: 0.25, rx: 0.75, total: 1 } } : {}),
       pdp_context: {
-        pdp_context_id: context,
+        // As a real PDP event (live 2026-12-15): a string context id, a
+        // placeholder ci of 0 beside the E-UTRAN cell id.
+        pdp_context_id: String(context),
         rat_type: 6,
         apn: 'iot.1nce.net',
-        gtp_v2_uli: { eci: 4242 },
+        ci: 0,
+        gtp_v2_uli: { eci: 4242, tac: 1000 },
         ...extra,
       },
     },
@@ -153,23 +157,23 @@ function range(days: number) {
 }
 
 describe('1NCE adapter: lookup', () => {
-  it('declares its window, delay and the session fields hidden until a real SIM proves them', () => {
+  it('declares its window, delay and the session fields a real SIM proved', () => {
     const { provider } = makeProvider(() => undefined);
     expect(provider.historyDays).toBe(ONENCE_HISTORY_DAYS);
     expect(ONENCE_HISTORY_DAYS).toBe(7);
     expect(provider.reportingDelayHours).toBe(ONENCE_REPORTING_DELAY_HOURS);
-    expect(ONENCE_SESSION_DETAIL_FIELDS).toBe(false);
+    expect(ONENCE_SESSION_DETAIL_FIELDS).toBe(true);
     expect(provider.capabilities).toEqual({
-      networkName: false,
-      radioAccessTechnology: false,
-      cellId: false,
+      networkName: true,
+      radioAccessTechnology: true,
+      cellId: true,
       usage: true,
       sessions: true,
       alerts: true,
       networkReset: true,
     });
-    const shown = makeProvider(() => undefined, { sessionDetailFields: true }).provider;
-    expect(shown.capabilities.networkName).toBe(true);
+    const hidden = makeProvider(() => undefined, { sessionDetailFields: false }).provider;
+    expect(hidden.capabilities.networkName).toBe(false);
   });
 
   it('finds a SIM by its 19-digit ICCID', async () => {
@@ -290,7 +294,100 @@ describe('1NCE adapter: status', () => {
       `/v2/sims/${ICCID}`,
       `/v2/sims/${ICCID}/status`,
       `/v2/sims/${ICCID}/quota/data`,
+      `/v2/sims/${ICCID}/events?page=1&pageSize=${String(ONENCE_STATUS_EVENT_PAGE_SIZE)}`,
     ]);
+  });
+
+  // The reply shapes of the owner's SIM in a charger (live 2026-12-15), identifiers replaced.
+  const LIVE_ONLINE_STATUS = {
+    data_traffic_limit_state: { description: 'NOT_REACHED' },
+    location: {
+      last_updated: at(60_000),
+      operator: { id: 1, mnc: '410', name: 'AT&T' },
+    },
+    pdp_contexts: [
+      {
+        apn: 'sensor.net',
+        ci: '0',
+        created: at(60_000),
+        gtp_v2_uli: { cgi: {}, eci: '123456789', rai: {}, sai: {}, tac: '1000' },
+        gtp_version: '2',
+        pdp_context_id: '1700000003',
+        rat_type: { description: '4G', rat_type_id: '6' },
+        ue_ip_address: '10.0.0.1',
+      },
+    ],
+    services: ['GPRS'],
+    status: { description: 'ONLINE' },
+  };
+  const LIVE_OFFLINE_STATUS = {
+    data_traffic_limit_state: { description: 'NOT_REACHED' },
+    services: [],
+    status: { description: 'OFFLINE' },
+  };
+  function liveEvents(): unknown[] {
+    const apn = { apn: 'sensor.net' };
+    return [
+      pdpEvent('create', 3, 60_000, apn),
+      pdpEvent('delete', 2, 2 * 60_000, apn),
+      pdpEvent('create', 2, 3 * 60_000, apn),
+      pdpEvent('delete', 1, 10 * 60_000, apn),
+    ];
+  }
+  function liveRoute(statusBody: unknown): Route {
+    return (url) => {
+      const path = url.pathname.replace('/management-api', '');
+      if (path === `/v2/sims/${ICCID}`) return { body: simBody() };
+      if (path === `/v2/sims/${ICCID}/status`) return { body: statusBody };
+      if (path === `/v2/sims/${ICCID}/quota/data`) {
+        return { body: { volume: 500, total_volume: 500, status: { description: 'ACTIVE' } } };
+      }
+      return eventsRoute(liveEvents())(url);
+    };
+  }
+
+  it('reads an online SIM with an open session: its start, APN and the end of the last session', async () => {
+    const { provider } = makeProvider(liveRoute(LIVE_ONLINE_STATUS));
+    const status = await provider.getStatus({ providerSimId: ICCID });
+    expect(status).toMatchObject({
+      state: 'active',
+      providerState: 'Enabled (ONLINE)',
+      inSession: true,
+      openSessionBeganAt: at(60_000),
+      apn: 'sensor.net',
+      lastSessionAt: at(2 * 60_000),
+      usage: { bytes: 0, limitBytes: 500 * 1024 * 1024 },
+    });
+  });
+
+  it('reads an offline SIM: no open session, the last session end and its APN', async () => {
+    const { provider } = makeProvider(liveRoute(LIVE_OFFLINE_STATUS));
+    const status = await provider.getStatus({ providerSimId: ICCID });
+    expect(status).toMatchObject({
+      providerState: 'Enabled (OFFLINE)',
+      inSession: false,
+      openSessionBeganAt: null,
+      apn: 'sensor.net',
+      lastSessionAt: at(2 * 60_000),
+    });
+  });
+
+  it('keeps the status when the events page fails, and fails it on a rate limit', async () => {
+    const failing =
+      (status: number): Route =>
+      (url) =>
+        url.pathname.endsWith('/events')
+          ? { status, body: { error_code: status, message: 'x' } }
+          : liveRoute(LIVE_OFFLINE_STATUS)(url);
+    const down = await makeProvider(failing(503)).provider.getStatus({ providerSimId: ICCID });
+    expect(down).toMatchObject({
+      providerState: 'Enabled (OFFLINE)',
+      lastSessionAt: null,
+      apn: null,
+    });
+    await expect(
+      makeProvider(failing(429)).provider.getStatus({ providerSimId: ICCID }),
+    ).rejects.toMatchObject({ kind: 'rate_limited' });
   });
 
   it('shows a Disabled SIM as suspended and a missing quota as no usage', async () => {
@@ -349,9 +446,9 @@ describe('1NCE adapter: sessions from PDP context events', () => {
         startedAt: at(3 * 3_600_000),
         endedAt: at(2 * 3_600_000),
         bytes: 1024 * 1024,
-        networkName: null,
-        radioAccessTechnology: null,
-        cellId: null,
+        networkName: 'Telekom',
+        radioAccessTechnology: '4G',
+        cellId: '4242',
         apn: 'iot.1nce.net',
       },
       {
@@ -359,9 +456,9 @@ describe('1NCE adapter: sessions from PDP context events', () => {
         startedAt: at(5 * 3_600_000),
         endedAt: at(4 * 3_600_000),
         bytes: 1024 * 1024,
-        networkName: null,
-        radioAccessTechnology: null,
-        cellId: null,
+        networkName: 'Telekom',
+        radioAccessTechnology: '4G',
+        cellId: '4242',
         apn: 'iot.1nce.net',
       },
     ]);
@@ -369,14 +466,14 @@ describe('1NCE adapter: sessions from PDP context events', () => {
     vi.useRealTimers();
   });
 
-  it('returns the network name, radio type and cell id once the switch is on', async () => {
+  it('returns no network name, radio type or cell id with the switch off', async () => {
     const events = [pdpEvent('create', 1, 2 * 3_600_000), pdpEvent('delete', 1, 3_600_000)];
-    const { provider } = makeProvider(eventsRoute(events), { sessionDetailFields: true });
+    const { provider } = makeProvider(eventsRoute(events), { sessionDetailFields: false });
     const page = await provider.listSessions({ providerSimId: ICCID }, { range: range(7) });
     expect(page.items[0]).toMatchObject({
-      networkName: 'Telekom',
-      radioAccessTechnology: '4G',
-      cellId: '4242',
+      networkName: null,
+      radioAccessTechnology: null,
+      cellId: null,
     });
   });
 
@@ -612,6 +709,7 @@ describe('1NCE adapter: alerts', () => {
       `/v2/sims/${ICCID}`,
       `/v2/sims/${ICCID}/status`,
       `/v2/sims/${ICCID}/quota/data`,
+      `/v2/sims/${ICCID}/events?page=1&pageSize=${String(ONENCE_STATUS_EVENT_PAGE_SIZE)}`,
       `/v2/sims/${ICCID}/events?page=1&pageSize=1000`,
     ]);
   });

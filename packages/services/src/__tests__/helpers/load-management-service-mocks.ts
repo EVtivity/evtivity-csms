@@ -242,7 +242,8 @@ export function databaseMock(): Record<string, unknown> {
     stationUnits: dbState.tables['stationUnits'],
     stationLimitChecks: dbState.tables['stationLimitChecks'],
     isOperatorStation: vi.fn(() => 'OPERATOR_STATION'),
-    client: {},
+    // Raw queries (the delegated panels of a site): none.
+    client: () => Promise.resolve([]),
     loadManagementFenceHolds: vi.fn(() => Promise.resolve(dbState.fence.holds)),
     // The claim and the log in one call: the claim runs through the db.update
     // mock and, when the send has entries, one log row holds the header and

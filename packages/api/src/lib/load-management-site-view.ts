@@ -95,6 +95,13 @@ const hierarchyNodeSchema = z
       ),
     id: z.string().describe('Node ID'),
     name: z.string().describe('Node name'),
+    localController: z
+      .string()
+      .nullable()
+      .optional()
+      .describe(
+        'Panels: the OCPP id of the local controller the panel is delegated to (it shares the power below it); null when the CSMS manages it',
+      ),
     maxContinuousKw: z.number().describe('Maximum continuous power capacity in kW'),
     continuousLoad: continuousLoadItem
       .nullable()
@@ -842,6 +849,7 @@ export function annotateHierarchy(
     panelId: string | null;
     circuitId: string | null;
   }> = [],
+  delegatedPanels: ReadonlyMap<string, string> = new Map(),
 ): unknown[] {
   return nodes.map((node) => {
     // currentDrawKw already holds the unmanaged loads of the node and of every
@@ -871,6 +879,7 @@ export function annotateHierarchy(
       type: node.type,
       id: node.id,
       name: node.name,
+      localController: node.type === 'panel' ? (delegatedPanels.get(node.id) ?? null) : null,
       maxContinuousKw: node.maxContinuousKw,
       continuousLoad: node.continuousLoad ?? null,
       safetyMarginKw: node.safetyMarginKw,
@@ -935,7 +944,7 @@ export function annotateHierarchy(
             .map(({ id, name, estimatedDrawKw }) => ({ id, name, estimatedDrawKw })),
         };
       }),
-      childPanels: annotateHierarchy(panelChildren, connectedKw, rotations, loads),
+      childPanels: annotateHierarchy(panelChildren, connectedKw, rotations, loads, delegatedPanels),
       unmanagedLoads: loads
         .filter((load) => load.panelId === node.id)
         .map(({ id, name, estimatedDrawKw }) => ({ id, name, estimatedDrawKw })),

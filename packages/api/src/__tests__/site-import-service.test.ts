@@ -593,7 +593,6 @@ describe('importSitesCsv', () => {
   });
 
   it('resolves a vendor by case-insensitive name and reuses the cache across stations', async () => {
-    const now = new Date();
     // 1. site lookup -> not found
     // 2. site insert -> site-1
     // 3. vendor lookup -> found
@@ -620,7 +619,6 @@ describe('importSitesCsv', () => {
 
     expect(result.stationsCreated).toBe(2);
     expect(result.errors).toEqual([]);
-    void now;
   });
 
   it('records an error when a referenced vendor is not found', async () => {

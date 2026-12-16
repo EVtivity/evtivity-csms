@@ -18,6 +18,11 @@ import {
   recordAuthorizeDecision,
 } from '../../authorization/authorize-token.js';
 import { groupIdTokenFor, idTokenStatusFor } from './id-token-info.js';
+import {
+  isControllerMember,
+  mayNeedRefusedTokenStop,
+  stopRefusedLateTransaction,
+} from './refused-late-transaction-stop.js';
 import { findAdHocTransactionLimit } from '../ad-hoc-payment-limit.js';
 import {
   accountSessionCeilingCents,
@@ -395,6 +400,35 @@ export async function handleTransactionEvent(
           ? { cacheExpiryDateTime: decision.expiresAt.toISOString() }
           : {}),
     };
+
+    // A refused token in an event the station queued offline, or that a Local
+    // Controller answered for its member while the CSMS was unreachable: the
+    // station never sees this reply, so the CSMS stops the transaction once
+    // (controller review M2, after the response, in the background).
+    if (
+      await mayNeedRefusedTokenStop(
+        request,
+        status,
+        () => isControllerMember(client, ctx.stationDbId, ctx.logger),
+        decision.reason,
+      )
+    ) {
+      void ctx.eventBus.track(
+        stopRefusedLateTransaction(
+          {
+            sql: client,
+            logger: ctx.logger,
+            waitForSession: () =>
+              request.eventType === 'Started' ? startedSessionReady() : updatedProjected(),
+            requestStop: (stationId, txId) =>
+              ctx.dispatcher.requestStopTransaction(stationId, { transactionId: txId }),
+          },
+          ctx.stationId,
+          ctx.stationDbId,
+          transactionId,
+        ),
+      );
+    }
 
     // Attempts log on session start only: stations using LocalAuthList skip
     // the Authorize call and come straight to TransactionEvent[Started], so

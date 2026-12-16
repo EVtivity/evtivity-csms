@@ -1,7 +1,6 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import {
@@ -21,11 +20,7 @@ import type {
 import { ListPageHeader } from '@/components/ui/list-page-header';
 import type { InsightFilter } from '@/components/ai/insights/insight-api';
 import { InsightRecordLink } from '@/components/ai/insights/InsightRecordLink';
-import {
-  INSIGHTS_PAGE_SIZE,
-  isSummaryInsight,
-  useInsightPage,
-} from '@/components/ai/insights/insight-api';
+import { isSummaryInsight, useInsightPage } from '@/components/ai/insights/insight-api';
 import {
   INSIGHT_ICONS,
   insightHeadline,
@@ -52,6 +47,7 @@ import { useFeatureFlags } from '@/hooks/use-feature-flags';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import { ErrorState, TableStateRow, EmptyState } from '@/components/ui/content-state';
 import { FormField } from '@/components/ui/form-field';
+import { useListPage } from '@/hooks/use-list-page';
 
 const COLUMNS = 7;
 
@@ -75,7 +71,7 @@ export function AiInsights(): React.JSX.Element {
   const navigate = useNavigate();
   const canReadSites = useHasPermission('sites:read');
   const [params, setParams] = useSearchParams();
-  const [page, setPage] = useState(1);
+  const { page, setPage, pageSize, pageCount } = useListPage();
 
   const status = pick<InsightVisibleStatus>(INSIGHT_VISIBLE_STATUSES, params.get('status'));
   // Reservation kinds only while reservations are on: the same switch the
@@ -95,8 +91,8 @@ export function AiInsights(): React.JSX.Element {
   if (category != null) filter.category = category;
   if (siteId !== '') filter.siteId = siteId;
   if (feedback != null) filter.feedback = feedback;
-  const { insights, total, isLoading, isError, refetch } = useInsightPage(filter, page);
-  const totalPages = Math.max(1, Math.ceil(total / INSIGHTS_PAGE_SIZE));
+  const { insights, total, isLoading, isError, refetch } = useInsightPage(filter, page, pageSize);
+  const totalPages = pageCount(total);
 
   function setFilter(name: string, value: string): void {
     const next = new URLSearchParams(params);

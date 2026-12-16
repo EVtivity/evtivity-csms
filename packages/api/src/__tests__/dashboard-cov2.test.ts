@@ -301,7 +301,6 @@ describe('dashboard routes - site scoping and date ranges', () => {
       `/dashboard/session-history?${RANGE}`,
       '/dashboard/station-status',
       `/dashboard/peak-usage?${RANGE}`,
-      '/dashboard/financial-stats',
       '/dashboard/ocpp-health',
       '/dashboard/site-locations',
       '/dashboard/carbon-stats?from=2025-01-01&to=2025-01-31',
@@ -314,6 +313,27 @@ describe('dashboard routes - site scoping and date ranges', () => {
         expect(inArray).toHaveBeenCalledWith(expect.any(String), [SITE]);
       });
     }
+
+    it('GET /dashboard/financial-stats reads the revenue items of the user sites only', async () => {
+      getUserSiteIdsMock.mockResolvedValue([SITE]);
+      mockQueryRevenueTotal.mockResolvedValue(EMPTY_REVENUE);
+      const res = await app.inject({ method: 'GET', url: '/dashboard/financial-stats', headers });
+      expect(res.statusCode).toBe(200);
+      // Revenue, electricity cost and profit all come from the revenue items (PP-1).
+      const scoped = mockQueryRevenueTotal.mock.calls.map(
+        ([input]) => (input as { where: unknown[] }).where.length,
+      );
+      // Without a site restriction the same calls carry one condition fewer.
+      mockQueryRevenueTotal.mockClear();
+      clearDashboardTotalsCache();
+      getUserSiteIdsMock.mockResolvedValue(null);
+      await app.inject({ method: 'GET', url: '/dashboard/financial-stats', headers });
+      const unscoped = mockQueryRevenueTotal.mock.calls.map(
+        ([input]) => (input as { where: unknown[] }).where.length,
+      );
+      expect(scoped).toHaveLength(2);
+      expect(scoped).toEqual(unscoped.map((n) => n + 1));
+    });
 
     it('GET /dashboard/energy-history, session-history and peak-usage end the range at the midnight after "to"', async () => {
       const a = await app.inject({

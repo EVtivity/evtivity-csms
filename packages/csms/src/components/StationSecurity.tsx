@@ -49,6 +49,7 @@ import { SECURITY_PROFILE_PERMISSION } from '@evtivity/lib/ocpp-command-permissi
 import { DateTimeRangeControl } from '@/components/ui/date-time-range-control';
 import { FieldError } from '@/components/ui/field-error';
 import { FormField } from '@/components/ui/form-field';
+import { useListPage } from '@/hooks/use-list-page';
 
 interface ProfileChangeBody {
   securityProfile: number;
@@ -137,8 +138,12 @@ export function StationSecurity({
   const [profilePassword, setProfilePassword] = useState('');
   const [profilePasswordConfirm, setProfilePasswordConfirm] = useState('');
   const [networkInterface, setNetworkInterface] = useState<Ocpp201NetworkInterface>('Wired0');
-  const [logsPage, setLogsPage] = useState(1);
-  const [logsLimit, setLogsLimit] = useState(50);
+  const {
+    page: logsPage,
+    setPage: setLogsPage,
+    pageSize: logsLimit,
+    pageCount: logsPageCount,
+  } = useListPage();
   const [logsSource, setLogsSource] = useState<'' | 'connection' | 'security'>('');
   const [logsEvent, setLogsEvent] = useState('');
   const [logsSeverity, setLogsSeverity] = useState('');
@@ -366,7 +371,7 @@ export function StationSecurity({
     </FormField>
   );
 
-  const logsTotalPages = Math.max(1, Math.ceil((logsResponse?.total ?? 0) / logsLimit));
+  const logsTotalPages = logsPageCount(logsResponse?.total ?? 0);
 
   // A profile change (PATCH /v1/stations/:id) needs stations:write and the
   // security profile permission. Password changes and rotation need stations:write.
@@ -718,26 +723,6 @@ export function StationSecurity({
               </Select>
             </FormField>
           )}
-          <FormField
-            id="security-logs-limit"
-            label={t('common.pageSize')}
-            labelClassName="text-xs"
-            compact
-          >
-            <Select
-              id="security-logs-limit"
-              value={String(logsLimit)}
-              onChange={(e) => {
-                setLogsLimit(Number(e.target.value));
-                setLogsPage(1);
-              }}
-            >
-              <option value="20">20</option>
-              <option value="50">50</option>
-              <option value="100">100</option>
-              <option value="200">200</option>
-            </Select>
-          </FormField>
           <DateTimeRangeControl
             id="security-logs"
             layout="fields"

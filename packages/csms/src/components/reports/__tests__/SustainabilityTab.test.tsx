@@ -17,16 +17,14 @@ vi.mock('react-apexcharts', () => ({ default: () => null }));
 const get = vi.hoisted(() => vi.fn());
 // jsdom has no matchMedia; the chart theme and phone checks read it at import.
 vi.hoisted(() => {
-  window.matchMedia = (query: string) => ({
+  window.matchMedia = ((query: string) => ({
     matches: false,
     media: query,
     onchange: null,
     addEventListener: () => undefined,
     removeEventListener: () => undefined,
-    addListener: () => undefined,
-    removeListener: () => undefined,
     dispatchEvent: () => false,
-  });
+  })) as unknown as typeof window.matchMedia;
 });
 vi.mock('@/lib/api', () => ({ api: { get } }));
 

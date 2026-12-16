@@ -149,6 +149,22 @@ describe('simHistoryDays', () => {
     expect(await simHistoryDays(registry([]))).toBeNull();
     expect(await simHistoryDays(registry([{ historyDays: 90 }, { historyDays: 30 }]))).toBe(30);
   });
+
+  it("takes the SIM's own provider window once known, else the shortest", async () => {
+    const both = {
+      enabledProviders: () =>
+        Promise.resolve([
+          { id: 'hologram', historyDays: 88 },
+          { id: '1nce', historyDays: 7 },
+        ]),
+    } as unknown as SimProviderRegistry;
+    expect(await simHistoryDays(both, 'hologram')).toBe(88);
+    expect(await simHistoryDays(both, '1nce')).toBe(7);
+    expect(await simHistoryDays(both, null)).toBe(7);
+    expect(await simHistoryDays(both)).toBe(7);
+    // A provider that is not enabled gives no window of its own.
+    expect(await simHistoryDays(both, 'other')).toBe(7);
+  });
 });
 
 describe('recordSimFetchCoverage', () => {

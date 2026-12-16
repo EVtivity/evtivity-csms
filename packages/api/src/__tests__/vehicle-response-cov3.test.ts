@@ -98,7 +98,7 @@ describe('replyVehicleServiceError', () => {
     return { reply, sent };
   }
 
-  it.each([
+  it.each<[Error, number, string]>([
     [new VehicleNotFoundError(), 404, 'VEHICLE_NOT_FOUND'],
     [new VehicleDriverNotFoundError(), 404, 'DRIVER_NOT_FOUND'],
     [new SessionNotFoundError(), 404, 'SESSION_NOT_FOUND'],

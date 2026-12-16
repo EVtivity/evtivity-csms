@@ -55,6 +55,7 @@ import { FormField } from '@/components/ui/form-field';
 import { useCanPickStations } from '@/components/picker-lookups';
 import { useHasPermission } from '@/lib/auth';
 import { useRoleCeilingAllows } from '@/lib/permission-ceiling';
+import { useListPage } from '@/hooks/use-list-page';
 
 /**
  * The NEVI station data and excluded downtime writes: `reports:write` within a
@@ -270,15 +271,18 @@ function EvChartExportSection(): React.JSX.Element {
   );
 }
 
-const STATION_PAGE_SIZE = 10;
-
 function StationDataSection(): React.JSX.Element {
   const { t } = useTranslation();
   const canWriteNevi = useCanWriteNevi();
   const savedToast = useSavedToast();
   const queryClient = useQueryClient();
   const [editStation, setEditStation] = useState<NeviStation | null>(null);
-  const [stationPage, setStationPage] = useState(1);
+  const {
+    page: stationPage,
+    setPage: setStationPage,
+    pageSize: stationPageSize,
+    pageCount: stationPageCount,
+  } = useListPage();
 
   const [operatorName, setOperatorName] = useState('');
   const [operatorAddress, setOperatorAddress] = useState('');
@@ -293,12 +297,12 @@ function StationDataSection(): React.JSX.Element {
   const [derCapacityKwh, setDerCapacityKwh] = useState('');
   const [programParticipation, setProgramParticipation] = useState('');
 
-  // The stations page on the server, 10 at a time, so every station is listed.
+  // The stations page on the server at the list page size, so every station is listed.
   const { data: stationsResp } = useQuery({
-    queryKey: ['stations', 'nevi-station-data', stationPage],
+    queryKey: ['stations', 'nevi-station-data', stationPage, stationPageSize],
     queryFn: () =>
       api.get<{ data: NeviStation[]; total: number }>(
-        `/v1/stations?page=${String(stationPage)}&limit=${String(STATION_PAGE_SIZE)}`,
+        `/v1/stations?page=${String(stationPage)}&limit=${String(stationPageSize)}`,
       ),
     placeholderData: (previous) => previous,
   });
@@ -438,10 +442,10 @@ function StationDataSection(): React.JSX.Element {
           </Table>
         </div>
 
-        {stationTotal > STATION_PAGE_SIZE && (
+        {stationPageCount(stationTotal) > 1 && (
           <Pagination
             page={stationPage}
-            totalPages={Math.ceil(stationTotal / STATION_PAGE_SIZE)}
+            totalPages={stationPageCount(stationTotal)}
             onPageChange={setStationPage}
           />
         )}
@@ -783,7 +787,6 @@ function ExcludedDowntimeSection(): React.JSX.Element {
           <DateRangeControl
             layout="fields"
             id="nevi-downtime-filter"
-            linked={false}
             labels={{ from: t('nevi.startedAt'), to: t('nevi.endedAt') }}
             from={fromFilter}
             to={toFilter}

@@ -47,6 +47,12 @@ import { chatbotToolset } from '../services/ai/surfaces/toolsets.js';
 import { toolOcppVersion } from '../services/ai/tools/ocpp-version.js';
 import { checkOcppCommandVersion } from '../services/ai/tools/ocpp-command-check.js';
 
+// The Local Controller target check has its own test (ai-local-controller-target.test.ts).
+vi.mock('../services/ai/tools/local-controller-target.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../services/ai/tools/local-controller-target.js')>()),
+  writeTargetsLocalController: vi.fn(async () => false),
+}));
+
 const OCPP = chatbotToolset(
   [...new Set(AI_TOOL_CATALOG.filter((t) => toolOcppVersion(t) !== null).map((t) => t.category))],
   AI_TOOL_CATALOG,

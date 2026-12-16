@@ -23,6 +23,7 @@ const { state, writeAuditMock, markSitePlanStaleMock, tree } = vi.hoisted(() => 
     createCircuit: vi.fn(),
     updateCircuit: vi.fn(),
     deleteCircuit: vi.fn(),
+    assignStationCircuit: vi.fn(),
   },
 }));
 
@@ -325,10 +326,13 @@ describe('load management audit', () => {
   });
 
   it('PATCH station circuit writes a station updated row with the circuit change', async () => {
-    setupDbResults(
-      [{ id: 'sta_1', stationId: 'CS-1', siteId: SITE, circuitId: 'cir_a' }],
-      [{ id: 'sta_1', stationId: 'CS-1', circuitId: null }],
-    );
+    setupDbResults([{ id: 'sta_1', stationId: 'CS-1', siteId: SITE, circuitId: 'cir_a' }]);
+    tree.assignStationCircuit.mockResolvedValue({
+      id: 'sta_1',
+      stationId: 'CS-1',
+      before: 'cir_a',
+      after: null,
+    });
     const res = await app.inject({
       method: 'PATCH',
       url: `/sites/${SITE}/stations/sta_1/circuit`,
@@ -349,10 +353,13 @@ describe('load management audit', () => {
   });
 
   it('PATCH station circuit to the same circuit writes no audit row', async () => {
-    setupDbResults(
-      [{ id: 'sta_1', stationId: 'CS-1', siteId: SITE, circuitId: null }],
-      [{ id: 'sta_1', stationId: 'CS-1', circuitId: null }],
-    );
+    setupDbResults([{ id: 'sta_1', stationId: 'CS-1', siteId: SITE, circuitId: null }]);
+    tree.assignStationCircuit.mockResolvedValue({
+      id: 'sta_1',
+      stationId: 'CS-1',
+      before: null,
+      after: null,
+    });
     const res = await app.inject({
       method: 'PATCH',
       url: `/sites/${SITE}/stations/sta_1/circuit`,

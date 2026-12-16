@@ -24,6 +24,9 @@ import {
   id_pkix_ocsp_basic,
 } from '@peculiar/asn1-ocsp';
 
+/** The X.509 digitalSignature key usage, for callers that do not load @peculiar/x509. */
+export const KEY_USAGE_DIGITAL_SIGNATURE = x509.KeyUsageFlags.digitalSignature;
+
 x509.cryptoProvider.set(webcrypto as unknown as Crypto);
 
 const EC = { name: 'ECDSA', namedCurve: 'P-256', hash: 'SHA-256' } as const;
@@ -47,7 +50,7 @@ export async function issueCert(
     notBefore?: Date;
     notAfter?: Date;
     /** Key usage flags; a CA gets keyCertSign and cRLSign unless set. `null` omits the extension. */
-    keyUsage?: number | null;
+    keyUsage?: x509.KeyUsageFlags | null;
     pathLength?: number;
   } = {},
 ): Promise<TestCert> {
@@ -55,13 +58,15 @@ export async function issueCert(
   const extensions: x509.Extension[] = [
     new x509.BasicConstraintsExtension(opts.ca ?? false, opts.pathLength),
   ];
-  const keyUsage =
-    opts.keyUsage === undefined
-      ? opts.ca === true
-        ? x509.KeyUsageFlags.keyCertSign | x509.KeyUsageFlags.cRLSign
-        : null
-      : opts.keyUsage;
-  if (keyUsage != null) extensions.push(new x509.KeyUsagesExtension(keyUsage));
+  if (opts.keyUsage === undefined) {
+    if (opts.ca === true) {
+      extensions.push(
+        new x509.KeyUsagesExtension(x509.KeyUsageFlags.keyCertSign | x509.KeyUsageFlags.cRLSign),
+      );
+    }
+  } else if (opts.keyUsage !== null) {
+    extensions.push(new x509.KeyUsagesExtension(opts.keyUsage));
+  }
   if (opts.ocspUrl != null) {
     extensions.push(new x509.AuthorityInfoAccessExtension({ ocsp: [opts.ocspUrl] }));
   }

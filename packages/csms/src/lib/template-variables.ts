@@ -158,6 +158,14 @@ export const OPERATOR_PAYMENT_TERMINAL_EVENTS = ['paymentTerminal.Offline'] as c
 // Load management alerts: sent to operators who manage the site's load management
 export const OPERATOR_LOAD_MANAGEMENT_EVENTS = ['loadManagement.StationHeldCharging'] as const;
 
+// Local Controller alerts: sent to operators who manage the controller's or station's site
+export const OPERATOR_LOCAL_CONTROLLER_EVENTS = [
+  'localController.CertificateExpiring',
+  'localController.Unregistered',
+  'localController.Offline',
+  'localController.Online',
+] as const;
+
 // Site host events: notifications sent to a site's contact
 export const SITE_HOST_EVENTS = ['site.PayoutOnboarding'] as const;
 
@@ -217,6 +225,7 @@ export const OPERATOR_EVENT_TYPES = [
   ...OPERATOR_SESSION_EVENTS,
   ...OPERATOR_PAYMENT_TERMINAL_EVENTS,
   ...OPERATOR_LOAD_MANAGEMENT_EVENTS,
+  ...OPERATOR_LOCAL_CONTROLLER_EVENTS,
   ...SITE_HOST_EVENTS,
   ...FLEET_BILLING_SYSTEM_EVENTS,
   ...FLEET_MANAGER_EVENTS,
@@ -1156,6 +1165,47 @@ export const TEMPLATE_VARIABLES: Record<string, TemplateVariable[]> = {
     { name: 'lastName', description: 'Operator last name' },
     { name: 'email', description: 'Operator email address' },
     { name: 'stationId', description: 'OCPP ID of the charging station' },
+    { name: 'siteName', description: 'Site name (empty when unknown)' },
+  ],
+  'localController.CertificateExpiring': [
+    { name: 'firstName', description: 'Operator first name' },
+    { name: 'lastName', description: 'Operator last name' },
+    { name: 'email', description: 'Operator email address' },
+    { name: 'stationId', description: 'OCPP ID of the local controller' },
+    { name: 'siteName', description: 'Site name (empty when unknown)' },
+    { name: 'dnsName', description: 'DNS name of the local controller certificate' },
+    { name: 'daysLeft', description: 'Alert step reached: 30, 14 or 7 days left' },
+    { name: 'expiresAt', description: 'When the certificate expires' },
+  ],
+  'localController.Offline': [
+    { name: 'firstName', description: 'Operator first name' },
+    { name: 'lastName', description: 'Operator last name' },
+    { name: 'email', description: 'Operator email address' },
+    { name: 'stationId', description: 'OCPP ID of the local controller' },
+    { name: 'siteName', description: 'Site name (empty when unknown)' },
+    { name: 'dnsName', description: 'Registered DNS name of the local controller' },
+    { name: 'memberCount', description: 'Number of its member stations' },
+    { name: 'offlineSince', description: 'When its own connection dropped' },
+  ],
+  'localController.Online': [
+    { name: 'firstName', description: 'Operator first name' },
+    { name: 'lastName', description: 'Operator last name' },
+    { name: 'email', description: 'Operator email address' },
+    { name: 'stationId', description: 'OCPP ID of the local controller' },
+    { name: 'siteName', description: 'Site name (empty when unknown)' },
+    { name: 'dnsName', description: 'Registered DNS name of the local controller' },
+    { name: 'memberCount', description: 'Number of its member stations' },
+    { name: 'offlineSince', description: 'When its own connection dropped' },
+    { name: 'onlineSince', description: 'When its own connection came back' },
+  ],
+  'localController.Unregistered': [
+    { name: 'firstName', description: 'Operator first name' },
+    { name: 'lastName', description: 'Operator last name' },
+    { name: 'email', description: 'Operator email address' },
+    {
+      name: 'stationId',
+      description: 'OCPP ID of the station that reported itself as a local controller',
+    },
     { name: 'siteName', description: 'Site name (empty when unknown)' },
   ],
   'paymentTerminal.Offline': [

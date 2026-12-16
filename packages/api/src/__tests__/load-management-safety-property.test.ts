@@ -122,6 +122,11 @@ const hooks = vi.hoisted(() => ({
 
 // The database: the site row with its fence (the harness row), and the stored
 // accepted profiles `storedLimitsOf` selects.
+// No station here is a member of a Local Controller zone (controller-zone-member.test.ts covers it).
+vi.mock('../lib/controller-zone-member.js', () => ({
+  isControllerZoneMemberIdentity: vi.fn(() => Promise.resolve(false)),
+  controllerZoneMessage: () => 'controller zone',
+}));
 vi.mock('@evtivity/database', () => ({
   // The one raw query of the ledger: a station's id by its OCPP identity.
   client: (strings: TemplateStringsArray, ...values: unknown[]) => {

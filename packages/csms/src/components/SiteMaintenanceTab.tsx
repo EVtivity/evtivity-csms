@@ -45,6 +45,7 @@ import { FieldError } from '@/components/ui/field-error';
 import { FormField } from '@/components/ui/form-field';
 import { CheckboxField } from '@/components/ui/checkbox-field';
 import { RadioField } from '@/components/ui/radio-field';
+import { useListPage } from '@/hooks/use-list-page';
 
 /** The sort keys of `GET /v1/sites/:siteId/maintenance/events` (the API list sort definition in `lib/sorts/`). */
 const MAINTENANCE_EVENT_SORT_KEYS = [
@@ -227,7 +228,12 @@ export function SiteMaintenanceTab({ siteId, timezone }: Props): React.JSX.Eleme
     queryFn: () => api.get<StatusSummary>(`/v1/sites/${siteId}/maintenance/status`),
   });
 
-  const [historyPage, setHistoryPage] = useState(1);
+  const {
+    page: historyPage,
+    setPage: setHistoryPage,
+    pageSize: historyPageSize,
+    pageCount: historyPageCount,
+  } = useListPage();
   const listSort = useListSort(MAINTENANCE_EVENT_SORT_KEYS);
   // A new sort starts again at page 1.
   const historySort = {
@@ -238,7 +244,6 @@ export function SiteMaintenanceTab({ siteId, timezone }: Props): React.JSX.Eleme
     },
   };
   const sortQuery = new URLSearchParams(listSort.params).toString();
-  const HISTORY_PAGE_SIZE = 10;
 
   const {
     data: listData,
@@ -246,10 +251,10 @@ export function SiteMaintenanceTab({ siteId, timezone }: Props): React.JSX.Eleme
     isError: listError,
     refetch: refetchList,
   } = useQuery({
-    queryKey: ['maintenance', 'site-events', siteId, historyPage, listSort.params],
+    queryKey: ['maintenance', 'site-events', siteId, historyPage, historyPageSize, listSort.params],
     queryFn: () =>
       api.get<{ data: MaintenanceEvent[]; total: number }>(
-        `/v1/sites/${siteId}/maintenance/events?page=${String(historyPage)}&limit=${String(HISTORY_PAGE_SIZE)}${sortQuery ? `&${sortQuery}` : ''}`,
+        `/v1/sites/${siteId}/maintenance/events?page=${String(historyPage)}&limit=${String(historyPageSize)}${sortQuery ? `&${sortQuery}` : ''}`,
       ),
   });
 
@@ -351,7 +356,7 @@ export function SiteMaintenanceTab({ siteId, timezone }: Props): React.JSX.Eleme
 
   const events = listData?.data ?? [];
   const historyTotal = listData?.total ?? 0;
-  const historyTotalPages = Math.max(1, Math.ceil(historyTotal / HISTORY_PAGE_SIZE));
+  const historyTotalPages = historyPageCount(historyTotal);
   const saveDisabled =
     createMutation.isPending ||
     !previewRangeValid ||

@@ -334,6 +334,7 @@ describe('chargeSessionRebill per provider', () => {
       new StripePaymentProvider({
         client: client as unknown as Stripe,
         publishableKey: 'pk_test_1',
+        liveMode: false,
         webhookSecret: 'whsec_test',
         connectWebhookSecret: null,
       }),

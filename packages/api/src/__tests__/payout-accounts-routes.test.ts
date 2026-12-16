@@ -285,7 +285,7 @@ describe('payout account routes', () => {
       expect(m.writeAudit).not.toHaveBeenCalled();
     });
 
-    it.each([
+    it.each<[Error, string]>([
       [new PaymentProviderNotConfiguredError('stripe'), 'PAYMENT_PROVIDER_NOT_CONFIGURED'],
       [
         new PaymentProviderPermissionError('stripe', 'Connect: write'),

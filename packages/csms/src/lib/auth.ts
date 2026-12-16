@@ -4,6 +4,7 @@
 import { create } from 'zustand';
 import { hasPermission } from '@evtivity/lib/permissions';
 import { api, ApiError } from './api';
+import { setActionLogPermissionSource } from './action-log-permissions';
 import { queryClient } from './query';
 import { broadcastAuth, listenAuthBroadcast } from './auth-broadcast';
 import { useAiPanelStore } from '../components/ai/use-ai-panel-store';
@@ -528,6 +529,9 @@ export const useAuth = create<AuthState>((set, get) => ({
     }
   },
 }));
+
+// The action log posts only for a user with logs:write (security review AUTH-3).
+setActionLogPermissionSource(() => useAuth.getState().permissions);
 
 /**
  * Another tab signed out or signed in as someone else. The cookie session is

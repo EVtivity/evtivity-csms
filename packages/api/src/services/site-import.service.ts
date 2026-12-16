@@ -502,6 +502,22 @@ export async function importSitesCsv(
           continue;
         }
 
+        // A local controller and its members keep their site: remove the
+        // station from its controller first (plan 8.2).
+        if (
+          previous != null &&
+          updateExisting &&
+          previous.siteId !== siteId &&
+          (previous.kind === 'local_controller' || previous.localControllerId != null)
+        ) {
+          for (const entry of stationRows) {
+            result.errors.push(
+              `Row ${String(entry.index + 1)}: station "${stationId}" belongs to a local controller; remove it from its controller before moving it to another site`,
+            );
+          }
+          continue;
+        }
+
         // The model and serial number a station reported at its boot are its
         // own: a row that changes one writes nothing of its station.
         const lockedField =

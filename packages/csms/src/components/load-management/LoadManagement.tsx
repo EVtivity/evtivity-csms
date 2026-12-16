@@ -73,6 +73,7 @@ import {
 import { ViewIconButton } from '@/components/view-icon-button';
 import { SaveError } from '@/components/ui/field-error';
 import { FormField } from '@/components/ui/form-field';
+import { useListPage } from '@/hooks/use-list-page';
 
 // ApexCharts stays out of the site page chunk until the chart shows.
 const AllocationChart = lazy(() =>
@@ -434,22 +435,27 @@ export function LoadManagement({ siteId }: LoadManagementProps): React.JSX.Eleme
     enabled: canReadPricing,
   });
 
-  const [historyPage, setHistoryPage] = useState(1);
+  const {
+    page: historyPage,
+    setPage: setHistoryPage,
+    pageSize: historyPageSize,
+    pageCount: historyPageCount,
+  } = useListPage();
   const {
     data: history,
     isLoading: historyLoading,
     isError: historyError,
     refetch: refetchHistory,
   } = useQuery({
-    queryKey: ['sites', siteId, 'load-management', 'history', historyPage],
+    queryKey: ['sites', siteId, 'load-management', 'history', historyPage, historyPageSize],
     queryFn: () =>
       api.get<{ data: AllocationLogEntry[]; total: number }>(
-        `/v1/sites/${siteId}/load-management/history?page=${String(historyPage)}&limit=20`,
+        `/v1/sites/${siteId}/load-management/history?page=${String(historyPage)}&limit=${String(historyPageSize)}`,
       ),
     enabled: showHistory,
   });
   const historyEntries = history?.data ?? [];
-  const historyPages = Math.ceil((history?.total ?? 0) / 20);
+  const historyPages = historyPageCount(history?.total ?? 0);
 
   // Sync the form only when the saved values change: the query refetches every
   // 5 seconds with a new config object, which reset unsaved edits.

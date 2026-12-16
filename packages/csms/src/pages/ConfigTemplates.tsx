@@ -28,6 +28,7 @@ import { formatDateTime } from '@/lib/timezone';
 import { useUserTimezone } from '@/lib/timezone';
 import { LoadingLogo } from '@/components/loading-logo';
 import { EmptyState } from '@/components/ui/content-state';
+import { useListPage } from '@/hooks/use-list-page';
 
 /** The sort keys of `GET /v1/config-templates` (the API list sort definition in `lib/sorts/`). */
 const CONFIG_TEMPLATE_SORT_KEYS = ['name', 'description', 'variableCount', 'createdAt'] as const;
@@ -50,7 +51,7 @@ export function ConfigTemplates({ embedded }: { embedded?: boolean } = {}): Reac
   const timezone = useUserTimezone();
   // Templates for every site are listed to site users too, but only all-site users delete them.
   const hasAllSiteAccess = useHasAllSiteAccess();
-  const [page, setPage] = useState(1);
+  const { page, setPage, pageSize: limit, pageCount } = useListPage();
   const listSort = useListSort(CONFIG_TEMPLATE_SORT_KEYS);
   // A new sort starts again at page 1.
   const sort = {
@@ -62,10 +63,9 @@ export function ConfigTemplates({ embedded }: { embedded?: boolean } = {}): Reac
   };
   const sortQuery = new URLSearchParams(listSort.params).toString();
   const [deleteTarget, setDeleteTarget] = useState<ConfigTemplate | null>(null);
-  const limit = 10;
 
   const { data, isLoading } = useQuery({
-    queryKey: ['config-templates', page, listSort.params],
+    queryKey: ['config-templates', page, limit, listSort.params],
     queryFn: () =>
       api.get<{ data: ConfigTemplate[]; total: number }>(
         `/v1/config-templates?page=${String(page)}&limit=${String(limit)}${sortQuery ? `&${sortQuery}` : ''}`,
@@ -80,7 +80,7 @@ export function ConfigTemplates({ embedded }: { embedded?: boolean } = {}): Reac
     },
   });
 
-  const totalPages = data != null ? Math.ceil(data.total / limit) : 1;
+  const totalPages = pageCount(data?.total ?? 0);
 
   const createBtn = (
     <CreateButton

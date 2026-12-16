@@ -109,7 +109,7 @@ describe('Invoices', () => {
     expect(screen.getAllByText(/invoices\.viaFleet/)).toHaveLength(1);
     expect(screen.getByText('invoices.status.paid')).toBeDefined();
     expect(screen.getAllByText(/invoices\.creditNote/)).toHaveLength(1);
-    expect(getMock).toHaveBeenCalledWith('/v1/portal/invoices?page=1&limit=20');
+    expect(getMock).toHaveBeenCalledWith('/v1/portal/invoices?page=1&limit=10');
   });
 
   it('says when there are no invoices', async () => {

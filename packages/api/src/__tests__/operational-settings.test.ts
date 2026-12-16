@@ -44,6 +44,21 @@ describe('operational settings', () => {
     expect(operationalSettingError(key)).toBe(`${key} must be a whole number from 1 to 8760`);
   });
 
+  it.each([
+    'system.listPageSize.desktop',
+    'system.listPageSize.tablet',
+    'system.listPageSize.mobile',
+  ])('stores the list page size %s as a whole number from 5 to 100', (key) => {
+    expect(isOperationalSettingKey(key)).toBe(true);
+    expect(normalizeOperationalSetting(key, 5)).toEqual({ value: 5 });
+    expect(normalizeOperationalSetting(key, 100)).toEqual({ value: 100 });
+    expect(normalizeOperationalSetting(key, 4)).toBeNull();
+    expect(normalizeOperationalSetting(key, 101)).toBeNull();
+    expect(normalizeOperationalSetting(key, 12.5)).toBeNull();
+    expect(normalizeOperationalSetting(key, '20')).toBeNull();
+    expect(operationalSettingError(key)).toBe(`${key} must be a whole number from 5 to 100`);
+  });
+
   it('stores a maintenance message template with plain placeholders only', () => {
     const key = 'maintenance.defaultMessageTemplate';
     const ok = 'Closed until {{endTime}}. {{#if reason}}{{reason}}{{/if}}';

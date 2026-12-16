@@ -614,6 +614,7 @@ describe('refundPaymentRecord with top-ups', () => {
     const stripe = new StripePaymentProvider({
       client: client as unknown as Stripe,
       publishableKey: 'pk_test_1',
+      liveMode: false,
       webhookSecret: null,
       connectWebhookSecret: null,
     });
@@ -763,6 +764,7 @@ describe('refundPaymentRecord of a reservation fee', () => {
       new StripePaymentProvider({
         client: client as unknown as Stripe,
         publishableKey: 'pk_test_1',
+        liveMode: false,
         webhookSecret: null,
         connectWebhookSecret: null,
       }),

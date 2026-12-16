@@ -26,14 +26,14 @@ export const tariffRestrictionsSchema = z
         endTime: z.string().regex(timePattern, 'Must be HH:MM format (00:00-23:59)'),
       })
       .refine((tr) => tr.startTime !== tr.endTime, {
-        message: 'startTime and endTime must differ',
+        error: 'startTime and endTime must differ',
       })
       .optional(),
     daysOfWeek: z
       .array(z.number().int().min(0).max(6))
       .min(1)
       .refine((days) => new Set(days).size === days.length, {
-        message: 'daysOfWeek must not contain duplicates',
+        error: 'daysOfWeek must not contain duplicates',
       })
       .optional(),
     dateRange: z
@@ -72,7 +72,7 @@ export const tariffRestrictionsSchema = z
       return true;
     },
     {
-      message:
+      error:
         'Invalid restriction combination. energyThresholdKwh, holidays, and dateRange must stand alone. daysOfWeek can combine with timeRange (daysOfWeek without timeRange applies all day).',
     },
   );

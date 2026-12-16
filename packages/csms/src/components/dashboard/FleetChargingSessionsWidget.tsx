@@ -12,9 +12,9 @@ import { api } from '@/lib/api';
 import { useHasPermission } from '@/lib/auth';
 import { useUserTimezone } from '@/lib/timezone';
 import { ChartCard } from '@/components/charts/ChartCard';
+import { useListPage } from '@/hooks/use-list-page';
 
 /** Rows per page of the Dashboard Charging Sessions item. */
-export const FLEET_CHARGING_SESSIONS_PAGE_SIZE = 20;
 
 type FleetDashboardSession = Session & { fleetId: string | null };
 
@@ -34,7 +34,7 @@ export function FleetChargingSessionsWidget({
   const { t } = useTranslation();
   const timezone = useUserTimezone();
   const canReadPayments = useHasPermission('payments:read');
-  const [page, setPage] = useState(1);
+  const { page, setPage, pageSize, pageCount } = useListPage();
   const [open, setOpen] = useState<{ fleetId: string; sessionId: string } | null>(null);
 
   // A new fleet starts again at page 1.
@@ -43,22 +43,19 @@ export function FleetChargingSessionsWidget({
   }, [fleetId]);
 
   const query = useQuery({
-    queryKey: ['dashboard', 'fleet-sessions', fleetId, page],
+    queryKey: ['dashboard', 'fleet-sessions', fleetId, page, pageSize],
     queryFn: () =>
       api.get<{ data: FleetDashboardSession[]; total: number }>(
         `/v1/fleets/dashboard-sessions?${new URLSearchParams({
           page: String(page),
-          limit: String(FLEET_CHARGING_SESSIONS_PAGE_SIZE),
+          limit: String(pageSize),
           ...(fleetId != null ? { fleetId } : {}),
         }).toString()}`,
       ),
     refetchInterval: 30_000,
     placeholderData: (previous) => previous,
   });
-  const totalPages = Math.max(
-    1,
-    Math.ceil((query.data?.total ?? 0) / FLEET_CHARGING_SESSIONS_PAGE_SIZE),
-  );
+  const totalPages = pageCount(query.data?.total ?? 0);
   // Sessions move while the card is open: step back when the page runs past the end.
   useEffect(() => {
     if (page > totalPages) setPage(totalPages);

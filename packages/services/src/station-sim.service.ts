@@ -478,10 +478,20 @@ export function storedSimStatus(status: SimStatus): StoredSimStatus {
   };
 }
 
-/** The history window that bounds a Refresh: the shortest of the enabled providers. */
-export async function simHistoryDays(registry: SimProviderRegistry): Promise<number | null> {
+/**
+ * The history window that bounds a Refresh: the window of the SIM's own
+ * provider once the lookup stored it (`sims.provider`) and that provider is
+ * enabled, else the shortest of the enabled providers (owner decision
+ * 2026-12-15).
+ */
+export async function simHistoryDays(
+  registry: SimProviderRegistry,
+  simProvider: string | null = null,
+): Promise<number | null> {
   const providers = await registry.enabledProviders();
   if (providers.length === 0) return null;
+  const own = simProvider == null ? undefined : providers.find((p) => p.id === simProvider);
+  if (own != null) return own.historyDays;
   return Math.min(...providers.map((p) => p.historyDays));
 }
 

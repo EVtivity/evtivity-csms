@@ -25,6 +25,7 @@ import { isAiAnalyzing } from '@/components/support/driver-ai';
 import type { PortalCaseAi } from '@/components/support/driver-ai';
 import { Pagination } from '@/components/ui/pagination';
 import { FieldError } from '@/components/ui/field-error';
+import { useListPage } from '@/hooks/use-list-page';
 
 interface Attachment {
   id: number;
@@ -74,7 +75,6 @@ interface CaseDetail {
 const ANALYZING_POLL_MS = 4000;
 
 /** Messages per page of the thread; page 1 holds the newest. */
-const CASE_MESSAGE_PAGE_SIZE = 20;
 
 export function SupportCaseDetail(): React.JSX.Element {
   const { t } = useTranslation();
@@ -87,21 +87,23 @@ export function SupportCaseDetail(): React.JSX.Element {
   const [closeOpen, setCloseOpen] = useState(false);
 
   // Page 1 of the thread holds the newest messages; the case fields come with every page.
-  const [messagePage, setMessagePage] = useState(1);
+  const {
+    page: messagePage,
+    setPage: setMessagePage,
+    pageSize: messagePageSize,
+    pageCount: messagePageCount,
+  } = useListPage();
   const { data: caseDetail, isLoading } = useQuery({
-    queryKey: ['portal-support-case', id, { messagePage }],
+    queryKey: ['portal-support-case', id, { messagePage, messagePageSize }],
     queryFn: () =>
       api.get<CaseDetail>(
-        `/v1/portal/support-cases/${id ?? ''}?page=${String(messagePage)}&limit=${String(CASE_MESSAGE_PAGE_SIZE)}`,
+        `/v1/portal/support-cases/${id ?? ''}?page=${String(messagePage)}&limit=${String(messagePageSize)}`,
       ),
     enabled: id != null,
     placeholderData: keepPreviousData,
     refetchInterval: (query) => (isAiAnalyzing(query.state.data?.ai) ? ANALYZING_POLL_MS : false),
   });
-  const messageTotalPages = Math.max(
-    1,
-    Math.ceil((caseDetail?.messageTotal ?? 0) / CASE_MESSAGE_PAGE_SIZE),
-  );
+  const messageTotalPages = messagePageCount(caseDetail?.messageTotal ?? 0);
 
   const messageMutation = useMutation({
     mutationFn: (body: { body: string }) =>

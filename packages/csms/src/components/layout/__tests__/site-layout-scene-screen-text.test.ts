@@ -98,7 +98,7 @@ function ctx(reducedMotion = false) {
 function screenOf(g: THREE.Object3D): THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial> {
   const plane = g.children.find((c) => c.userData['screenMessage'] != null);
   if (plane == null) throw new Error('no screen plane');
-  return plane as THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
+  return plane as unknown as THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
 }
 
 /** Lets a new build run start (the run counter moves after a microtask). */

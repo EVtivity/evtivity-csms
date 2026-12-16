@@ -46,6 +46,7 @@ import {
 import type { RedactionCounts } from '@evtivity/ai/redact';
 import { dropStrictNulls } from './schema.js';
 import { frameUntrusted } from '@evtivity/ai/prompt';
+import { writeTargetsLocalController, type StationKindLookup } from './local-controller-target.js';
 
 // ---------------------------------------------------------------------------
 // AI tool call context
@@ -456,6 +457,7 @@ export type ConfirmedToolCallResult =
 export interface ConfirmedToolCallDeps {
   now?: () => Date;
   findStation?: (userId: string, ocppStationId: string) => Promise<CommandStation | null>;
+  stationKind?: StationKindLookup;
 }
 
 /** The catalog entry of a write the chatbot may still run, or null. */
@@ -523,6 +525,10 @@ export async function executeConfirmedToolCall(
     return { kind: 'refused', reason: 'no_longer_available' };
   }
   if (call.precondition !== undefined && !(await call.precondition())) return { kind: 'stale' };
+  // Never a write on a Local Controller (security review AF-L1), checked again at confirm.
+  if (await writeTargetsLocalController(entry.tool, call.args, deps)) {
+    return { kind: 'refused', reason: 'no_longer_available' };
+  }
 
   let args = call.args;
   const stationId = args['stationId'];

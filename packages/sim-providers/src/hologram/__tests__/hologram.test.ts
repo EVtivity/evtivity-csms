@@ -42,6 +42,7 @@ interface Recorded {
   url: URL;
   headers: Record<string, string>;
   body: unknown;
+  redirect: RequestRedirect | undefined;
 }
 
 type Reply = { status: number; body?: unknown; headers?: Record<string, string> } | 'network-error';
@@ -60,7 +61,13 @@ function fakeFetch(route: (req: Recorded) => Reply): {
       ]),
     );
     const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as unknown) : undefined;
-    const req: Recorded = { method: init?.method ?? 'GET', url, headers, body };
+    const req: Recorded = {
+      method: init?.method ?? 'GET',
+      url,
+      headers,
+      body,
+      redirect: init?.redirect,
+    };
     requests.push(req);
     const reply = route(req);
     if (reply === 'network-error') return Promise.reject(new TypeError('fetch failed'));
@@ -219,6 +226,8 @@ describe('Hologram adapter requests', () => {
       }
       expect(req.url.href.startsWith(`${BASE}/`)).toBe(true);
       expect(req.url.searchParams.has('getlocationinfo')).toBe(false);
+      // A redirect is refused, as for 1NCE (security review OO-I2).
+      expect(req.redirect).toBe('error');
     }
   });
 

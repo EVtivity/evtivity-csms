@@ -55,6 +55,11 @@ function makeChain() {
   return chain;
 }
 
+vi.mock('../lib/local-list-sync.js', () => ({
+  claimLocalListPush: () => Promise.resolve('lease-1'),
+  releaseLocalListPush: () => Promise.resolve(),
+  forgetSyncedLocalList: () => Promise.resolve(),
+}));
 vi.mock('../middleware/rbac.js', () => ({
   authorize:
     () =>

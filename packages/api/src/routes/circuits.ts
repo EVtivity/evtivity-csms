@@ -16,6 +16,7 @@ import {
   createCircuit,
   updateCircuit,
   deleteCircuit,
+  assignStationCircuit,
   readUnitLoadBudgets,
   readSiteCountry,
 } from '@evtivity/database';
@@ -72,7 +73,7 @@ const circuitVoltageSchema = z
   .number()
   .int()
   .refine((v) => (PANEL_VOLTAGES as readonly number[]).includes(v), {
-    message: `Voltage must be one of: ${PANEL_VOLTAGES.join(', ')}`,
+    error: `Voltage must be one of: ${PANEL_VOLTAGES.join(', ')}`,
   });
 
 const phaseRotationDescription =
@@ -476,6 +477,9 @@ export function circuitRoutes(app: FastifyInstance): void {
         response: {
           200: itemResponse(z.object({ success: z.literal(true) }).loose()),
           404: errorWith('Circuit not found', [ERROR_CODES.CIRCUIT_NOT_FOUND]),
+          409: errorWith('A station on the circuit is a member under a delegated panel', [
+            ERROR_CODES.LOCAL_CONTROLLER_CIRCUIT_INVALID,
+          ]),
         },
       },
     },
@@ -541,6 +545,9 @@ export function circuitRoutes(app: FastifyInstance): void {
             oversubscriptionErrorFields,
           ),
           404: errorWith('Station not found', [ERROR_CODES.STATION_NOT_FOUND]),
+          409: errorWith('The assignment breaks a Local Controller delegation', [
+            ERROR_CODES.LOCAL_CONTROLLER_CIRCUIT_INVALID,
+          ]),
         },
       },
     },
@@ -686,32 +693,30 @@ export function circuitRoutes(app: FastifyInstance): void {
         }
       }
 
-      const assignRows = await db
-        .update(chargingStations)
-        .set({ circuitId: body.circuitId, updatedAt: new Date() })
-        // The site guard holds when the station moves between the check and
-        // the write.
-        .where(and(eq(chargingStations.id, stationId), eq(chargingStations.siteId, siteId)))
-        .returning();
-      const assignedStation = assignRows[0];
+      // The tree writer refuses an assignment that breaks a Local Controller
+      // delegation (409 LOCAL_CONTROLLER_CIRCUIT_INVALID).
+      const assignedStation = await assignStationCircuit({
+        siteId,
+        stationDbId: stationId,
+        circuitId: body.circuitId,
+      });
       if (assignedStation == null) {
         await reply.status(404).send({ error: 'Station not found', code: 'STATION_NOT_FOUND' });
         return;
       }
 
-      if (station.circuitId !== assignedStation.circuitId) {
+      if (assignedStation.before !== assignedStation.after) {
         await writeStationLoadAudit(request, assignedStation.id, {
-          before: { circuitId: station.circuitId },
-          after: { circuitId: assignedStation.circuitId },
-          notes:
-            assignedStation.circuitId == null ? 'unassigned from circuit' : 'assigned to circuit',
+          before: { circuitId: assignedStation.before },
+          after: { circuitId: assignedStation.after },
+          notes: assignedStation.after == null ? 'unassigned from circuit' : 'assigned to circuit',
         });
       }
 
       return {
         id: assignedStation.id,
         stationId: assignedStation.stationId,
-        circuitId: assignedStation.circuitId,
+        circuitId: assignedStation.after,
       };
     },
   );

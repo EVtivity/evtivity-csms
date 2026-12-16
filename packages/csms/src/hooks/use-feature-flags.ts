@@ -22,6 +22,11 @@ export interface NavFeatureFlags {
    * the station Connectivity tab and ICCID field.
    */
   simEnabled: boolean;
+  /**
+   * Local Controllers are on (`localController.enabled`): the nav entry and the
+   * station page controller actions and notices. Off until the endpoint answers.
+   */
+  localControllerEnabled: boolean;
 }
 
 /** Every flag of `GET /v1/portal/features` the CSMS reads. */
@@ -74,6 +79,7 @@ export function resolveFeatureFlags(features: FeaturesResponse | undefined): Fea
     chatbotAiEnabled: features?.chatbotAiEnabled === true,
     aiInsightsEnabled: features?.aiInsightsEnabled === true,
     simEnabled: features?.simEnabled === true,
+    localControllerEnabled: features?.localControllerEnabled === true,
     simStationSignalEnabled: features?.simStationSignalEnabled === true,
     stationUnitsEnabled: features?.stationUnitsEnabled === true,
     fileStorageEnabled: features?.fileStorageEnabled !== false,

@@ -30,38 +30,49 @@ import { mapOneNceState, oneNceProviderState } from './states.js';
 // (2026-10-30): the SIM, status, quota and events reply shapes, events newest
 // first by time, event ids not in time order, a page past the last one
 // answering the last page again, and the 20-digit ICCID answering 404.
+// Confirmed with the SIM in a charger (2026-12-15): a data session as Create
+// PDP Context (3) and Delete PDP Context (5) sharing a string
+// `pdp_context_id`, the Delete with `detail.volume` and `tunnel_created`, the
+// network name in `detail.name`, `rat_type` 6 for LTE, the cell in
+// `gtp_v2_uli.eci` beside a placeholder `ci: 0`, and the events route
+// ignoring every time filter and sort parameter.
 
 /**
  * How far back sessions and alerts are read. The API retention is not
- * documented; the 1NCE Portal deletes logging data after 7 days. Unconfirmed:
- * the live SIM was younger than the window.
+ * documented; the 1NCE Portal deletes logging data after 7 days. Live
+ * (2026-12-15): the events of 2026-10-30 were no longer returned 46 days
+ * later; the exact retention is not confirmed.
  */
 export const ONENCE_HISTORY_DAYS = 7;
 /**
  * Events are written by the network core; the Delete PDP Context event carries
- * the volume. Unconfirmed: the live SIM has not opened a data session yet.
+ * the volume. Live (2026-12-15): a Delete was listed within 7 minutes of its
+ * time; the hour stays as the margin.
  */
 export const ONENCE_REPORTING_DELAY_HOURS = 1;
 /** The largest events page the v2 API allows (live: 1001 answers 400). */
 export const ONENCE_EVENT_PAGE_SIZE = 1000;
+/**
+ * Events read for the status: the newest page, enough for the last data session
+ * (live 2026-12-15: a charger opened and closed one a minute while it settled).
+ */
+export const ONENCE_STATUS_EVENT_PAGE_SIZE = 100;
 /** At most this many event pages per Refresh (10000 events, owner decision 2026-10-29). */
 export const ONENCE_EVENT_PAGE_CAP = 10;
 /**
  * Event type ids of the PDP context events, from the 1NCE v2 event type table
- * (Data Streamer event records: 3 Create, 4 Update, 5 Delete PDP Context). The
- * REST events carry the ids of that table (live: 56 Data Quota Assigned, 58
- * SMS Quota Assigned). The v2 REST spec example pairs 4 with "Delete PDP
+ * (3 Create, 4 Update, 5 Delete PDP Context; live 2026-12-15: 3 and 5 with
+ * those descriptions). The v2 REST spec example pairs 4 with "Delete PDP
  * Context", so the event description decides when it names a PDP event
- * (`pdpEventKind`); the ids decide only without one. No PDP event has been
- * seen on a real SIM yet.
+ * (`pdpEventKind`); the ids decide only without one.
  */
 export const ONENCE_PDP_EVENT_TYPES = Object.freeze({ create: 3, delete: 5 });
 /**
- * The network name, radio type and cell id of a session come from event
- * fields no real SIM has shown yet (owner decision 2026-10-29: hidden until
- * the live check proves them). True turns the three capabilities and fields on.
+ * The network name, radio type and cell id of a session (owner decision
+ * 2026-10-29: hidden until the live check proves them). A real SIM's PDP
+ * events carried all three (2026-12-15), so they are on.
  */
-export const ONENCE_SESSION_DETAIL_FIELDS = false;
+export const ONENCE_SESSION_DETAIL_FIELDS = true;
 // One Refresh reads the SIM and its events once for the status, sessions and alerts.
 const READ_MEMO_MS = 30_000;
 const BYTES_PER_MB = 1024 * 1024;
@@ -269,6 +280,7 @@ export class OneNceProvider implements SimProvider {
       (b.createdAt ?? '').localeCompare(a.createdAt ?? ''),
     )[0];
     const linkState = connectivity?.status ?? null;
+    const last = await this.lastPdpEvents(iccid);
     return {
       providerSimId: iccid,
       iccid: sim.iccidWithLuhn ?? sim.iccid ?? iccid,
@@ -280,9 +292,10 @@ export class OneNceProvider implements SimProvider {
           ? null
           : connectivity.openContexts.length > 0 || connectivity.status === 'ONLINE',
       openSessionBeganAt: open?.createdAt ?? null,
-      apn: open?.apn ?? null,
+      // The open session's APN, else the APN of the last data session.
+      apn: open?.apn ?? last.apn,
       profileName: null,
-      lastSessionAt: null,
+      lastSessionAt: last.endedAt,
       usage,
     };
   }
@@ -416,6 +429,42 @@ export class OneNceProvider implements SimProvider {
       throw new SimProviderError('unavailable', '1NCE answered the SIM list without a count');
     }
     return { deviceCount: count, otherOrganizations: [] };
+  }
+
+  /**
+   * The end time of the SIM's newest closed data session (its Delete PDP
+   * Context event) and the APN of its newest PDP event, from the newest events
+   * page. The status reply has neither (live 2026-12-15). A failed read leaves
+   * both null; a rate limit or refused credentials fail the status.
+   */
+  private async lastPdpEvents(
+    iccid: string,
+  ): Promise<{ endedAt: string | null; apn: string | null }> {
+    let events: OneNceEvent[];
+    try {
+      const reply = await this.request({
+        method: 'GET',
+        path: `/v2/sims/${iccid}/events`,
+        label: '/v2/sims/{iccid}/events',
+        query: { page: 1, pageSize: ONENCE_STATUS_EVENT_PAGE_SIZE },
+        badRequest: 'unavailable',
+      });
+      events = newestFirst(pickEvents(reply.body).events);
+    } catch (err: unknown) {
+      if (
+        err instanceof SimProviderError &&
+        (err.kind === 'unavailable' || err.kind === 'not_found')
+      ) {
+        return { endedAt: null, apn: null };
+      }
+      throw err;
+    }
+    const pdp = events.filter((event) => pdpEventKind(event) != null);
+    const closed = pdp.find((event) => pdpEventKind(event) === 'delete');
+    return {
+      endedAt: closed?.timestamp ?? null,
+      apn: pdp.find((event) => event.apn != null)?.apn ?? null,
+    };
   }
 
   private async request(req: OneNceRequest) {

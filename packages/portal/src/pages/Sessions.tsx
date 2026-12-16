@@ -1,7 +1,6 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { CardContent } from '@/components/ui/card';
@@ -16,6 +15,7 @@ import { isUnchargedSession, sessionDisplayCostCents } from '@evtivity/lib/sessi
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/content-state';
 import { useChargingPointPath } from '@/hooks/use-charging-point-path';
 import { Pagination } from '@/components/ui/pagination';
+import { useListPage } from '@/hooks/use-list-page';
 
 interface Session {
   id: string;
@@ -72,16 +72,15 @@ function statusVariant(status: string): 'default' | 'secondary' | 'destructive' 
 export function Sessions(): React.JSX.Element {
   const { t } = useTranslation();
   const timezone = useDriverTimezone();
-  const [page, setPage] = useState(1);
-  const limit = 10;
+  const { page, setPage, pageSize: limit, pageCount } = useListPage();
 
   const { data, isLoading, isError, refetch } = useQuery({
-    queryKey: ['portal-sessions', page],
+    queryKey: ['portal-sessions', page, limit],
     queryFn: () =>
       api.get<SessionsResponse>(`/v1/portal/sessions?page=${String(page)}&limit=${String(limit)}`),
   });
 
-  const totalPages = data != null ? Math.ceil(data.total / limit) : 0;
+  const totalPages = pageCount(data?.total ?? 0);
 
   return (
     <div className="space-y-4">

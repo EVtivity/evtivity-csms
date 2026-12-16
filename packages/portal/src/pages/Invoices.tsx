@@ -1,7 +1,6 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQuery } from '@tanstack/react-query';
 import { Badge } from '@/components/ui/badge';
@@ -15,26 +14,25 @@ import { invoiceStatusVariant } from '@/lib/invoices';
 import type { PortalInvoice } from '@/lib/invoices';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/content-state';
 import { Pagination } from '@/components/ui/pagination';
-
-const PAGE_SIZE = 20;
+import { useListPage } from '@/hooks/use-list-page';
 
 /** The driver's invoices and credit notes (GET /v1/portal/invoices), newest first. */
 export function Invoices(): React.JSX.Element {
   const { t } = useTranslation();
   const timezone = useDriverTimezone();
-  const [page, setPage] = useState(1);
+  const { page, setPage, pageSize, pageCount } = useListPage();
 
   const { data, isLoading, isError, refetch } = useQuery({
-    queryKey: ['portal-invoices', page],
+    queryKey: ['portal-invoices', page, pageSize],
     queryFn: () =>
       api.get<{ data: PortalInvoice[]; total: number }>(
-        `/v1/portal/invoices?page=${String(page)}&limit=${String(PAGE_SIZE)}`,
+        `/v1/portal/invoices?page=${String(page)}&limit=${String(pageSize)}`,
       ),
     staleTime: 60_000,
   });
 
   const invoices = data?.data ?? [];
-  const totalPages = Math.max(1, Math.ceil((data?.total ?? 0) / PAGE_SIZE));
+  const totalPages = pageCount(data?.total ?? 0);
 
   return (
     <div className="space-y-4">

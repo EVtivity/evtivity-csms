@@ -42,4 +42,9 @@ describe('isServerManagedSetting', () => {
     expect(isServerManagedSetting('pnc.hubject.clientSecretEnc')).toBe(false);
     expect(isServerManagedSetting('pnc.local.emaidCountry')).toBe(false);
   });
+
+  it('covers the Local Controller CA, never the Local Controllers switch', () => {
+    expect(isServerManagedSetting('localController.operatorCaEnc')).toBe(true);
+    expect(isServerManagedSetting('localController.enabled')).toBe(false);
+  });
 });

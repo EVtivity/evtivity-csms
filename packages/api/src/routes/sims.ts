@@ -1262,7 +1262,7 @@ export function simRoutes(app: FastifyInstance): void {
             : { days: body.days ?? simSettings.fetchDays },
           {
             now: new Date(),
-            historyDays: await simHistoryDays(registry),
+            historyDays: await simHistoryDays(registry, sim.provider),
             retentionDays: simSettings.retentionDays,
             defaultDays: simSettings.fetchDays,
           },

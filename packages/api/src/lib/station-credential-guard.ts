@@ -94,16 +94,25 @@ function normalizeName(name: string): string {
   return name.trim().toLowerCase();
 }
 
+export const LOCAL_CONTROLLER_VARIABLES_MESSAGE =
+  'LocalController variables are set on the Local Controller page, not with a configuration template';
+
 /**
  * Throws when configuration template variables name a station credential
- * (`STATION_CREDENTIALS_ROUTE_REQUIRED`) or a security or network profile
- * setting (`STATION_SECURITY_ROUTE_REQUIRED`). Names are compared trimmed, so
+ * (`STATION_CREDENTIALS_ROUTE_REQUIRED`), a security or network profile
+ * setting (`STATION_SECURITY_ROUTE_REQUIRED`) or the LocalController component
+ * (`VALIDATION_ERROR`). Names are compared trimmed, so
  * a trailing space does not slip a credential past the name rule.
  */
 export function assertNoCredentialVariables(
   variables: readonly { component?: string; variable: string }[],
 ): void {
   if (variables.some((v) => isCredentialName(v.variable.trim()))) refuse();
+  // LocalController variables belong to the Local Controller page and its boot
+  // sync, never to a configuration template or push (security review AF-L1).
+  if (variables.some((v) => normalizeName(v.component ?? '') === 'localcontroller')) {
+    throw new AppError(LOCAL_CONTROLLER_VARIABLES_MESSAGE, 400, ERROR_CODES.VALIDATION_ERROR);
+  }
   if (variables.some((v) => isStationSecurityVariable(v.component, v.variable))) {
     throw new AppError(
       STATION_SECURITY_ROUTE_MESSAGE,

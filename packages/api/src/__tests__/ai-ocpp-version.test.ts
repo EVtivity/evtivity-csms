@@ -16,6 +16,11 @@ import { checkOcppCommandVersion } from '../services/ai/tools/ocpp-command-check
 import type { CommandStation } from '../lib/command-station.js';
 
 vi.mock('../lib/command-station.js', () => ({ findCommandStation: vi.fn() }));
+// The Local Controller target check has its own test (ai-local-controller-target.test.ts).
+vi.mock('../services/ai/tools/local-controller-target.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../services/ai/tools/local-controller-target.js')>()),
+  writeTargetsLocalController: vi.fn(async () => false),
+}));
 
 const OCPP = chatbotToolset(
   [...new Set(AI_TOOL_CATALOG.filter((t) => toolOcppVersion(t) !== null).map((t) => t.category))],
@@ -35,7 +40,7 @@ function mapTo(name: string, args: Record<string, unknown>, version: OcppProtoco
 }
 
 function station(ocppProtocol: string | null): CommandStation {
-  return { id: 'sta_000000000001', ocppProtocol };
+  return { id: 'sta_000000000001', ocppProtocol, kind: 'station' };
 }
 
 function caller(permitted = true) {

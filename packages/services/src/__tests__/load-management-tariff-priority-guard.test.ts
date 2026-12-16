@@ -32,6 +32,8 @@ const ALLOWED: Record<string, readonly string[] | 'file'> = {
     // A cut-off reserve session (an idle 1.6 connector) takes the default priority.
     'withCutOffReserve',
   ],
+  // A delegated panel's sessions rank at the default priority on the controller (F57).
+  'local-controller-zone.ts': ['controllerStation'],
 };
 
 function sources(dir: string): string[] {

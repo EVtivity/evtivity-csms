@@ -23,6 +23,7 @@ import { EmptyState, ErrorState, LoadingState } from '@/components/ui/content-st
 import { Pagination } from '@/components/ui/pagination';
 import { StatusDot, type StatusDotTone } from '@/components/ui/status-dot';
 import { PrevNextButtons } from '@/components/ui/prev-next-buttons';
+import { useListPage } from '@/hooks/use-list-page';
 interface Session {
   id: string;
   status: string;
@@ -73,7 +74,6 @@ function formatMonthParam(date: Date): string {
 
 // Trailing-trend chart height in px (matches the mobile app's 6-month bars).
 const CHART_HEIGHT = 110;
-const ACTIVITY_PAGE_SIZE = 10;
 
 function shiftMonthParam(date: Date, delta: number): string {
   return formatMonthParam(new Date(date.getFullYear(), date.getMonth() + delta, 1));
@@ -114,24 +114,25 @@ export function Activity(): React.JSX.Element {
   });
 
   // A new month starts again on its first page.
-  const [paged, setPaged] = useState({ month: monthParam, page: 1 });
-  const sessionsPage = paged.month === monthParam ? paged.page : 1;
+  const {
+    page: sessionsPage,
+    setPage: setSessionsPage,
+    pageSize: sessionsPageSize,
+    pageCount: sessionsPageCount,
+  } = useListPage(monthParam);
   const {
     data: sessionsData,
     isLoading: sessionsLoading,
     isError: sessionsError,
     refetch: refetchSessions,
   } = useQuery({
-    queryKey: ['portal-sessions-month', monthParam, sessionsPage],
+    queryKey: ['portal-sessions-month', monthParam, sessionsPage, sessionsPageSize],
     queryFn: () =>
       api.get<SessionsResponse>(
-        `/v1/portal/sessions?month=${monthParam}&limit=${String(ACTIVITY_PAGE_SIZE)}&page=${String(sessionsPage)}`,
+        `/v1/portal/sessions?month=${monthParam}&limit=${String(sessionsPageSize)}&page=${String(sessionsPage)}`,
       ),
   });
-  const sessionsTotalPages = Math.max(
-    1,
-    Math.ceil((sessionsData?.total ?? 0) / ACTIVITY_PAGE_SIZE),
-  );
+  const sessionsTotalPages = sessionsPageCount(sessionsData?.total ?? 0);
 
   const { data: efficiencyData } = useQuery({
     queryKey: ['portal-vehicle-efficiency'],
@@ -335,7 +336,7 @@ export function Activity(): React.JSX.Element {
         page={sessionsPage}
         totalPages={sessionsTotalPages}
         onPageChange={(page) => {
-          setPaged({ month: monthParam, page });
+          setSessionsPage(page);
         }}
       />
     </div>

@@ -99,8 +99,7 @@ describe('deleteObjectsUnderPrefix', () => {
 
 describe('deleteObjectsUnderPrefix with odd S3 answers', () => {
   function scripted(answers: unknown[]) {
-    const send = vi.fn(async (command: unknown): Promise<unknown> => {
-      void command;
+    const send = vi.fn(async (_command: unknown): Promise<unknown> => {
       return answers.shift();
     });
     return { storage: new S3ObjectStorage({ send } as unknown as S3Client, 'main'), send };

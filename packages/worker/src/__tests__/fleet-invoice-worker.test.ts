@@ -99,7 +99,7 @@ describe('createFleetInvoiceWorker', () => {
   it('runs the scheduled invoice of the job with the template dirs', async () => {
     createFleetInvoiceWorker({});
     mockRun.mockResolvedValue({ status: 'nothing_to_bill' });
-    await capturedProcessor?.({ name: 'fleet-invoice', data } as Job);
+    await capturedProcessor?.({ name: 'fleet-invoice', data } as unknown as Job);
     expect(mockRun).toHaveBeenCalledWith(
       'flt_1',
       '2026-09',
@@ -111,9 +111,9 @@ describe('createFleetInvoiceWorker', () => {
   it('records a failed run and rethrows so BullMQ retries', async () => {
     createFleetInvoiceWorker({});
     mockRun.mockRejectedValue(new Error('db down'));
-    await expect(capturedProcessor?.({ name: 'fleet-invoice', data } as Job)).rejects.toThrow(
-      'db down',
-    );
+    await expect(
+      capturedProcessor?.({ name: 'fleet-invoice', data } as unknown as Job),
+    ).rejects.toThrow('db down');
     expect(logJobFailed).toHaveBeenCalledWith(1, expect.any(Number), 'db down');
   });
 

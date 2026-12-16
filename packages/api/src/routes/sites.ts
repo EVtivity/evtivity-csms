@@ -304,7 +304,7 @@ const latitudeField = z
       const n = Number(s);
       return Number.isFinite(n) && n >= -90 && n <= 90;
     },
-    { message: 'Latitude must be a number in [-90, 90]' },
+    { error: 'Latitude must be a number in [-90, 90]' },
   );
 const longitudeField = z
   .string()
@@ -314,7 +314,7 @@ const longitudeField = z
       const n = Number(s);
       return Number.isFinite(n) && n >= -180 && n <= 180;
     },
-    { message: 'Longitude must be a number in [-180, 180]' },
+    { error: 'Longitude must be a number in [-180, 180]' },
   );
 
 const sitePricingGroupParams = z.object({
@@ -371,7 +371,7 @@ const createSiteBody = z.object({
   country: z
     .string()
     .max(100)
-    .refine(emptyOrCountry, { message: COUNTRY_MESSAGE })
+    .refine(emptyOrCountry, { error: COUNTRY_MESSAGE })
     .optional()
     .describe('Country: ISO 3166-1 alpha-2 or alpha-3 code, or English name'),
   latitude: latitudeField.optional(),
@@ -379,7 +379,7 @@ const createSiteBody = z.object({
   timezone: z
     .string()
     .max(100)
-    .refine(isValidTimezone, { message: 'Invalid IANA timezone' })
+    .refine(isValidTimezone, { error: 'Invalid IANA timezone' })
     .optional(),
   contactName: z.string().max(255).optional(),
   contactEmail: z.email().max(255).optional(),
@@ -426,31 +426,31 @@ const updateSiteBody = z.object({
   state: clearable(z.string().max(100), 'State, province, or region'),
   postalCode: clearable(z.string().max(20), 'Postal or ZIP code'),
   country: clearable(
-    z.string().max(100).refine(emptyOrCountry, { message: COUNTRY_MESSAGE }),
+    z.string().max(100).refine(emptyOrCountry, { error: COUNTRY_MESSAGE }),
     'Country: ISO 3166-1 alpha-2 or alpha-3 code, or English name',
   ),
   latitude: clearable(
     z
       .string()
       .max(20)
-      .refine(emptyOr(isLatitude), { message: 'Latitude must be a number in [-90, 90]' }),
+      .refine(emptyOr(isLatitude), { error: 'Latitude must be a number in [-90, 90]' }),
     'Latitude in decimal degrees',
   ),
   longitude: clearable(
     z
       .string()
       .max(20)
-      .refine(emptyOr(isLongitude), { message: 'Longitude must be a number in [-180, 180]' }),
+      .refine(emptyOr(isLongitude), { error: 'Longitude must be a number in [-180, 180]' }),
     'Longitude in decimal degrees',
   ),
   timezone: z
     .string()
     .max(100)
-    .refine(isValidTimezone, { message: 'Invalid IANA timezone' })
+    .refine(isValidTimezone, { error: 'Invalid IANA timezone' })
     .optional(),
   contactName: clearable(z.string().max(255), 'Site contact person name'),
   contactEmail: clearable(
-    z.string().max(255).refine(emptyOr(isEmail), { message: 'Invalid email' }),
+    z.string().max(255).refine(emptyOr(isEmail), { error: 'Invalid email' }),
     'Site contact email address',
   ),
   contactPhone: clearable(z.string().max(50), 'Site contact phone number'),

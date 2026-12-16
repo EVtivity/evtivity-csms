@@ -20,6 +20,7 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { api } from '@/lib/api';
 import { useHasPermission, useIsFleetUser } from '@/lib/auth';
 import { useCanAddFleetMemberDirectly } from '@/components/fleet/use-fleet-member-add';
+import { useListPage } from '@/hooks/use-list-page';
 
 interface FleetVehiclesTabProps {
   fleetId: string;
@@ -46,9 +47,8 @@ export function FleetVehiclesTab({
   // Adding a vehicle adds its driver as a member: the same check as Add Driver.
   const canAddDirectly = useCanAddFleetMemberDirectly(canManageMembers, accountBillingEnabled);
 
-  const [page, setPage] = useState(1);
+  const { page, setPage, pageSize: limit, pageCount } = useListPage();
   const [removeDriverId, setRemoveDriverId] = useState<string | null>(null);
-  const limit = 10;
   const urlSort = useListSort(VEHICLE_SORT_KEYS);
   // A new sort starts again at page 1.
   const listSort: ListSort<VehicleSortKey> = {
@@ -66,7 +66,7 @@ export function FleetVehiclesTab({
     isError,
     refetch,
   } = useQuery({
-    queryKey: ['fleets', fleetId, 'vehicles', page, urlSort.params],
+    queryKey: ['fleets', fleetId, 'vehicles', page, limit, urlSort.params],
     queryFn: () =>
       api.get<{ data: Vehicle[]; total: number }>(
         `/v1/fleets/${fleetId}/vehicles?page=${String(page)}&limit=${String(limit)}${
@@ -75,7 +75,7 @@ export function FleetVehiclesTab({
       ),
   });
 
-  const totalPages = Math.max(1, Math.ceil((response?.total ?? 0) / limit));
+  const totalPages = pageCount(response?.total ?? 0);
 
   const removeDriverMutation = useMutation({
     mutationFn: (driverId: string) => api.delete(`/v1/fleets/${fleetId}/drivers/${driverId}`),

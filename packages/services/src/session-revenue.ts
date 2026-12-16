@@ -205,6 +205,12 @@ export interface RevenueTotals extends TaxTotals {
    */
   billedOnAccountElectricityCostCents: number;
   /**
+   * Electricity cost of the billed sessions in sessionCount (paid account
+   * sessions included, fees have none): the cost of the same items the
+   * revenue counts, dated the same way (itemProfitCents).
+   */
+  sessionElectricityCostCents: number;
+  /**
    * Billed sessions (in sessionCount) that delivered energy but have no
    * electricity cost. Profit leaves them out (profitCents).
    */
@@ -225,6 +231,7 @@ export const EMPTY_REVENUE: RevenueTotals = {
   billedOnAccountCents: 0,
   billedOnAccountCount: 0,
   billedOnAccountElectricityCostCents: 0,
+  sessionElectricityCostCents: 0,
   costMissingCount: 0,
   costMissingGrossCents: 0,
   costMissingNetCents: 0,
@@ -298,6 +305,7 @@ export function aggregateRevenueRows(
     for (const r of costMissing) costMissingCount += Number(r.count);
     let sessionCount = 0;
     let sessionGrossCents = 0;
+    let sessionElectricityCostCents = 0;
     let itemCount = 0;
     for (const r of list) {
       const count = Number(r.count);
@@ -305,6 +313,7 @@ export function aggregateRevenueRows(
       if (r.source === 'session') {
         sessionCount += count;
         sessionGrossCents += Number(r.grossCents) * count;
+        sessionElectricityCostCents += Number(r.electricityCostCents ?? 0);
       }
     }
     result.set(key, {
@@ -315,6 +324,7 @@ export function aggregateRevenueRows(
       billedOnAccountCents,
       billedOnAccountCount,
       billedOnAccountElectricityCostCents,
+      sessionElectricityCostCents,
       costMissingCount,
       costMissingGrossCents: missing.grossCents,
       costMissingNetCents: missing.netCents,
@@ -336,6 +346,7 @@ export function sumRevenue(totals: Iterable<RevenueTotals>): RevenueTotals {
     sum.billedOnAccountCents += t.billedOnAccountCents;
     sum.billedOnAccountCount += t.billedOnAccountCount;
     sum.billedOnAccountElectricityCostCents += t.billedOnAccountElectricityCostCents;
+    sum.sessionElectricityCostCents += t.sessionElectricityCostCents;
     sum.costMissingCount += t.costMissingCount;
     sum.costMissingGrossCents += t.costMissingGrossCents;
     sum.costMissingNetCents += t.costMissingNetCents;
@@ -368,6 +379,19 @@ export function profitOf(parts: {
     parts.costMissingNetCents -
     (parts.electricityCostCents - parts.billedOnAccountElectricityCostCents)
   );
+}
+
+/**
+ * Profit in cents of the revenue items alone: revenue excluding tax minus the
+ * electricity cost of the same billed sessions, cost missing sessions left
+ * out. Revenue and cost come from the same items and the same date (a paid
+ * account session counts its cost when its invoice is paid, with its
+ * revenue), so a payment in a later period never moves cost and revenue apart.
+ * The Finance Manager's session revenue and the operator Dashboard money row
+ * use it. May be negative.
+ */
+export function itemProfitCents(revenue: RevenueTotals): number {
+  return revenue.netCents - revenue.costMissingNetCents - revenue.sessionElectricityCostCents;
 }
 
 /**

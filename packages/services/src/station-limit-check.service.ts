@@ -105,6 +105,7 @@ export type LimitCheckError =
   | 'station_charging'
   | 'station_not_idle'
   | 'no_profile_id'
+  | 'controller_zone'
   | 'check_outdated'
   | 'check_running'
   | 'check_not_found'
@@ -511,6 +512,14 @@ export async function startLimitCheck(
   const station = await readCheckStation(deps.sql, input.stationId);
   if (station == null) return { ok: false, error: 'station_not_found' };
   if (!station.online) return { ok: false, error: 'station_offline' };
+  // A Local Controller sets the limits of a member of its zone (plan I4), and
+  // the controller's own station limit is the zone budget (CSMS review H1): no test profiles.
+  const [zone] = await deps.sql<{ n: number }[]>`
+    SELECT count(*)::int AS n FROM charging_stations cs
+    JOIN panels p ON p.local_controller_id = COALESCE(cs.local_controller_id, cs.id)
+    WHERE cs.id = ${station.id}
+      AND (cs.local_controller_id IS NOT NULL OR cs.kind = 'local_controller')`;
+  if ((zone?.n ?? 0) > 0) return { ok: false, error: 'controller_zone' };
   const idle = await stationIdleState(deps.sql, station.id);
   if (idle === 'session') return { ok: false, error: 'station_charging' };
   if (idle === 'busy') return { ok: false, error: 'station_not_idle' };

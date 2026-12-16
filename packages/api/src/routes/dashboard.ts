@@ -27,7 +27,6 @@ import {
 } from '@evtivity/database';
 import { ValidationError } from '@evtivity/lib';
 import { itemResponse, arrayResponse, errorWith } from '../lib/response-schemas.js';
-import { inCompanyCurrency } from '@evtivity/services/company-currency';
 import {
   paymentRecordsAtSites,
   paymentRecordsOfOperatorStations,
@@ -40,7 +39,7 @@ import {
   sumRevenue,
   EMPTY_REVENUE,
   paymentsKeptCentsSql,
-  profitCents,
+  itemProfitCents,
 } from '@evtivity/services/session-revenue';
 import { ERROR_CODES } from '../lib/error-codes.generated.js';
 import { zodSchema } from '../lib/zod-schema.js';
@@ -229,12 +228,16 @@ const financialStatsResponse = z
       .number()
       .int()
       .min(0)
-      .describe("Operator's total wholesale electricity cost in cents"),
+      .describe(
+        "Operator's wholesale electricity cost of the billed sessions in totalRevenueCents, in cents (dated with their revenue: a fleet account session when its invoice is paid)",
+      ),
     dayElectricityCostCents: z
       .number()
       .int()
       .min(0)
-      .describe('Electricity cost from sessions started today, in cents'),
+      .describe(
+        'Electricity cost of the billed sessions in todayRevenueCents, in cents (dated with their revenue)',
+      ),
     totalProfitCents: z
       .number()
       .int()
@@ -1172,13 +1175,7 @@ export function dashboardRoutes(app: FastifyInstance): void {
       if (siteIds != null && siteIds.length === 0) return emptyFinancials;
 
       const tz = await getSystemTimezone();
-      const billed = inCompanyCurrency(chargingSessions.currency, currency);
       const today = calendarDayBounds(calendarDateIn(new Date(), tz), tz);
-      // Conformance (OCTT) stations and their sessions are never counted.
-      const sessionScope = and(
-        inOperatorStation(chargingSessions.stationId),
-        siteIds != null ? inArray(chargingSessions.siteId, siteIds) : undefined,
-      );
       // Revenue items leave conformance stations out themselves (session-revenue).
       const revenueScope = siteIds != null ? [revenueAtSites(siteIds)] : [];
 
@@ -1186,36 +1183,25 @@ export function dashboardRoutes(app: FastifyInstance): void {
       // from the shared one-minute cache, plus today's items read live through
       // the indexed start and charge dates. Today is fresh after every event;
       // a change to an earlier item (a refund) shows within the minute.
-      const electricityCostSql = {
-        electricityCostCents:
-          sql<number>`coalesce(sum(${chargingSessions.electricityCostCents}), 0)`.mapWith(Number),
-      };
+      // Electricity cost and profit come from the same revenue items
+      // (itemProfitCents): a fleet invoice paid later moves a session's cost
+      // with its revenue.
       const earlierPromise = cachedDashboardTotals(
         `financial:${currency}:${today.since.toISOString()}:${siteScopeKey(siteIds)}`,
         async () => {
-          const [[cost], revenue] = await Promise.all([
-            db
-              .select(electricityCostSql)
-              .from(chargingSessions)
-              .where(and(billed, sessionScope, lt(chargingSessions.startedAt, today.since))),
-            queryRevenueTotal({
-              companyCurrency: currency,
-              where: [
-                ...revenueScope,
-                sql`${revenueItem.occurredAt} < ${today.since.toISOString()}::timestamptz`,
-              ],
-            }),
-          ]);
-          return { revenue, electricityCostCents: cost?.electricityCostCents ?? 0 };
+          const revenue = await queryRevenueTotal({
+            companyCurrency: currency,
+            where: [
+              ...revenueScope,
+              sql`${revenueItem.occurredAt} < ${today.since.toISOString()}::timestamptz`,
+            ],
+          });
+          return { revenue };
         },
       );
 
-      const [earlier, [todayCost], todayRevenue] = await Promise.all([
+      const [earlier, todayRevenue] = await Promise.all([
         earlierPromise,
-        db
-          .select(electricityCostSql)
-          .from(chargingSessions)
-          .where(and(billed, sessionScope, gte(chargingSessions.startedAt, today.since))),
         queryRevenueTotal({
           companyCurrency: currency,
           occurredSince: today.since,
@@ -1223,8 +1209,8 @@ export function dashboardRoutes(app: FastifyInstance): void {
         }),
       ]);
       const totalRevenue = sumRevenue([earlier.revenue, todayRevenue]);
-      const dayElectricityCostCents = todayCost?.electricityCostCents ?? 0;
-      const totalElectricityCostCents = earlier.electricityCostCents + dayElectricityCostCents;
+      const dayElectricityCostCents = todayRevenue.sessionElectricityCostCents;
+      const totalElectricityCostCents = totalRevenue.sessionElectricityCostCents;
 
       return {
         totalRevenueCents: totalRevenue.grossCents,
@@ -1240,8 +1226,8 @@ export function dashboardRoutes(app: FastifyInstance): void {
         totalTransactions: totalRevenue.itemCount,
         totalElectricityCostCents,
         dayElectricityCostCents,
-        totalProfitCents: profitCents(totalRevenue, totalElectricityCostCents),
-        dayProfitCents: profitCents(todayRevenue, dayElectricityCostCents),
+        totalProfitCents: itemProfitCents(totalRevenue),
+        dayProfitCents: itemProfitCents(todayRevenue),
         totalCostMissingSessionCount: totalRevenue.costMissingCount,
         totalCostMissingRevenueCents: totalRevenue.costMissingGrossCents,
         dayCostMissingSessionCount: todayRevenue.costMissingCount,

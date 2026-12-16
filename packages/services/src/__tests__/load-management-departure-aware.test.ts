@@ -67,7 +67,8 @@ vi.mock('@evtivity/database', () => ({
   ...dbState.tables,
   isOperatorStation: vi.fn(() => 'OPERATOR_STATION'),
   claimAndLogAllocations: vi.fn(() => Promise.resolve(true)),
-  client: {},
+  // Raw queries (the delegated panels of a site): none.
+  client: () => Promise.resolve([]),
   loadManagementFenceHolds: vi.fn(() => Promise.resolve(true)),
 }));
 

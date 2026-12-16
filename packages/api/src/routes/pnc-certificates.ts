@@ -21,6 +21,7 @@ import { getAuditActor } from '../lib/audit-actor.js';
 import { zodSchema } from '../lib/zod-schema.js';
 import { ID_PARAMS } from '../lib/id-validation.js';
 import { getPubSub } from '@evtivity/lib/pubsub-instance';
+import { LC_CERTIFICATE_TYPE } from '@evtivity/lib/local-controller';
 import {
   awaitPubSubReply,
   PNC_COMMANDS_CHANNEL,
@@ -584,6 +585,15 @@ export function pncCertificateRoutes(app: FastifyInstance): void {
       const { userId } = request.user as JwtPayload;
       if (csrRow == null || !(await csrInScope(csrRow.stationId, userId))) {
         await reply.status(404).send({ error: 'Pending CSR not found', code: 'CSR_NOT_FOUND' });
+        return;
+      }
+      // A Local Controller server certificate is signed only on its
+      // controller page, which checks its DNS name, key and validity (plan 8.3).
+      if (csrRow.certificateType === LC_CERTIFICATE_TYPE) {
+        await reply.status(400).send({
+          error: 'Sign a Local Controller certificate on its Local Controller page',
+          code: 'VALIDATION_ERROR',
+        });
         return;
       }
 

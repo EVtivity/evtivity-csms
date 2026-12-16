@@ -7,7 +7,7 @@
  * precondition, OCPP version re-mapped at confirm, schema, via_ai).
  */
 
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import Fastify from 'fastify';
 import type { FastifyInstance } from 'fastify';
 import { currentAuditViaAi } from '@evtivity/database';
@@ -19,6 +19,12 @@ import {
 } from '../services/ai/tools/execute.js';
 import type { ConfirmedToolCall, ConfirmingCaller } from '../services/ai/tools/execute.js';
 import type { CommandStation } from '../lib/command-station.js';
+
+// The Local Controller target check has its own test (ai-local-controller-target.test.ts).
+vi.mock('../services/ai/tools/local-controller-target.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../services/ai/tools/local-controller-target.js')>()),
+  writeTargetsLocalController: vi.fn(async () => false),
+}));
 
 const STOP_21 = '/v1/ocpp/commands/v21/RequestStopTransaction';
 const STOP_16 = '/v1/ocpp/commands/v16/RemoteStopTransaction';
@@ -72,7 +78,7 @@ function call(overrides: Partial<ConfirmedToolCall> = {}): ConfirmedToolCall {
 }
 
 const station = (ocppProtocol: string | null) => () =>
-  Promise.resolve<CommandStation | null>({ id: 'sta_000000000001', ocppProtocol });
+  Promise.resolve<CommandStation | null>({ id: 'sta_000000000001', ocppProtocol, kind: 'station' });
 
 const workerAllowed = (operationId: string, args: Readonly<Record<string, unknown>>) => {
   const action = findAiWorkerAction(operationId);

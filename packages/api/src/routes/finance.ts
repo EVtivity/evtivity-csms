@@ -127,7 +127,9 @@ const sessionRevenueResponse = z
       .describe('Billed sessions plus reservation fee charges of the period'),
     netRevenueCents: cents('Session revenue of the period, tax excluded'),
     taxCents: cents('Tax included in the session revenue of the period'),
-    electricityCostCents: cents('Electricity cost of the sessions started in the period'),
+    electricityCostCents: cents(
+      'Electricity cost of the billed sessions in the revenue, dated with their revenue',
+    ),
     profitCents: cents(
       'Revenue excluding tax minus electricity cost; sessions without a cost and unpaid account sessions left out',
     ),
@@ -416,7 +418,7 @@ export function financeRoutes(app: FastifyInstance): void {
         tags: ['Finance'],
         summary: 'Session revenue of a period',
         operationId: 'getFinanceSessionRevenue',
-        description: `Session revenue of the period (ended sessions and reservation fees, minus refunds, by session start, the invoice payment date of a paid account session, or fee charge, in the system timezone): revenue with and without tax, tax, revenue per session, transactions, the electricity cost of the sessions started in the period and the profit, all totals of the period. Defaults to the last ${String(SESSION_REVENUE_DEFAULT_DAYS)} days up to today. Company currency only, every site. A user restricted to some sites gets 404 NOT_FOUND.`,
+        description: `Session revenue of the period (ended sessions and reservation fees, minus refunds, by session start, the invoice payment date of a paid account session, or fee charge, in the system timezone): revenue with and without tax, tax, revenue per session, transactions, the electricity cost of the same billed sessions (dated with their revenue) and the profit, all totals of the period. Defaults to the last ${String(SESSION_REVENUE_DEFAULT_DAYS)} days up to today. Company currency only, every site. A user restricted to some sites gets 404 NOT_FOUND.`,
         security: [{ bearerAuth: [] }],
         querystring: zodSchema(rangeQuery),
         response: { 200: itemResponse(sessionRevenueResponse), 400: badRange, 404: notFound },

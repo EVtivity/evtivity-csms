@@ -1,0 +1,15 @@
+<p
+  style="color:#4b5563;font-size:16px;line-height:1.6;margin:0 0 16px 0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+>{{#if firstName}}Hallo {{firstName}},{{else}}Hallo,{{/if}}</p>
+<h2
+  style="color:#1a1a1a;margin:0 0 8px 0;font-size:20px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+>Zertifikat des lokalen Controllers läuft ab</h2>
+<p
+  style="color:#4b5563;line-height:1.6;margin:0 0 24px 0;font-size:16px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+>Das Serverzertifikat des lokalen Controllers {{stationId}}{{#if siteName}} ({{siteName}}){{/if}} für {{dnsName}} ist nur noch {{daysLeft}} Tage oder weniger gültig. Es läuft am {{expiresAt}} ab. Der Controller fordert selbst ein neues Zertifikat an, diese Warnung bedeutet also, dass keine Erneuerung eingegangen ist.</p>
+<p
+  style="color:#b91c1c;line-height:1.6;margin:0 0 24px 0;font-size:16px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+>Wenn das Zertifikat abläuft, können sich die Mitgliedsstationen nicht mehr über den Controller verbinden.</p>
+<p
+  style="font-size:14px;color:#6b7280;line-height:1.6;margin:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+>Prüfen Sie, ob der Controller verbunden ist, öffnen Sie dann seine Seite unter Lokale Controller und signieren Sie die offene Zertifikatsanforderung.</p>

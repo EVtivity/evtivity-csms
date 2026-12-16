@@ -1,0 +1,179 @@
+// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// SPDX-License-Identifier: BUSL-1.1
+
+import type postgres from 'postgres';
+import { clearControllerRateUnits, isLocalControllerEnabled } from '@evtivity/database';
+import type { Logger } from '@evtivity/lib';
+import {
+  parseHeldMessages,
+  parseQueuedMessages,
+  parseZoneStatus,
+} from '@evtivity/lib/local-controller';
+import {
+  localControllerFunctionsValue,
+  parseLocalControllerFunctions,
+} from '@evtivity/lib/local-controller-functions';
+import {
+  refreshLocalControllerReport,
+  sendConfiguredFunctions,
+  sendMemberList,
+  type SendCommand,
+} from '@evtivity/services/local-controller-sync';
+
+/**
+ * OCPP server side of Local Controllers (plan 2026-12-12, section 8). A
+ * controller is a charging_stations row of kind 'local_controller'; its own
+ * connection is an OCPP 2.1 connection like a station's.
+ */
+
+/** Whether NotifyReport data names the LocalController component ([P2A] 3.2.39). */
+export function reportsLocalController(reportData: readonly Record<string, unknown>[]): boolean {
+  return reportData.some((entry) => {
+    const component = entry['component'] as { name?: unknown } | undefined;
+    return component?.name === 'LocalController';
+  });
+}
+
+/**
+ * Flags a station row that is not a registered Local Controller and reported
+ * the LocalController component, once. Its next BootNotification is Rejected
+ * (boot-status.ts) and the station page tells the operator. A station whose
+ * flag an operator cleared is never flagged again. True when this call set
+ * the flag.
+ */
+export async function flagUnregisteredLocalController(
+  sql: postgres.Sql,
+  stationUuid: string,
+): Promise<boolean> {
+  // With Local Controllers off, such a station stays an ordinary station.
+  if (!(await isLocalControllerEnabled())) return false;
+  const rows = await sql`
+    UPDATE charging_stations
+    SET local_controller_reported_at = now(), updated_at = now()
+    WHERE id = ${stationUuid} AND kind = 'station' AND local_controller_reported_at IS NULL
+      AND local_controller_flag_cleared_at IS NULL
+    RETURNING id
+  `;
+  if (rows.length === 0) return false;
+  await sql`
+    INSERT INTO connection_logs (station_id, event, metadata)
+    VALUES (${stationUuid}, 'local_controller_unregistered',
+      ${sql.json({ reason: 'Reported a LocalController component without being registered as one' })})
+  `;
+  return true;
+}
+
+/**
+ * After an Accepted BootNotification on a controller's own connection: read
+ * its own variables (URL, ports, functions, the LCCertificate customization),
+ * set its functions when they differ from the configured ones (F69), and
+ * send its member list. Fail-open (P9): a controller that does not answer
+ * keeps its stored list, admits only that list, and gets both again at its
+ * next boot or membership change.
+ */
+export async function syncLocalControllerAfterBoot(
+  sql: postgres.Sql,
+  send: SendCommand,
+  stationUuid: string,
+  stationOcppId: string,
+  logger: Logger,
+): Promise<void> {
+  if (!(await isLocalControllerEnabled())) return;
+  const [row] = await sql`
+    SELECT cs.onboarding_status, lc.configured_functions FROM charging_stations cs
+    JOIN local_controllers lc ON lc.station_id = cs.id
+    WHERE cs.id = ${stationUuid} AND cs.kind = 'local_controller'
+  `;
+  if (row == null || row['onboarding_status'] !== 'accepted') return;
+  const report = await refreshLocalControllerReport(send, stationUuid, stationOcppId, logger);
+  const configured = row['configured_functions'] as string;
+  // Compared as sets: the controller may list them in another order.
+  const reported = localControllerFunctionsValue(
+    parseLocalControllerFunctions(report?.functions ?? null),
+  );
+  if (report != null && reported !== configured) {
+    await sendConfiguredFunctions(send, stationUuid, stationOcppId, configured, logger);
+  }
+  await sendMemberList(send, stationUuid, logger);
+  // A restarted controller may run no zone configuration: the next load management
+  // cycle sends it again (plan 7.6).
+  await sql`
+    UPDATE local_controllers SET zone_config_hash = NULL, updated_at = now()
+    WHERE station_id = ${stationUuid}
+  `;
+  // Its zone budget goes out in A only: a unit stored from an earlier refusal is dropped.
+  await clearControllerRateUnits(sql, stationUuid);
+}
+
+/**
+ * A ZoneStatus report on a controller's own connection (plan 7.6, safety spec
+ * 10.6): stored as the latest status the load management cycle counts the
+ * zone by. A report that does not parse is Rejected and clears the stored
+ * status, so the zone counts at its panel capacity (fail closed).
+ */
+export async function recordZoneStatus(
+  sql: postgres.Sql,
+  stationUuid: string | null,
+  data: unknown,
+  logger: Logger,
+): Promise<'Accepted' | 'Rejected'> {
+  if (stationUuid == null) return 'Rejected';
+  const status = parseZoneStatus(data);
+  const rows = await sql`
+    UPDATE local_controllers lc
+    SET zone_status = ${status == null ? null : sql.json(status)},
+        zone_status_at = ${status == null ? null : sql`now()`}, updated_at = now()
+    FROM charging_stations cs
+    WHERE lc.station_id = ${stationUuid} AND cs.id = lc.station_id
+      AND cs.kind = 'local_controller'
+    RETURNING lc.station_id
+  `;
+  if (rows.length === 0 || status == null) {
+    if (status == null) logger.warn({ localControllerId: stationUuid }, 'Zone status not valid');
+    return 'Rejected';
+  }
+  if (!status.bounded) {
+    logger.warn(
+      { localControllerId: stationUuid, budgetKw: status.budgetKw },
+      'Local controller zone not bounded, counted at its panel capacity',
+    );
+  }
+  return 'Accepted';
+}
+
+/**
+ * A HeldMessages report on a controller's own connection (controller E13):
+ * the TransactionEvents it keeps after repeated CSMS refusals, per member.
+ * Stored as the latest snapshot (the report's own shape) for the controller page. Accepted only from a
+ * registered controller while Local Controllers are on; a report that is not
+ * valid is Rejected and changes nothing.
+ */
+export async function recordHeldMessages(
+  sql: postgres.Sql,
+  stationUuid: string | null,
+  data: unknown,
+  logger: Logger,
+): Promise<'Accepted' | 'Rejected'> {
+  if (stationUuid == null || !(await isLocalControllerEnabled())) return 'Rejected';
+  const held = parseHeldMessages(data);
+  const queued = parseQueuedMessages(data);
+  if (held == null || queued == null) return 'Rejected';
+  const rows = await sql`
+    UPDATE local_controllers lc
+    SET held_messages = ${sql.json({ schemaVersion: 1, held, queued })},
+        held_messages_at = now(), updated_at = now()
+    FROM charging_stations cs
+    WHERE lc.station_id = ${stationUuid} AND cs.id = lc.station_id
+      AND cs.kind = 'local_controller'
+    RETURNING lc.station_id
+  `;
+  if (rows.length === 0) return 'Rejected';
+  const total = held.reduce((sum, entry) => sum + entry.count, 0);
+  if (total > 0) {
+    logger.warn(
+      { localControllerId: stationUuid, held: total, members: held.length },
+      'Local controller holds TransactionEvents the CSMS refused; retry them from the controller page',
+    );
+  }
+  return 'Accepted';
+}

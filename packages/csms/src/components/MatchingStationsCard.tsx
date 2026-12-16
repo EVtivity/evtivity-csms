@@ -12,6 +12,7 @@ import { SortableTableHead } from '@/components/ui/sortable-table-head';
 import type { ListSortOrder } from '@/hooks/use-list-sort';
 import { api } from '@/lib/api';
 import { StationOnlineBadge } from '@/components/StationOnlineBadge';
+import { useListPage } from '@/hooks/use-list-page';
 
 interface MatchingStation {
   id: string;
@@ -60,7 +61,7 @@ export function MatchingStationsCard({
   title,
 }: MatchingStationsCardProps): React.JSX.Element {
   const { t } = useTranslation();
-  const [page, setPage] = useState(1);
+  const { page, setPage, pageSize: limit, pageCount } = useListPage();
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   // The card sits on detail pages next to other sorted lists, so its sort is its own
   // state, not the page URL: ascending, then descending, then the default order.
@@ -76,7 +77,6 @@ export function MatchingStationsCard({
       });
     },
   };
-  const limit = 10;
 
   const {
     data: matchingStations,
@@ -84,7 +84,7 @@ export function MatchingStationsCard({
     isError,
     refetch,
   } = useQuery({
-    queryKey: [...queryKey, page, statusFilter, cardSort],
+    queryKey: [...queryKey, page, limit, statusFilter, cardSort],
     queryFn: () => {
       const params = new URLSearchParams({ page: String(page), limit: String(limit) });
       if (statusFilter !== 'all') params.set('status', statusFilter);
@@ -99,7 +99,7 @@ export function MatchingStationsCard({
   });
 
   const total = matchingStations?.total ?? 0;
-  const totalPages = Math.ceil(total / limit);
+  const totalPages = pageCount(total);
 
   function changeFilter(next: StatusFilter): void {
     setStatusFilter(next);

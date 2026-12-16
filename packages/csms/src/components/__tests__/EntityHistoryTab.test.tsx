@@ -41,7 +41,7 @@ describe('EntityHistoryTab', () => {
   it('lists every row of one entity type', async () => {
     renderTab(<EntityHistoryTab entityType="report_schedule" entityId={null} />);
     await waitFor(() => {
-      expect(h.get).toHaveBeenCalledWith('/v1/audit?entityType=report_schedule&page=1&limit=20');
+      expect(h.get).toHaveBeenCalledWith('/v1/audit?entityType=report_schedule&page=1&limit=10');
     });
   });
 
@@ -55,7 +55,7 @@ describe('EntityHistoryTab', () => {
     );
     await waitFor(() => {
       expect(h.get).toHaveBeenCalledWith(
-        '/v1/audit?entityTypes=setting,station_message_template&page=1&limit=20',
+        '/v1/audit?entityTypes=setting,station_message_template&page=1&limit=10',
       );
     });
   });
@@ -63,7 +63,7 @@ describe('EntityHistoryTab', () => {
   it('lists one entity through the per-entity route', async () => {
     renderTab(<EntityHistoryTab entityType="session" entityId="ses_1" />);
     await waitFor(() => {
-      expect(h.get).toHaveBeenCalledWith('/v1/audit/session/ses_1?page=1&limit=20');
+      expect(h.get).toHaveBeenCalledWith('/v1/audit/session/ses_1?page=1&limit=10');
     });
   });
 
@@ -74,14 +74,14 @@ describe('EntityHistoryTab', () => {
     );
     await waitFor(() => {
       expect(h.get).toHaveBeenCalledWith(
-        '/v1/audit/session/ses_1?page=1&limit=20&sort=action&order=desc',
+        '/v1/audit/session/ses_1?page=1&limit=10&sort=action&order=desc',
       );
     });
     cleanup();
     h.get.mockClear();
     renderTab(<EntityHistoryTab entityType="session" entityId="ses_1" />, '/?sort=notes');
     await waitFor(() => {
-      expect(h.get).toHaveBeenCalledWith('/v1/audit/session/ses_1?page=1&limit=20');
+      expect(h.get).toHaveBeenCalledWith('/v1/audit/session/ses_1?page=1&limit=10');
     });
   });
 });

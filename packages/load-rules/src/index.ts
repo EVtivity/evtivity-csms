@@ -317,6 +317,14 @@ export {
   buildLoadManagementProfile,
 } from './load-management-profiles.js';
 export type { StationRate } from './load-management-profiles.js';
+export { allocateZone, stationRates, zoneStations } from './load-management-allocate.js';
+export type {
+  PreconditioningWindow,
+  ZoneAllocation,
+  ZoneAllocationInput,
+  ZonePlanInput,
+  ZonePlanner,
+} from './load-management-allocate.js';
 export {
   RATE_UNIT_VARIABLES,
   MAX_EXTERNAL_CONSTRAINTS_ID_VARIABLE,

@@ -3,6 +3,7 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes } from 'react-router';
 
 vi.mock('@/lib/auth', async () => {
@@ -45,17 +46,19 @@ const LINES: BilledSessionLine[] = [
 
 function renderCard(lines: BilledSessionLine[] = LINES): void {
   render(
-    <MemoryRouter initialEntries={['/invoices/inv_1']}>
-      <Routes>
-        <Route
-          path="/invoices/:id"
-          element={
-            <BilledSessionsCard invoiceId="inv_1" lines={lines} currency="EUR" timezone="UTC" />
-          }
-        />
-        <Route path="/sessions/:id" element={<div>session page</div>} />
-      </Routes>
-    </MemoryRouter>,
+    <QueryClientProvider client={new QueryClient()}>
+      <MemoryRouter initialEntries={['/invoices/inv_1']}>
+        <Routes>
+          <Route
+            path="/invoices/:id"
+            element={
+              <BilledSessionsCard invoiceId="inv_1" lines={lines} currency="EUR" timezone="UTC" />
+            }
+          />
+          <Route path="/sessions/:id" element={<div>session page</div>} />
+        </Routes>
+      </MemoryRouter>
+    </QueryClientProvider>,
   );
 }
 

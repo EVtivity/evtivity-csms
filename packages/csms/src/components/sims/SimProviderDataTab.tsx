@@ -6,12 +6,11 @@ import { useTranslation } from 'react-i18next';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { ResetButton } from '@/components/reset-button';
 import { Button } from '@/components/ui/button';
-import { TabPanel } from '@/components/ui/tab-panel';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { useToast } from '@/components/ui/toast';
 import { DisabledWithReason } from '@/components/ui/disabled-with-reason';
-import { SimProviderStatusCard } from '@/components/sim/SimProviderStatusCard';
-import { SimRefreshCard } from '@/components/sim/SimRefreshCard';
+import { SimConnectivityCard } from '@/components/sim/SimConnectivityCard';
+import { SimProviderStatus } from '@/components/sim/SimProviderStatus';
 import { SimTimelineCard } from '@/components/sim/SimTimelineCard';
 import { resetSuccessKey, simErrorMessage, simKey } from '@/components/sim/sim-connectivity';
 import type { SimRefreshController } from '@/components/sim/use-sim-refresh';
@@ -26,9 +25,9 @@ interface SimProviderDataTabProps {
 }
 
 /**
- * Everything the SIM provider reports, in one place: the Refresh of the
- * provider data (period select and Custom Range), the provider status with
- * Reset Network, then the stored sessions and alerts with the coverage strip
+ * Everything the SIM provider reports, in one place: one card with the Refresh
+ * of the provider data (period select and Custom Range) on top and the provider
+ * status with Reset Network below, then the stored sessions and alerts with the coverage strip
  * (`GET /v1/sims/:id/timeline`, the shared timeline card of the station tab),
  * whose Fetch rows fill the days not fetched yet.
  */
@@ -41,12 +40,6 @@ export function SimProviderDataTab({
   const inactiveReason = sim.status === 'inactive' ? t('sims.detail.inactiveReason') : null;
   return (
     <div className="space-y-6">
-      <SimRefreshCard
-        controller={controller}
-        title={t('sims.detail.refreshTitle')}
-        hint={t('sims.detail.refreshHint')}
-        disabledReason={inactiveReason}
-      />
       <SimProviderCard sim={sim} controller={controller} timezone={timezone} />
       <SimTimelineCard
         controller={controller}
@@ -59,6 +52,7 @@ export function SimProviderDataTab({
   );
 }
 
+/** The one Provider Data card: the Refresh on top, the provider status or its empty state below. */
 function SimProviderCard({
   sim,
   controller,
@@ -70,6 +64,10 @@ function SimProviderCard({
   const canWrite = useHasPermission('sims:write');
   const [resetOpen, setResetOpen] = useState(false);
   const inactive = sim.status === 'inactive';
+  const refresh = {
+    hint: t('sims.detail.refreshHint'),
+    disabledReason: inactive ? t('sims.detail.inactiveReason') : null,
+  };
 
   const reset = useMutation({
     mutationFn: () => api.post(`/v1/sims/${sim.id}/network-reset`, {}),
@@ -86,7 +84,12 @@ function SimProviderCard({
   if (sim.provider == null) {
     const notFound = sim.lookupMissReason === 'not_found';
     return (
-      <TabPanel title={t('stations.sim.fromProviderTitle')}>
+      <SimConnectivityCard
+        title={t('sims.detail.tabs.providerData')}
+        controller={controller}
+        refresh={refresh}
+        timezone={timezone}
+      >
         <div className="space-y-3 text-center" data-testid="sim-no-provider">
           <p className="text-sm text-muted-foreground">
             {notFound ? t('sims.detail.providerNotFound') : t('sims.detail.noProvider')}
@@ -103,7 +106,7 @@ function SimProviderCard({
             </Button>
           )}
         </div>
-      </TabPanel>
+      </SimConnectivityCard>
     );
   }
 
@@ -120,17 +123,12 @@ function SimProviderCard({
   );
 
   return (
-    <SimProviderStatusCard
-      provider={sim.provider}
-      capabilities={sim.capabilities}
-      status={sim.lastStatus}
+    <SimConnectivityCard
+      title={t('sims.detail.tabs.providerData')}
+      controller={controller}
+      refresh={refresh}
       statusFetchedAt={sim.statusFetchedAt}
-      network={sim.network}
-      recentAlerts={sim.recentAlerts}
-      showRecentAlerts
       timezone={timezone}
-      stateLabel={t('sims.detail.providerStatus')}
-      noRecentAlertsLabel={t('sims.detail.noRecentAlerts')}
       actions={
         canReset ? (
           inactive ? (
@@ -146,6 +144,17 @@ function SimProviderCard({
         ) : null
       }
     >
+      <SimProviderStatus
+        provider={sim.provider}
+        capabilities={sim.capabilities}
+        status={sim.lastStatus}
+        network={sim.network}
+        recentAlerts={sim.recentAlerts}
+        showRecentAlerts
+        timezone={timezone}
+        stateLabel={t('sims.detail.providerStatus')}
+        noRecentAlertsLabel={t('sims.detail.noRecentAlerts')}
+      />
       <ConfirmDialog
         open={resetOpen}
         onOpenChange={setResetOpen}
@@ -158,6 +167,6 @@ function SimProviderCard({
           return false;
         }}
       />
-    </SimProviderStatusCard>
+    </SimConnectivityCard>
   );
 }

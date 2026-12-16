@@ -109,7 +109,7 @@ describe('template station conditions', () => {
   it('leave conformance test stations out', () => {
     const config = dialect.sqlToQuery(templateProtocolCondition('2.1'));
     expect(config.sql).toContain('"is_conformance"');
-    expect(config.params).toEqual(['ocpp2.0.1', 'ocpp2.1', false]);
+    expect(config.params).toEqual(['ocpp2.0.1', 'ocpp2.1', false, 'station']);
 
     const profile = dialect.sqlToQuery(
       chargingProfileTemplateCondition({
@@ -120,6 +120,6 @@ describe('template station conditions', () => {
       }),
     );
     expect(profile.sql).toContain('"is_conformance"');
-    expect(profile.params).toEqual(['ocpp2.1', false]);
+    expect(profile.params).toEqual(['ocpp2.1', false, 'station']);
   });
 });

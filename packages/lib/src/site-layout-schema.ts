@@ -96,7 +96,7 @@ export const layoutEnergyAssetSchema = z
   })
   .strict()
   .refine((a) => (a.x == null) === (a.z == null), {
-    message: 'x and z go together',
+    error: 'x and z go together',
     path: ['z'],
   })
   .describe(
@@ -209,7 +209,7 @@ export const siteLayoutSettingsSchema = z
       .array(layoutTransformerSchema)
       .max(L.transformers.max)
       .refine((list) => new Set(list.map((t) => t.id)).size === list.length, {
-        message: 'Transformer ids must be unique',
+        error: 'Transformer ids must be unique',
       })
       .describe(
         `Parking lot, depot and custom site: positions of the site's transformers by id (up to ${String(L.transformers.max)}). Every id names a transformer of the site (else 400 VALIDATION_ERROR); a transformer without a position stands at its default place`,
@@ -218,7 +218,7 @@ export const siteLayoutSettingsSchema = z
       .array(layoutEnergyAssetSchema)
       .max(L.energyAssets.max)
       .refine((list) => new Set(list.map((a) => a.id)).size === list.length, {
-        message: 'Energy asset ids must be unique',
+        error: 'Energy asset ids must be unique',
       })
       .optional()
       .describe(
@@ -227,15 +227,15 @@ export const siteLayoutSettingsSchema = z
   })
   .strict()
   .refine((s) => s.chargersLeft !== 0 || s.chargersRight !== 0, {
-    message: 'A curbside site needs at least one charger on one side',
+    error: 'A curbside site needs at least one charger on one side',
     path: ['chargersRight'],
   })
   .refine((s) => s.chargerPlacement == null || (s.siteType ?? 'parking_lot') === 'parking_lot', {
-    message: 'Charger placement is a parking lot setting',
+    error: 'Charger placement is a parking lot setting',
     path: ['chargerPlacement'],
   })
   .refine((s) => s.busBays !== 0 || s.truckLanes !== 0, {
-    message: 'A depot needs at least one bus bay or truck lane',
+    error: 'A depot needs at least one bus bay or truck lane',
     path: ['truckLanes'],
   })
   .describe(

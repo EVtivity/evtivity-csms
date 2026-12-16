@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { ListPageHeader } from '@/components/ui/list-page-header';
-import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { useListSort } from '@/hooks/use-list-sort';
@@ -25,6 +24,7 @@ import { formatDateTime } from '@/lib/timezone';
 import { useUserTimezone } from '@/lib/timezone';
 import { LoadingLogo } from '@/components/loading-logo';
 import { EmptyState } from '@/components/ui/content-state';
+import { useListPage } from '@/hooks/use-list-page';
 
 /** The sort keys of `GET /v1/smart-charging/templates` (the API list sort definition in `lib/sorts/`). */
 const SMART_CHARGING_TEMPLATE_SORT_KEYS = [
@@ -55,7 +55,7 @@ export function SmartChargingTemplates({
   const { t } = useTranslation();
   const navigate = useNavigate();
   const timezone = useUserTimezone();
-  const [page, setPage] = useState(1);
+  const { page, setPage, pageSize: limit, pageCount } = useListPage();
   const listSort = useListSort(SMART_CHARGING_TEMPLATE_SORT_KEYS);
   // A new sort starts again at page 1.
   const sort = {
@@ -66,17 +66,16 @@ export function SmartChargingTemplates({
     },
   };
   const sortQuery = new URLSearchParams(listSort.params).toString();
-  const limit = 25;
 
   const { data, isLoading } = useQuery({
-    queryKey: ['smart-charging-templates', page, listSort.params],
+    queryKey: ['smart-charging-templates', page, limit, listSort.params],
     queryFn: () =>
       api.get<{ data: SmartChargingTemplate[]; total: number }>(
         `/v1/smart-charging/templates?page=${String(page)}&limit=${String(limit)}${sortQuery ? `&${sortQuery}` : ''}`,
       ),
   });
 
-  const totalPages = data != null ? Math.ceil(data.total / limit) : 1;
+  const totalPages = pageCount(data?.total ?? 0);
 
   const createBtn = (
     <CreateButton

@@ -7,6 +7,11 @@ import { chargingNeedsProfileId } from '@evtivity/load-rules/charging-profile-id
 // Rows the next `db.select(...)` chain resolves to, in order.
 const selectRows = vi.hoisted(() => ({ queue: [] as unknown[][], executed: [] as unknown[][] }));
 
+// No station here is a member of a Local Controller zone (controller-zone-member.test.ts covers it).
+vi.mock('../lib/controller-zone-member.js', () => ({
+  isControllerZoneMemberIdentity: vi.fn(() => Promise.resolve(false)),
+  controllerZoneMessage: () => 'controller zone',
+}));
 vi.mock('@evtivity/database', () => {
   const select = () => {
     const chain: Record<string, unknown> = {};

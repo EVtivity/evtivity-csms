@@ -16,6 +16,7 @@ import {
 import { useListSort, type ListSort } from '@/hooks/use-list-sort';
 import { ListFilterBar } from '@/components/FilterBar';
 import { api } from '@/lib/api';
+import { useListPage } from '@/hooks/use-list-page';
 
 export interface StationSessionsTabProps {
   stationId: string;
@@ -27,7 +28,12 @@ export function StationSessionsTab({
   timezone,
 }: StationSessionsTabProps): React.JSX.Element {
   const { t } = useTranslation();
-  const [sessionsPage, setSessionsPage] = useState(1);
+  const {
+    page: sessionsPage,
+    setPage: setSessionsPage,
+    pageSize: sessionsLimit,
+    pageCount,
+  } = useListPage();
   const [sessionsStatus, setSessionsStatus] = useState('');
   const listSort = useListSort<SessionSortKey>(SESSION_SORT_KEYS);
   // A new sort starts again at page 1.
@@ -39,7 +45,6 @@ export function StationSessionsTab({
     },
   };
 
-  const sessionsLimit = 10;
   const sessionsQueryParams = new URLSearchParams({
     page: String(sessionsPage),
     limit: String(sessionsLimit),
@@ -52,14 +57,22 @@ export function StationSessionsTab({
     isError,
     refetch,
   } = useQuery({
-    queryKey: ['stations', stationId, 'sessions', sessionsPage, sessionsStatus, listSort.params],
+    queryKey: [
+      'stations',
+      stationId,
+      'sessions',
+      sessionsPage,
+      sessionsLimit,
+      sessionsStatus,
+      listSort.params,
+    ],
     queryFn: () =>
       api.get<{ data: Session[]; total: number }>(
         `/v1/stations/${stationId}/sessions?${sessionsQueryParams.toString()}`,
       ),
   });
   const sessionsData = sessionsResponse?.data;
-  const sessionsTotalPages = Math.max(1, Math.ceil((sessionsResponse?.total ?? 0) / sessionsLimit));
+  const sessionsTotalPages = pageCount(sessionsResponse?.total ?? 0);
 
   return (
     <TabPanel

@@ -27,6 +27,13 @@
 // unlinks its panels first; a panel delete takes the step-down units it feeds
 // with it (foreign key cascade, listed in the audit row).
 //
+// Station circuit assignment (`charging_stations.circuit_id`): the writer
+// assigns and unassigns stations (`assignStationCircuit`) and refuses every
+// change that breaks a Local Controller delegation: a station that is not a
+// member under a delegated panel, or a member outside its controller's
+// delegated panel, also by a circuit or panel delete
+// (`local-controller-placement.ts`, 409 LOCAL_CONTROLLER_CIRCUIT_INVALID).
+//
 // Station Unit budgets (`station_unit_load_budgets`): a budget goes on a unit
 // of a station of the site whose EVSEs are all AC or all DC, of that kind; an
 // AC budget without phases takes the conductor phases of the station circuit.
@@ -47,7 +54,8 @@ import {
   isCircuitVoltageAllowed,
   ValidationError,
 } from '@evtivity/lib';
-import { db } from '../config.js';
+import type postgres from 'postgres';
+import { client, db } from '../config.js';
 import {
   panels,
   circuits,
@@ -57,6 +65,10 @@ import {
 import { chargingStations, sites } from '../schema/assets.js';
 import { siteAuditLog } from '../schema/audit.js';
 import { writeAudit, type AuditActor } from './audit.js';
+import {
+  assertStationPlacement,
+  assertTreeDeleteKeepsDelegation,
+} from './local-controller-placement.js';
 
 export type PanelRow = typeof panels.$inferSelect;
 
@@ -520,29 +532,47 @@ export async function deletePanel(
   ctx: LoadTreeWriteContext,
 ): Promise<void> {
   const { siteId, panel } = input;
-  const panelCircuits = await db
-    .select({ id: circuits.id })
-    .from(circuits)
-    .where(eq(circuits.panelId, panel.id));
-  const stepDowns = await db
-    .select({ id: transformers.id })
-    .from(transformers)
-    .where(eq(transformers.fedFromPanelId, panel.id));
-
-  for (const circuit of panelCircuits) {
-    await db
-      .update(chargingStations)
-      .set({ circuitId: null, updatedAt: new Date() })
-      .where(and(eq(chargingStations.circuitId, circuit.id), eq(chargingStations.siteId, siteId)));
-  }
-
-  await db.delete(panels).where(eq(panels.id, panel.id));
+  // Under the site row lock the delegation save takes: the panels below this
+  // one lose their parent, so the check covers the whole subtree.
+  const removed = await client.begin(async (tx) => {
+    await tx`SELECT id FROM sites WHERE id = ${siteId} FOR UPDATE`;
+    const subtree = await tx<{ id: string }[]>`
+      WITH RECURSIVE down AS (
+        SELECT id FROM panels WHERE id = ${panel.id}
+        UNION ALL
+        SELECT p.id FROM panels p JOIN down ON p.parent_panel_id = down.id
+      ) CYCLE id SET is_cycle USING path
+      SELECT DISTINCT id FROM down
+    `;
+    const subtreeIds = subtree.map((r) => r.id);
+    const subtreeCircuits = await tx<{ id: string; panel_id: string }[]>`
+      SELECT id, panel_id FROM circuits WHERE panel_id = ANY(${subtreeIds})
+    `;
+    await assertTreeDeleteKeepsDelegation(
+      siteId,
+      subtreeCircuits.map((c) => c.id),
+      subtreeIds,
+      tx,
+    );
+    const ownCircuitIds = subtreeCircuits.filter((c) => c.panel_id === panel.id).map((c) => c.id);
+    const stepDowns = await tx<{ id: string }[]>`
+      SELECT id FROM transformers WHERE fed_from_panel_id = ${panel.id}
+    `;
+    if (ownCircuitIds.length > 0) {
+      await tx`
+        UPDATE charging_stations SET circuit_id = NULL, updated_at = now()
+        WHERE circuit_id = ANY(${ownCircuitIds}) AND site_id = ${siteId}
+      `;
+    }
+    await tx`DELETE FROM panels WHERE id = ${panel.id}`;
+    return { circuitIds: ownCircuitIds, stepDownIds: stepDowns.map((t) => t.id) };
+  });
 
   await writeTreeAudit(siteId, ctx, {
     before: {
       panel,
-      circuitIds: panelCircuits.map((c) => c.id),
-      stepDownTransformerIds: stepDowns.map((t) => t.id),
+      circuitIds: removed.circuitIds,
+      stepDownTransformerIds: removed.stepDownIds,
     },
     after: null,
     notes: `panel deleted: ${panel.name}`,
@@ -650,12 +680,16 @@ export async function deleteCircuit(
   ctx: LoadTreeWriteContext,
 ): Promise<void> {
   const { siteId, circuit } = input;
-  await db
-    .update(chargingStations)
-    .set({ circuitId: null, updatedAt: new Date() })
-    .where(and(eq(chargingStations.circuitId, circuit.id), eq(chargingStations.siteId, siteId)));
-
-  await db.delete(circuits).where(eq(circuits.id, circuit.id));
+  // Under the site row lock the delegation save takes.
+  await client.begin(async (tx) => {
+    await tx`SELECT id FROM sites WHERE id = ${siteId} FOR UPDATE`;
+    await assertTreeDeleteKeepsDelegation(siteId, [circuit.id], [], tx);
+    await tx`
+      UPDATE charging_stations SET circuit_id = NULL, updated_at = now()
+      WHERE circuit_id = ${circuit.id} AND site_id = ${siteId}
+    `;
+    await tx`DELETE FROM circuits WHERE id = ${circuit.id}`;
+  });
 
   await writeTreeAudit(siteId, ctx, {
     before: { circuit },
@@ -883,4 +917,74 @@ export async function deleteTransformer(
     after: null,
     notes: `transformer deleted: ${transformer.name}`,
   });
+}
+
+/** The shared postgres.js client or a transaction of it. */
+type RawSql = postgres.Sql | postgres.TransactionSql;
+
+/**
+ * Assigns a station of the site to a circuit, or unassigns it (`circuitId`
+ * null). Under the site row lock the delegation save takes, it refuses a
+ * station that is not a member under a panel delegated to a Local Controller,
+ * and a member outside its controller's delegated panel (409
+ * LOCAL_CONTROLLER_CIRCUIT_INVALID). Returns the circuit before and after, or
+ * null when the station is not at the site. The caller writes the station
+ * audit row.
+ */
+export async function assignStationCircuit(input: {
+  siteId: string;
+  stationDbId: string;
+  circuitId: string | null;
+}): Promise<{
+  id: string;
+  stationId: string;
+  before: string | null;
+  after: string | null;
+} | null> {
+  const { siteId, stationDbId, circuitId } = input;
+  return client.begin(async (tx) => {
+    await tx`SELECT id FROM sites WHERE id = ${siteId} FOR UPDATE`;
+    const [current] = await tx<{ circuit_id: string | null }[]>`
+      SELECT circuit_id FROM charging_stations
+      WHERE id = ${stationDbId} AND site_id = ${siteId}
+      FOR UPDATE
+    `;
+    if (current == null) return null;
+    await assertStationPlacement(tx, stationDbId, circuitId);
+    const [row] = await tx<{ id: string; station_id: string; circuit_id: string | null }[]>`
+      UPDATE charging_stations SET circuit_id = ${circuitId}, updated_at = now()
+      WHERE id = ${stationDbId} AND site_id = ${siteId}
+      RETURNING id, station_id, circuit_id
+    `;
+    if (row == null) return null;
+    return {
+      id: row.id,
+      stationId: row.station_id,
+      before: current.circuit_id,
+      after: row.circuit_id,
+    };
+  });
+}
+
+/**
+ * Delegates one panel subtree to a Local Controller, or ends its delegation (`panelId` null):
+ * at most one panel per controller. The caller (local-controller.service.ts) checks the rules
+ * under the site row lock in the same transaction and writes the audit row.
+ */
+export async function setPanelLocalController(
+  tx: RawSql,
+  localControllerId: string,
+  panelId: string | null,
+): Promise<void> {
+  await tx`
+    UPDATE panels SET local_controller_id = NULL, updated_at = now()
+    WHERE local_controller_id = ${localControllerId}
+      AND (${panelId}::text IS NULL OR id <> ${panelId}::text)
+  `;
+  if (panelId != null) {
+    await tx`
+      UPDATE panels SET local_controller_id = ${localControllerId}, updated_at = now()
+      WHERE id = ${panelId}
+    `;
+  }
 }

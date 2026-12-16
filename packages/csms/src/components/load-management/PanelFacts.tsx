@@ -24,6 +24,13 @@ export function PanelFacts({ node }: { node: DetailNode }): React.JSX.Element {
         <FactPair label={t('loadManagement.voltage')}>{node.voltageV}V</FactPair>
         <FactPair label={t('loadManagement.phases')}>{node.phases}</FactPair>
       </div>
+      {node.localController != null && (
+        <FactRow label={t('loadManagement.localControllerZone')}>
+          <Badge variant="secondary">
+            {t('loadManagement.managedByLocalController', { name: node.localController })}
+          </Badge>
+        </FactRow>
+      )}
       <FactRow label={t('loadManagement.capacity')} tip={capacityTip}>
         <span className="tabular-nums">{`${formatNumber(node.maxContinuousKw, 1)} kW`}</span>
         {node.totalConnectedKw > node.maxContinuousKw && (

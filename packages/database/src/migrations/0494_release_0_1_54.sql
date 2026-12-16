@@ -533,6 +533,120 @@ FROM (VALUES
 WHERE t."state" = d."state" AND t."language" = d."language" AND t."body" = d.old_body;
 -- end of station display templates without the station ID block
 --> statement-breakpoint
+-- v0.1.54 station display templates on fewer lines (owner decision 2026-12-15): related
+-- text of the default bodies stays on one line ("Contact support {{supportPhone}}"), in every
+-- language. Runs after the station ID block above, so a v0.1.53 Occupied default reaches the
+-- new body through both. Only a row whose body still equals the previous default exactly is
+-- rewritten; an edited template is kept, and a rerun matches nothing.
+UPDATE "station_message_templates" t
+SET "body" = d.new_body, "updated_at" = now()
+FROM (VALUES
+  ('occupied', 'en',
+    E'{{brandLine}}\nTap card or open app\nto start charging',
+    E'{{brandLine}}\nTap card or open app to start charging'),
+  ('reserved', 'en',
+    E'{{brandLine}}\nReserved\n{{#if driverFirstName}}for {{driverFirstName}}{{/if}}\nuntil {{reservationExpiresAt}}',
+    E'{{brandLine}}\nReserved{{#if driverFirstName}} for {{driverFirstName}}{{/if}} until {{reservationExpiresAt}}'),
+  ('faulted', 'en',
+    E'{{brandLine}}\nStation fault\nContact support\n{{supportPhone}}',
+    E'{{brandLine}}\nStation fault\nContact support {{supportPhone}}'),
+  ('payment_required', 'en',
+    E'Add a payment method\nin the app to start charging.\n{{companyName}}',
+    E'Add a payment method in the app to start charging.\n{{companyName}}'),
+  ('guest_unauthorized', 'en',
+    E'Guest payment not authorized.\nScan the QR code\nto restart checkout.',
+    E'Guest payment not authorized.\nScan the QR code to restart checkout.'),
+  ('unauthorized', 'en',
+    E'Tap your RFID card\nor scan the QR code\nto authorize charging.',
+    E'Tap your RFID card or scan the QR code to authorize charging.'),
+  ('card_charge_scope', 'en',
+    E'Card not allowed\nat this station.\n{{#if supportPhone}}Support: {{supportPhone}}{{/if}}',
+    E'Card not allowed at this station.\n{{#if supportPhone}}Support: {{supportPhone}}{{/if}}'),
+  ('terminal_card', 'en',
+    E'Pay by card\nPresent your card\non the payment reader\nHold: {{terminalAmount}}',
+    E'Pay by card\nPresent your card on the payment reader\nHold: {{terminalAmount}}'),
+  ('occupied', 'de',
+    E'{{brandLine}}\nKarte vorhalten oder\nApp öffnen zum Laden',
+    E'{{brandLine}}\nKarte vorhalten oder App öffnen zum Laden'),
+  ('reserved', 'de',
+    E'{{brandLine}}\nReserviert\n{{#if driverFirstName}}für {{driverFirstName}}{{/if}}\nbis {{reservationExpiresAt}}',
+    E'{{brandLine}}\nReserviert{{#if driverFirstName}} für {{driverFirstName}}{{/if}} bis {{reservationExpiresAt}}'),
+  ('faulted', 'de',
+    E'{{brandLine}}\nStörung\nSupport kontaktieren\n{{supportPhone}}',
+    E'{{brandLine}}\nStörung\nSupport kontaktieren {{supportPhone}}'),
+  ('payment_required', 'de',
+    E'Zahlungsmittel in der App\nhinzufügen, um zu laden.\n{{companyName}}',
+    E'Zahlungsmittel in der App hinzufügen, um zu laden.\n{{companyName}}'),
+  ('guest_unauthorized', 'de',
+    E'Gastzahlung nicht autorisiert.\nQR-Code scannen,\num neu zu starten.',
+    E'Gastzahlung nicht autorisiert.\nQR-Code scannen, um neu zu starten.'),
+  ('unauthorized', 'de',
+    E'RFID-Karte vorhalten\noder QR-Code scannen,\num das Laden freizugeben.',
+    E'RFID-Karte vorhalten oder QR-Code scannen, um das Laden freizugeben.'),
+  ('card_charge_scope', 'de',
+    E'Karte an dieser Station\nnicht zugelassen.\n{{#if supportPhone}}Support: {{supportPhone}}{{/if}}',
+    E'Karte an dieser Station nicht zugelassen.\n{{#if supportPhone}}Support: {{supportPhone}}{{/if}}'),
+  ('occupied', 'es',
+    E'{{brandLine}}\nAcerque su tarjeta o\nabra la app para cargar',
+    E'{{brandLine}}\nAcerque su tarjeta o abra la app para cargar'),
+  ('reserved', 'es',
+    E'{{brandLine}}\nReservado\n{{#if driverFirstName}}para {{driverFirstName}}{{/if}}\nhasta {{reservationExpiresAt}}',
+    E'{{brandLine}}\nReservado{{#if driverFirstName}} para {{driverFirstName}}{{/if}} hasta {{reservationExpiresAt}}'),
+  ('faulted', 'es',
+    E'{{brandLine}}\nFallo en la estación\nContacte con soporte\n{{supportPhone}}',
+    E'{{brandLine}}\nFallo en la estación\nContacte con soporte {{supportPhone}}'),
+  ('payment_required', 'es',
+    E'Añada un método de pago\nen la app para cargar.\n{{companyName}}',
+    E'Añada un método de pago en la app para cargar.\n{{companyName}}'),
+  ('guest_unauthorized', 'es',
+    E'Pago de invitado no autorizado.\nEscanee el código QR\npara reiniciar el pago.',
+    E'Pago de invitado no autorizado.\nEscanee el código QR para reiniciar el pago.'),
+  ('unauthorized', 'es',
+    E'Acerque su tarjeta RFID\no escanee el código QR\npara autorizar la carga.',
+    E'Acerque su tarjeta RFID o escanee el código QR para autorizar la carga.'),
+  ('card_charge_scope', 'es',
+    E'Tarjeta no permitida\nen esta estación.\n{{#if supportPhone}}Soporte: {{supportPhone}}{{/if}}',
+    E'Tarjeta no permitida en esta estación.\n{{#if supportPhone}}Soporte: {{supportPhone}}{{/if}}'),
+  ('occupied', 'zh',
+    E'{{brandLine}}\n请刷卡或打开应用\n开始充电',
+    E'{{brandLine}}\n请刷卡或打开应用开始充电'),
+  ('reserved', 'zh',
+    E'{{brandLine}}\n已预约\n{{#if driverFirstName}}预约人：{{driverFirstName}}{{/if}}\n保留至 {{reservationExpiresAt}}',
+    E'{{brandLine}}\n已预约{{#if driverFirstName}}（预约人：{{driverFirstName}}）{{/if}}，保留至 {{reservationExpiresAt}}'),
+  ('faulted', 'zh',
+    E'{{brandLine}}\n充电桩故障\n请联系客服\n{{supportPhone}}',
+    E'{{brandLine}}\n充电桩故障\n请联系客服 {{supportPhone}}'),
+  ('payment_required', 'zh',
+    E'请在应用中添加\n支付方式后充电。\n{{companyName}}',
+    E'请在应用中添加支付方式后充电。\n{{companyName}}'),
+  ('guest_unauthorized', 'zh',
+    E'访客支付未获授权。\n请扫描二维码\n重新结账。',
+    E'访客支付未获授权。\n请扫描二维码重新结账。'),
+  ('unauthorized', 'zh',
+    E'请刷 RFID 卡\n或扫描二维码\n授权充电。',
+    E'请刷 RFID 卡或扫描二维码授权充电。'),
+  ('occupied', 'zh-TW',
+    E'{{brandLine}}\n請感應卡片或開啟 App\n開始充電',
+    E'{{brandLine}}\n請感應卡片或開啟 App 開始充電'),
+  ('reserved', 'zh-TW',
+    E'{{brandLine}}\n已預約\n{{#if driverFirstName}}預約人：{{driverFirstName}}{{/if}}\n保留至 {{reservationExpiresAt}}',
+    E'{{brandLine}}\n已預約{{#if driverFirstName}}（預約人：{{driverFirstName}}）{{/if}}，保留至 {{reservationExpiresAt}}'),
+  ('faulted', 'zh-TW',
+    E'{{brandLine}}\n充電樁故障\n請聯絡客服\n{{supportPhone}}',
+    E'{{brandLine}}\n充電樁故障\n請聯絡客服 {{supportPhone}}'),
+  ('payment_required', 'zh-TW',
+    E'請在 App 中新增\n付款方式後充電。\n{{companyName}}',
+    E'請在 App 中新增付款方式後充電。\n{{companyName}}'),
+  ('guest_unauthorized', 'zh-TW',
+    E'訪客付款未獲授權。\n請掃描 QR 碼\n重新結帳。',
+    E'訪客付款未獲授權。\n請掃描 QR 碼重新結帳。'),
+  ('unauthorized', 'zh-TW',
+    E'請感應 RFID 卡\n或掃描 QR 碼\n授權充電。',
+    E'請感應 RFID 卡或掃描 QR 碼授權充電。')
+) AS d("state", "language", old_body, new_body)
+WHERE t."state" = d."state" AND t."language" = d."language" AND t."body" = d.old_body;
+-- end of station display templates on fewer lines block
+--> statement-breakpoint
 -- Station display delivery block (features/station-message.md, "Delivery rule"):
 -- before this release a station_message_pushes row was written when the
 -- command was published, not when the station accepted it, so a stored row
@@ -584,3 +698,159 @@ CREATE TABLE IF NOT EXISTS "station_inventory_reports" (
   "not_supported_firmware" varchar(255),
   "updated_at" timestamp with time zone DEFAULT now() NOT NULL
 );
+--> statement-breakpoint
+-- List page size (owner 2026-12-15): the rows per page of every paged list in
+-- the CSMS and the driver portal, one setting per device class (desktop from
+-- 1280 px, tablet from 768 px, mobile below). 10 keeps the size most lists
+-- used before this setting.
+INSERT INTO settings ("key", "value") VALUES
+  ('system.listPageSize.desktop', '10'::jsonb),
+  ('system.listPageSize.tablet', '10'::jsonb),
+  ('system.listPageSize.mobile', '10'::jsonb)
+ON CONFLICT ("key") DO NOTHING;
+-- end of list page size block
+--> statement-breakpoint
+-- Local Controllers (plan 2026-12-12-evtivity-local-controller, D3, D4): a
+-- charging_stations row of kind 'local_controller' plus its local_controllers
+-- row; members carry local_controller_id; one panel subtree per controller.
+ALTER TABLE "charging_stations" ADD COLUMN IF NOT EXISTS "kind" varchar(24) DEFAULT 'station' NOT NULL;
+--> statement-breakpoint
+ALTER TABLE "charging_stations" ADD COLUMN IF NOT EXISTS "local_controller_id" text;
+--> statement-breakpoint
+ALTER TABLE "charging_stations" ADD COLUMN IF NOT EXISTS "local_controller_reported_at" timestamp with time zone;
+--> statement-breakpoint
+DO $$ BEGIN
+  ALTER TABLE "charging_stations" ADD CONSTRAINT "charging_stations_local_controller_id_charging_stations_id_fk"
+    FOREIGN KEY ("local_controller_id") REFERENCES "charging_stations"("id");
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+--> statement-breakpoint
+DO $$ BEGIN
+  ALTER TABLE "charging_stations" ADD CONSTRAINT "charging_stations_kind_check"
+    CHECK ("kind" IN ('station', 'local_controller'));
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+--> statement-breakpoint
+DO $$ BEGIN
+  ALTER TABLE "charging_stations" ADD CONSTRAINT "charging_stations_local_controller_member_check"
+    CHECK ("local_controller_id" IS NULL OR "kind" = 'station');
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+--> statement-breakpoint
+DO $$ BEGIN
+  ALTER TABLE "charging_stations" ADD CONSTRAINT "charging_stations_local_controller_site_check"
+    CHECK ("kind" <> 'local_controller' OR "site_id" IS NOT NULL);
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "idx_charging_stations_local_controller"
+  ON "charging_stations" ("local_controller_id") WHERE local_controller_id IS NOT NULL;
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "local_controllers" (
+  "station_id" text PRIMARY KEY NOT NULL REFERENCES "charging_stations"("id") ON DELETE CASCADE,
+  "dns_name" varchar(253) NOT NULL,
+  "lc_url" varchar(512),
+  "lc_port" integer,
+  "lc_tls_port" integer,
+  "functions" varchar(128),
+  "other_certificate_enabled" boolean DEFAULT false NOT NULL,
+  "reported_at" timestamp with time zone,
+  "member_list_hash" varchar(64),
+  "member_list_accepted_at" timestamp with time zone,
+  "zone_config_hash" varchar(64),
+  "zone_status" jsonb,
+  "zone_status_at" timestamp with time zone,
+  "certificate_alert_days" integer,
+  "created_at" timestamp with time zone DEFAULT now() NOT NULL,
+  "updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+  CONSTRAINT "local_controllers_dns_name_unique" UNIQUE ("dns_name")
+);
+--> statement-breakpoint
+ALTER TABLE "panels" ADD COLUMN IF NOT EXISTS "local_controller_id" text;
+--> statement-breakpoint
+DO $$ BEGIN
+  ALTER TABLE "panels" ADD CONSTRAINT "panels_local_controller_id_charging_stations_id_fk"
+    FOREIGN KEY ("local_controller_id") REFERENCES "charging_stations"("id");
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "uq_panels_local_controller"
+  ON "panels" ("local_controller_id") WHERE local_controller_id IS NOT NULL;
+-- end of local controller block
+--> statement-breakpoint
+-- The Local Controllers switch (owner decision 2026-12-15): off by default,
+-- inserted once, never rewritten.
+INSERT INTO "settings" ("key", "value") VALUES ('localController.enabled', 'false'::jsonb)
+ON CONFLICT ("key") DO NOTHING;
+--> statement-breakpoint
+-- Local Controller CA (owner decision 2026-12-15): a DNS name change holds the
+-- automatic signing until one manual Sign Certificate.
+ALTER TABLE "local_controllers" ADD COLUMN IF NOT EXISTS "auto_sign_held" boolean DEFAULT false NOT NULL;
+--> statement-breakpoint
+-- Local Controller phase 4 follow-ups: the functions the CSMS sets, the
+-- recovery alert claim, the held TransactionEvents, and the list a station
+-- accepted (the base of a Differential local list update).
+ALTER TABLE "local_controllers" ADD COLUMN IF NOT EXISTS "configured_functions" varchar(128) DEFAULT 'AuthorizationCache,LocalAuthorizationList' NOT NULL;
+--> statement-breakpoint
+ALTER TABLE "local_controllers" ADD COLUMN IF NOT EXISTS "offline_alert_at" timestamp with time zone;
+--> statement-breakpoint
+ALTER TABLE "local_controllers" ADD COLUMN IF NOT EXISTS "held_messages" jsonb;
+--> statement-breakpoint
+ALTER TABLE "local_controllers" ADD COLUMN IF NOT EXISTS "held_messages_at" timestamp with time zone;
+--> statement-breakpoint
+ALTER TABLE "station_local_auth_versions" ADD COLUMN IF NOT EXISTS "synced_version" integer;
+--> statement-breakpoint
+ALTER TABLE "station_local_auth_versions" ADD COLUMN IF NOT EXISTS "synced_list" jsonb;
+--> statement-breakpoint
+ALTER TABLE "station_local_auth_versions" ADD COLUMN IF NOT EXISTS "push_lease_id" text;
+--> statement-breakpoint
+ALTER TABLE "station_local_auth_versions" ADD COLUMN IF NOT EXISTS "push_lease_until" timestamp with time zone;
+--> statement-breakpoint
+-- Local Controller phase 6: a firmware campaign can serve its controller
+-- members from their controller (PublishFirmware), one publication per
+-- campaign and controller.
+ALTER TABLE "firmware_campaigns" ADD COLUMN IF NOT EXISTS "serve_from_local_controller" boolean DEFAULT false NOT NULL;
+--> statement-breakpoint
+ALTER TABLE "firmware_campaigns" ADD COLUMN IF NOT EXISTS "firmware_checksum" varchar(32);
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "firmware_campaign_publications" (
+  "id" serial PRIMARY KEY NOT NULL,
+  "campaign_id" text NOT NULL,
+  "controller_station_id" text NOT NULL,
+  "request_id" integer NOT NULL,
+  "status" varchar(32) DEFAULT 'Pending' NOT NULL,
+  "location" text,
+  "created_at" timestamp with time zone DEFAULT now() NOT NULL,
+  "updated_at" timestamp with time zone DEFAULT now() NOT NULL
+);
+--> statement-breakpoint
+DO $$ BEGIN
+  ALTER TABLE "firmware_campaign_publications" ADD CONSTRAINT "firmware_campaign_publications_campaign_id_fk"
+    FOREIGN KEY ("campaign_id") REFERENCES "firmware_campaigns"("id") ON DELETE CASCADE;
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+--> statement-breakpoint
+DO $$ BEGIN
+  ALTER TABLE "firmware_campaign_publications" ADD CONSTRAINT "firmware_campaign_publications_controller_fk"
+    FOREIGN KEY ("controller_station_id") REFERENCES "charging_stations"("id") ON DELETE CASCADE;
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "uq_firmware_campaign_publications_campaign_controller"
+  ON "firmware_campaign_publications" ("campaign_id", "controller_station_id");
+--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "uq_firmware_campaign_publications_controller_request"
+  ON "firmware_campaign_publications" ("controller_station_id", "request_id");
+--> statement-breakpoint
+ALTER TABLE "firmware_campaign_stations" ADD COLUMN IF NOT EXISTS "publication_id" integer;
+--> statement-breakpoint
+DO $$ BEGIN
+  ALTER TABLE "firmware_campaign_stations" ADD CONSTRAINT "firmware_campaign_stations_publication_id_fk"
+    FOREIGN KEY ("publication_id") REFERENCES "firmware_campaign_publications"("id") ON DELETE SET NULL;
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "idx_firmware_campaign_stations_publication"
+  ON "firmware_campaign_stations" ("publication_id") WHERE publication_id IS NOT NULL;
+--> statement-breakpoint
+ALTER TABLE "charging_stations" ADD COLUMN IF NOT EXISTS "local_controller_flag_cleared_at" timestamp with time zone;

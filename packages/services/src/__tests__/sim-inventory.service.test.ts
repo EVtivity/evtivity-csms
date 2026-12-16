@@ -110,6 +110,7 @@ const service = await import('../sim-inventory.service.js');
 const { db: dbExecutor } = await import('@evtivity/database');
 const {
   attachReportedStationSim,
+  attachStationSimOnBoot,
   attachSim,
   auditTerminalSimClosed,
   closeStationAttachmentOnIccidChange,
@@ -687,6 +688,52 @@ describe('attachReportedStationSim', () => {
       created: false,
     });
     expect(await attachReportedStationSim('sta_1', ACTOR.audit)).toEqual({ kind: 'sim_inactive' });
+    expect(mocks.attachSimToStation).not.toHaveBeenCalled();
+  });
+});
+
+describe('attachStationSimOnBoot', () => {
+  it('creates the SIM with the reported IMSI and attaches it reported, unconfirmed, as the boot', async () => {
+    mocks.findOrCreateSimRecord.mockResolvedValue({ sim: sim(), created: true });
+    mocks.attachSimToStation.mockResolvedValue({
+      kind: 'attached',
+      attachment: attachment(),
+      created: true,
+    });
+    expect(await attachStationSimOnBoot('sta_1', ' 901405000000042 ')).toMatchObject({
+      kind: 'attached',
+    });
+    expect(mocks.findOrCreateSimRecord).toHaveBeenCalledWith(ICCID, null, expect.anything(), {
+      imsi: '901405000000042',
+    });
+    expect(mocks.attachSimToStation.mock.calls[0]?.[0]).toEqual({
+      simId: 'sim_abc',
+      stationId: 'sta_1',
+      source: 'reported',
+      by: null,
+      withAllSites: false,
+      confirm: false,
+    });
+  });
+
+  it.each([[null], [''], ['IMSI-1'], ['1234567890123456']])(
+    'creates the SIM without an IMSI for %j',
+    async (imsi) => {
+      mocks.findOrCreateSimRecord.mockResolvedValue({ sim: sim(), created: true });
+      mocks.attachSimToStation.mockResolvedValue({
+        kind: 'attached',
+        attachment: attachment(),
+        created: true,
+      });
+      await attachStationSimOnBoot('sta_1', imsi);
+      expect(mocks.findOrCreateSimRecord).toHaveBeenCalledWith(ICCID, null, expect.anything(), {});
+    },
+  );
+
+  it('never displaces a SIM open elsewhere, also an unconfirmed reported one', async () => {
+    mocks.openSimAttachment.mockResolvedValue(attachment({ id: 4, stationId: 'sta_2' }));
+    expect(await attachStationSimOnBoot('sta_1', null)).toEqual({ kind: 'attached_elsewhere' });
+    expect(mocks.closeAttachment).not.toHaveBeenCalled();
     expect(mocks.attachSimToStation).not.toHaveBeenCalled();
   });
 });

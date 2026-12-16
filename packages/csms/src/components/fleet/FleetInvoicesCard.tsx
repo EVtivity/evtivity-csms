@@ -48,6 +48,7 @@ import { SortableTableHead } from '@/components/ui/sortable-table-head';
 import { useListSort, type ListSort } from '@/hooks/use-list-sort';
 import { useClientPage } from '@/hooks/use-client-page';
 import { useClientSort, type ClientSortAccessors } from '@/hooks/use-client-sort';
+import { useListPage } from '@/hooks/use-list-page';
 
 /** The sort keys of `GET /v1/fleets/:id/invoices` (`fleetInvoiceListSort` in the API). */
 const FLEET_INVOICE_SORT_KEYS = [
@@ -139,8 +140,6 @@ const DRIVER_SORT_VALUES: ClientSortAccessors<FleetUnbilledDriverRow, FleetUnbil
   };
 
 const EMPTY_DRIVERS: FleetUnbilledDriverRow[] = [];
-
-const PAGE_SIZE = 10;
 
 /** After "Invoice All Members" the preview is read again every 5 s for 2 minutes. */
 const BATCH_POLL_MS = 5_000;
@@ -513,10 +512,7 @@ function FleetUnbilledCard({
                     {' · '}
                     {session.driverName !== '' ? session.driverName : t('invoices.unknownDriver')}
                     {' · '}
-                    {t(
-                      // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion
-                      `fleets.invoices.excludedReasons.${session.reason}` as never,
-                    )}
+                    {t(`fleets.invoices.excludedReasons.${session.reason}` as never)}
                     {session.finalCostCents != null && session.reason === 'other_currency'
                       ? ` (${formatCents(session.finalCostCents, session.currency)})`
                       : ''}
@@ -573,7 +569,7 @@ function FleetInvoiceList({ fleetId }: { fleetId: string }): React.JSX.Element {
   const canWriteCreditNotes = useHasPermission('creditNotes:write');
   // A fleet user reads only fleet invoices, so there is nothing to filter by recipient.
   const isFleetUser = useIsFleetUser();
-  const [page, setPage] = useState(1);
+  const { page, setPage, pageSize, pageCount } = useListPage();
   const [recipientFilter, setRecipientFilter] = useState<'' | AccountInvoiceRecipient>('');
   const [sendTarget, setSendTarget] = useState<FleetInvoiceRow | null>(null);
 
@@ -589,10 +585,10 @@ function FleetInvoiceList({ fleetId }: { fleetId: string }): React.JSX.Element {
   const sortQuery = new URLSearchParams(urlSort.params).toString();
 
   const { data, isLoading, isError, refetch } = useQuery({
-    queryKey: ['fleets', fleetId, 'invoices', page, recipientFilter, urlSort.params],
+    queryKey: ['fleets', fleetId, 'invoices', page, pageSize, recipientFilter, urlSort.params],
     queryFn: () =>
       api.get<{ data: FleetInvoiceRow[]; total: number }>(
-        `/v1/fleets/${fleetId}/invoices?page=${String(page)}&limit=${String(PAGE_SIZE)}${
+        `/v1/fleets/${fleetId}/invoices?page=${String(page)}&limit=${String(pageSize)}${
           recipientFilter === '' ? '' : `&recipient=${recipientFilter}`
         }${sortQuery === '' ? '' : `&${sortQuery}`}`,
       ),
@@ -612,7 +608,7 @@ function FleetInvoiceList({ fleetId }: { fleetId: string }): React.JSX.Element {
   });
 
   const rows = data?.data ?? [];
-  const totalPages = data != null ? Math.max(1, Math.ceil(data.total / PAGE_SIZE)) : 1;
+  const totalPages = pageCount(data?.total ?? 0);
 
   function handleDownload(row: FleetInvoiceRow): void {
     void downloadPdf(row).catch((err: unknown) => {
@@ -733,10 +729,7 @@ function FleetInvoiceList({ fleetId }: { fleetId: string }): React.JSX.Element {
                       </TableCell>
                       <TableCell>
                         <Badge variant={INVOICE_STATUS_VARIANT[row.status]}>
-                          {t(
-                            // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion
-                            `invoices.status.${row.status}` as never,
-                          )}
+                          {t(`invoices.status.${row.status}` as never)}
                         </Badge>
                       </TableCell>
                       <TableCell>

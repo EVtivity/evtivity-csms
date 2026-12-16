@@ -1,12 +1,12 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { api } from '@/lib/api';
 import { OcppLogTable } from '@/components/OcppLogTable';
 import type { OcppLogEntry } from '@/components/OcppLogTable';
+import { useListPage } from '@/hooks/use-list-page';
 
 interface OcppCommandsResponse {
   data: OcppLogEntry[];
@@ -23,11 +23,10 @@ export function ReservationCommandsTab({
   timezone,
 }: ReservationCommandsTabProps): React.JSX.Element {
   const { t } = useTranslation();
-  const [page, setPage] = useState(1);
-  const limit = 20;
+  const { page, setPage, pageSize: limit, pageCount } = useListPage();
 
   const { data, isLoading, isError, refetch } = useQuery({
-    queryKey: ['reservations', reservationId, 'commands', page],
+    queryKey: ['reservations', reservationId, 'commands', page, limit],
     queryFn: () =>
       api.get<OcppCommandsResponse>(
         `/v1/reservations/${reservationId}/commands?page=${String(page)}&limit=${String(limit)}`,
@@ -37,7 +36,7 @@ export function ReservationCommandsTab({
 
   const entries = data?.data ?? [];
   const total = data?.total ?? 0;
-  const totalPages = Math.max(1, Math.ceil(total / limit));
+  const totalPages = pageCount(total);
 
   return (
     <OcppLogTable

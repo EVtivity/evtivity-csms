@@ -33,7 +33,7 @@ import {
   TableHead,
   TableCell,
 } from '@/components/ui/table';
-import { CASE_MESSAGE_PAGE_SIZE, MessageThread } from '@/components/support/MessageThread';
+import { MessageThread } from '@/components/support/MessageThread';
 import { CaseInfoSidebar } from '@/components/support/CaseInfoSidebar';
 import { SupportCaseAiBadge, SupportCaseAiCard } from '@/components/support/SupportCaseAiCard';
 import type { SupportCaseAiFields } from '@/components/support/SupportCaseAiCard';
@@ -47,6 +47,7 @@ import { formatCents, formatNumber } from '@/lib/formatting';
 import { LoadingLogo } from '@/components/loading-logo';
 import { FieldError } from '@/components/ui/field-error';
 import { FormField } from '@/components/ui/form-field';
+import { useListPage } from '@/hooks/use-list-page';
 
 interface Attachment {
   id: number;
@@ -136,20 +137,22 @@ export function SupportCaseDetail(): React.JSX.Element {
   const supportAiEnabled = securityPublic?.supportAiEnabled === true;
 
   // Page 1 of the thread holds the newest messages; the case fields come with every page.
-  const [messagePage, setMessagePage] = useState(1);
+  const {
+    page: messagePage,
+    setPage: setMessagePage,
+    pageSize: messagePageSize,
+    pageCount: messagePageCount,
+  } = useListPage();
   const { data: caseDetail, isLoading } = useQuery({
-    queryKey: ['support-cases', id, { messagePage }],
+    queryKey: ['support-cases', id, { messagePage, messagePageSize }],
     queryFn: () =>
       api.get<CaseDetail>(
-        `/v1/support-cases/${id ?? ''}?page=${String(messagePage)}&limit=${String(CASE_MESSAGE_PAGE_SIZE)}`,
+        `/v1/support-cases/${id ?? ''}?page=${String(messagePage)}&limit=${String(messagePageSize)}`,
       ),
     enabled: id != null,
     placeholderData: keepPreviousData,
   });
-  const messageTotalPages = Math.max(
-    1,
-    Math.ceil((caseDetail?.messageTotal ?? 0) / CASE_MESSAGE_PAGE_SIZE),
-  );
+  const messageTotalPages = messagePageCount(caseDetail?.messageTotal ?? 0);
 
   // The total grows when a message arrives, on any page.
   const newestMessageId = caseDetail?.messageTotal ?? 0;

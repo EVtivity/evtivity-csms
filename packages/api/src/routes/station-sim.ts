@@ -3,7 +3,7 @@
 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { and, desc, eq, gte, inArray, lte, sql, type SQL } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, isNull, lte, or, sql, type SQL } from 'drizzle-orm';
 import {
   chargingStations,
   connectionLogs,
@@ -15,6 +15,8 @@ import {
   openStationAttachment,
   settings,
   simAlerts,
+  simAttachments,
+  sims,
   simSessions,
   sites,
   stationEvents,
@@ -237,6 +239,36 @@ const simStatusResponse = z
       .loose()
       .nullable()
       .describe("The station's open SIM attachment, null without one"),
+    simHistory: z
+      .array(
+        z
+          .object({
+            id: z.number().int().describe('The attachment id'),
+            simId: z
+              .string()
+              .nullable()
+              .describe(
+                'The SIM, for its page; null for an unconfirmed attachment read by a site-restricted user',
+              ),
+            iccid: z.string().describe('The ICCID of the SIM'),
+            source: z
+              .enum(['reported', 'entered', 'attached', 'imported'])
+              .describe('Where the attachment came from'),
+            attachedAt: z.string(),
+            detachedAt: z.string().nullable().describe('Null while the SIM is attached'),
+            detachReason: z
+              .enum(['detached', 'iccid_changed', 'replaced', 'displaced', 'deactivated'])
+              .nullable()
+              .describe(
+                'Why it closed: detached by a person, the station reported another SIM, another SIM entered, taken by another station, or the SIM deactivated',
+              ),
+            confirmed: z.boolean().describe('A person with access to every site confirmed it'),
+          })
+          .loose(),
+      )
+      .describe(
+        "The station's SIM attachments, newest first, at most 20; a site-restricted user sees those of the station's time at their sites",
+      ),
     lastFetchedAt: z.string().nullable().describe('When the sessions were last fetched'),
     recentAlerts: z
       .array(
@@ -274,16 +306,18 @@ const timelineQuery = z.object({
 const timelineItem = z
   .object({
     at: z.string().describe('When it happened'),
-    source: z.enum(['ocpp', 'sim']).describe('ocpp: the station connection; sim: the provider'),
+    source: z
+      .enum(['ocpp', 'sim'])
+      .describe('ocpp: the station connection; sim: the provider or the SIM inventory'),
     kind: z
       .string()
       .describe(
-        'connected, disconnected, signal_low, signal_restored (the low signal monitor), session, or an alert kind',
+        'connected, disconnected, signal_low, signal_restored (the low signal monitor), session, sim_attached, sim_detached (a SIM attachment of the station began or ended), or an alert kind',
       ),
     details: z
       .record(z.string(), z.unknown())
       .describe(
-        'Fields of the item. A disconnect carries offlineCause: server, sim_account, station, network, pending or unknown, computed from stored data',
+        'Fields of the item. A disconnect carries offlineCause: server, sim_account, station, network, pending or unknown, computed from stored data. sim_attached and sim_detached carry iccid and attachmentSource; sim_detached also reason',
       ),
   })
   .loose();
@@ -527,6 +561,68 @@ async function connectionLogRetentionDays(): Promise<number> {
   return days > 0 ? days : Number.POSITIVE_INFINITY;
 }
 
+const SIM_HISTORY_LIMIT = 20;
+
+/**
+ * The station's SIM attachments for the SIM history list and the SIM changed
+ * notice, newest first. A site-restricted reader sees the attachments of the
+ * station's time at their sites only (open, or closed inside that window),
+ * and the SIM id of a confirmed one only, as the SIM page shows it.
+ */
+async function stationSimHistory(
+  stationId: string,
+  request: FastifyRequest,
+): Promise<
+  Array<{
+    id: number;
+    simId: string | null;
+    iccid: string;
+    source: SimAttachment['source'];
+    attachedAt: string;
+    detachedAt: string | null;
+    detachReason: SimAttachment['detachReason'];
+    confirmed: boolean;
+  }>
+> {
+  const userId = (request.user as JwtPayload).userId;
+  const since = await stationLogSince(stationId, userId);
+  if (since === 'closed') return [];
+  const allSites = (await getUserSiteIds(userId)) == null;
+  const rows = await db
+    .select({
+      id: simAttachments.id,
+      simId: simAttachments.simId,
+      iccid: sims.iccid,
+      source: simAttachments.source,
+      attachedAt: simAttachments.attachedAt,
+      detachedAt: simAttachments.detachedAt,
+      detachReason: simAttachments.detachReason,
+      confirmedAt: simAttachments.confirmedAt,
+    })
+    .from(simAttachments)
+    .innerJoin(sims, eq(sims.id, simAttachments.simId))
+    .where(
+      and(
+        eq(simAttachments.stationId, stationId),
+        since == null
+          ? undefined
+          : or(isNull(simAttachments.detachedAt), gte(simAttachments.detachedAt, since)),
+      ),
+    )
+    .orderBy(desc(simAttachments.attachedAt), desc(simAttachments.id))
+    .limit(SIM_HISTORY_LIMIT);
+  return rows.map((row) => ({
+    id: row.id,
+    simId: allSites || row.confirmedAt != null ? row.simId : null,
+    iccid: row.iccid,
+    source: row.source,
+    attachedAt: row.attachedAt.toISOString(),
+    detachedAt: row.detachedAt?.toISOString() ?? null,
+    detachReason: row.detachReason,
+    confirmed: row.confirmedAt != null,
+  }));
+}
+
 /** The enabled provider with this id, or null. */
 async function providerOf(id: string | null): Promise<SimProvider | null> {
   if (id == null) return null;
@@ -534,8 +630,16 @@ async function providerOf(id: string | null): Promise<SimProvider | null> {
 }
 
 /** The timeline sources; at one time their items sort by source, then by row id, newest first. */
-type TimelineSource = 'sim:session' | 'sim:alert' | 'ocpp:event' | 'ocpp';
+type TimelineSource =
+  | 'sim:attached'
+  | 'sim:detached'
+  | 'sim:session'
+  | 'sim:alert'
+  | 'ocpp:event'
+  | 'ocpp';
 const SOURCE_RANK: TimelineRank<TimelineSource> = {
+  'sim:attached': 5,
+  'sim:detached': 4,
   'sim:session': 3,
   'sim:alert': 2,
   'ocpp:event': 1,
@@ -630,7 +734,8 @@ export function stationSimRoutes(app: FastifyInstance): void {
       const enabled = await registry.enabledProviders();
       const provider = attachment != null ? await providerOf(sim?.provider ?? null) : null;
       const common = {
-        historyDays: provider?.historyDays ?? (await simHistoryDays(registry)),
+        historyDays:
+          provider?.historyDays ?? (await simHistoryDays(registry, sim?.provider ?? null)),
         reportingDelayHours: provider?.reportingDelayHours ?? null,
         fetchDays: simSettings.fetchDays,
         retentionDays: simSettings.retentionDays,
@@ -639,6 +744,7 @@ export function stationSimRoutes(app: FastifyInstance): void {
           ? await stationSignalSnapshot(id, simSettings)
           : null,
         attachment: attachment != null ? await attachmentView(attachment, request) : null,
+        simHistory: await stationSimHistory(id, request),
       };
       const empty = {
         status: null,
@@ -848,6 +954,34 @@ export function stationSimRoutes(app: FastifyInstance): void {
           ),
         },
       ];
+      // The station's SIM changes: each attachment's start and end, whichever
+      // SIM it held (owner decision 2026-12-15: the change shows on the timeline).
+      sources.push(
+        {
+          from: 'sim:attached',
+          table: simAttachments,
+          id: simAttachments.id,
+          at: simAttachments.attachedAt,
+          where: and(
+            eq(simAttachments.stationId, id),
+            gte(simAttachments.attachedAt, rangeFrom),
+            lte(simAttachments.attachedAt, to),
+            inStationLogWindow(simAttachments.attachedAt, siteSince),
+          ),
+        },
+        {
+          from: 'sim:detached',
+          table: simAttachments,
+          id: simAttachments.id,
+          at: simAttachments.detachedAt,
+          where: and(
+            eq(simAttachments.stationId, id),
+            gte(simAttachments.detachedAt, rangeFrom),
+            lte(simAttachments.detachedAt, to),
+            inStationLogWindow(simAttachments.detachedAt, siteSince),
+          ),
+        },
+      );
       if (sim != null) {
         sources.push(
           // A session that began before the range but ended in it belongs to the range.
@@ -885,6 +1019,37 @@ export function stationSimRoutes(app: FastifyInstance): void {
       const alertIds = timelineIdsOf(pageKeys.keys, 'sim:alert');
       const signalIds = timelineIdsOf(pageKeys.keys, 'ocpp:event');
       const connectionIds = timelineIdsOf(pageKeys.keys, 'ocpp');
+      const attachmentIds = [
+        ...new Set([
+          ...timelineIdsOf(pageKeys.keys, 'sim:attached'),
+          ...timelineIdsOf(pageKeys.keys, 'sim:detached'),
+        ]),
+      ];
+      const attachmentRows =
+        attachmentIds.length === 0
+          ? []
+          : await db
+              .select({
+                id: simAttachments.id,
+                iccid: sims.iccid,
+                source: simAttachments.source,
+                detachReason: simAttachments.detachReason,
+              })
+              .from(simAttachments)
+              .innerJoin(sims, eq(sims.id, simAttachments.simId))
+              .where(inArray(simAttachments.id, attachmentIds));
+      const attachmentItem = (
+        row: (typeof attachmentRows)[number],
+        kind: 'sim_attached' | 'sim_detached',
+      ): TimelineItem => ({
+        source: 'sim',
+        kind,
+        details: {
+          iccid: row.iccid,
+          attachmentSource: row.source,
+          ...(kind === 'sim_detached' ? { reason: row.detachReason } : {}),
+        },
+      });
       const [sessionRows, alertRows, connectionRows, signalRows, monitorRows] = await Promise.all([
         sessionIds.length === 0
           ? []
@@ -924,6 +1089,12 @@ export function stationSimRoutes(app: FastifyInstance): void {
         monitorRows.flatMap((row) => (row.monitoringId != null ? [row.monitoringId] : [])),
       );
       const itemsBySource: Record<TimelineSource, Map<number, TimelineItem[]>> = {
+        'sim:attached': new Map(
+          attachmentRows.map((row) => [row.id, [attachmentItem(row, 'sim_attached')]]),
+        ),
+        'sim:detached': new Map(
+          attachmentRows.map((row) => [row.id, [attachmentItem(row, 'sim_detached')]]),
+        ),
         'sim:session': new Map(sessionRows.map((s) => [s.id, [simSessionItem(s)]])),
         'sim:alert': new Map(alertRows.map((a) => [a.id, [simAlertItem(a)]])),
         // A NotifyEvent row can hold several low signal items; they share its entry.
@@ -1049,6 +1220,10 @@ export function stationSimRoutes(app: FastifyInstance): void {
         return;
       }
       const registry = simProviderRegistry();
+      // The SIM the provider part refreshes: its provider's window bounds the period.
+      const { sim } = anySimProviderEnabled(simSettings)
+        ? await stationSimOf(id, station.iccid)
+        : { sim: null };
       let period;
       try {
         period = simRefreshPeriod(
@@ -1057,7 +1232,7 @@ export function stationSimRoutes(app: FastifyInstance): void {
             : { days: body.days ?? simSettings.fetchDays },
           {
             now: new Date(),
-            historyDays: await simHistoryDays(registry),
+            historyDays: await simHistoryDays(registry, sim?.provider ?? null),
             retentionDays: simSettings.retentionDays,
             defaultDays: simSettings.fetchDays,
           },
@@ -1073,12 +1248,9 @@ export function stationSimRoutes(app: FastifyInstance): void {
       }
 
       // An inactive SIM is never refreshed: refused before either part starts.
-      if (anySimProviderEnabled(simSettings)) {
-        const { sim } = await stationSimOf(id, station.iccid);
-        if (sim?.status === 'inactive') {
-          await reply.status(409).send(SIM_INACTIVE);
-          return;
-        }
+      if (sim?.status === 'inactive') {
+        await reply.status(409).send(SIM_INACTIVE);
+        return;
       }
 
       const keys = simKeyStore();

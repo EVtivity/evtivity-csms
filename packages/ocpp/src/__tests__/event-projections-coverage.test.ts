@@ -216,6 +216,7 @@ vi.mock('../authorization/station-token-match.js', () => ({
 }));
 
 vi.mock('@evtivity/database', async () => ({
+  isLocalControllerEnabled: vi.fn().mockResolvedValue(false),
   // The session audit of a CSMS stop or fault (tested in payment-stop.test.ts).
   writeCsmsSessionAudit: vi.fn().mockResolvedValue(undefined),
   // The depot plan stale mark (tested in transaction-rerun.test.ts).
@@ -347,6 +348,11 @@ vi.mock('@evtivity/lib', async () => {
 const mockHandleCsrSigned = vi.fn().mockResolvedValue(undefined);
 const mockHandleInstallCertificateResult = vi.fn().mockResolvedValue(undefined);
 const mockHandleCertificateSignedResult = vi.fn().mockResolvedValue(undefined);
+
+const mockAutoSignLcCertificate = vi.fn().mockResolvedValue('signed');
+vi.mock('../services/pki/lc-auto-sign.js', () => ({
+  autoSignLcCertificate: mockAutoSignLcCertificate,
+}));
 
 vi.mock('../services/pki/certificate-projections.js', () => ({
   handleCsrSigned: mockHandleCsrSigned,
@@ -2759,6 +2765,29 @@ describe('Event projections - coverage expansion', () => {
       );
 
       expect(sqlCalls.length).toBeGreaterThanOrEqual(4);
+    });
+  });
+
+  // ---- localController.CertificateRequested ----
+
+  describe('localController.CertificateRequested', () => {
+    it('hands the queued CSR to the operator CA signer', async () => {
+      await setup();
+      setupSqlResults([{ id: 'sta_000000000001' }], [{ site_id: 'site-lc' }]);
+      await eventBus.emit(
+        'localController.CertificateRequested',
+        makeDomainEvent('localController.CertificateRequested', 'LC-01', { csrId: 42 }),
+      );
+      expect(mockAutoSignLcCertificate).toHaveBeenCalledWith(expect.anything(), mockPubSub, 42);
+    });
+
+    it('ignores an event without a CSR id', async () => {
+      await setup();
+      await eventBus.emit(
+        'localController.CertificateRequested',
+        makeDomainEvent('localController.CertificateRequested', 'LC-01', {}),
+      );
+      expect(mockAutoSignLcCertificate).not.toHaveBeenCalled();
     });
   });
 

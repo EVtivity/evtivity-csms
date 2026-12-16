@@ -19,7 +19,10 @@ vi.mock('react-i18next', () => ({
 
 vi.mock('@/lib/timezone', () => ({ useDriverTimezone: () => 'UTC' }));
 
-import { SupportCases, SUPPORT_CASES_PAGE_SIZE } from '../SupportCases';
+import { SupportCases } from '../SupportCases';
+
+/** The list page size the test DOM reads: the default 10. */
+const SUPPORT_CASES_PAGE_SIZE = 10;
 
 function supportCase(n: number) {
   return {

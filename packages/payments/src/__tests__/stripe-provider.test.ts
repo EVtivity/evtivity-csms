@@ -6,7 +6,11 @@ import Stripe from 'stripe';
 
 vi.mock('@evtivity/database', () => ({ db: {}, settings: {}, sitePaymentConfigs: {} }));
 
-import { StripePaymentProvider, stripeProviderFactory } from '../providers/stripe/index.js';
+import {
+  StripePaymentProvider,
+  isStripeLiveKey,
+  stripeProviderFactory,
+} from '../providers/stripe/index.js';
 import {
   PaymentDeclinedError,
   PaymentMethodOwnershipError,
@@ -30,6 +34,7 @@ function provider(
     stripe: new StripePaymentProvider({
       client: client as unknown as Stripe,
       publishableKey: 'pk_test_1',
+      liveMode: false,
       webhookSecret,
       connectWebhookSecret,
     }),
@@ -708,6 +713,50 @@ describe('StripePaymentProvider', () => {
       expect(() => provider(fakeClient(), null).stripe.verifyWebhook('{}', {})).toThrow(
         WebhookNotConfiguredError,
       );
+    });
+
+    it('refuses a correctly signed event of the other mode than the key, on both secrets (PP-3)', () => {
+      const event = (livemode: boolean) => ({
+        id: 'evt_mode',
+        created: 1,
+        livemode,
+        type: 'customer.created',
+        data: { object: {} },
+      });
+      const live = new StripePaymentProvider({
+        client: fakeClient() as unknown as Stripe,
+        publishableKey: 'pk_live_1',
+        liveMode: true,
+        webhookSecret: 'whsec_platform',
+        connectWebhookSecret: 'whsec_connect',
+      });
+      for (const secret of ['whsec_platform', 'whsec_connect']) {
+        const test = signed(event(false), secret);
+        expect(() => live.verifyWebhook(test.payload, test.headers)).toThrow(WebhookSignatureError);
+        const ok = signed(event(true), secret);
+        expect(live.verifyWebhook(ok.payload, ok.headers)[0]?.eventId).toBe('evt_mode');
+      }
+      const { stripe: testKey } = provider();
+      const liveEvent = signed(event(true));
+      let err: unknown = null;
+      try {
+        testKey.verifyWebhook(liveEvent.payload, liveEvent.headers);
+      } catch (e) {
+        err = e;
+      }
+      expect(err).toBeInstanceOf(WebhookSignatureError);
+      expect((err as WebhookSignatureError).reason).toBe('invalid');
+      const testEvent = signed(event(false));
+      expect(testKey.verifyWebhook(testEvent.payload, testEvent.headers)[0]?.eventId).toBe(
+        'evt_mode',
+      );
+    });
+
+    it('takes the key mode from the secret key prefix', () => {
+      expect(isStripeLiveKey('sk_live_abc')).toBe(true);
+      expect(isStripeLiveKey('rk_live_abc')).toBe(true);
+      expect(isStripeLiveKey('sk_test_abc')).toBe(false);
+      expect(isStripeLiveKey('rk_test_abc')).toBe(false);
     });
 
     it('verifies with the platform secret or the Connect secret', () => {

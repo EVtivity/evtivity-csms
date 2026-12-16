@@ -17,6 +17,7 @@ function provider(): StripePaymentProvider {
   return new StripePaymentProvider({
     client: new FakeStripe() as unknown as Stripe,
     publishableKey: 'pk_test_1',
+    liveMode: false,
     webhookSecret: null,
     connectWebhookSecret: null,
   });

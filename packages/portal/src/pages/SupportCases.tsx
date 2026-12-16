@@ -1,7 +1,7 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { useEffect, useState } from 'react';
+import { useEffect } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { fromParent } from '@/hooks/use-back-to-parent';
 import { useTranslation } from 'react-i18next';
@@ -16,9 +16,9 @@ import { ACTIVATABLE_FOCUS_CLASS } from '@/lib/activatable';
 import { useDriverTimezone } from '@/lib/timezone';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/content-state';
 import { Pagination } from '@/components/ui/pagination';
+import { useListPage } from '@/hooks/use-list-page';
 
 /** Support cases per page. */
-export const SUPPORT_CASES_PAGE_SIZE = 10;
 
 interface SupportCase {
   id: string;
@@ -61,19 +61,19 @@ export function SupportCases(): React.JSX.Element {
   const navigate = useNavigate();
   const timezone = useDriverTimezone();
 
-  const [page, setPage] = useState(1);
+  const { page, setPage, pageSize, pageCount } = useListPage();
 
   const { data, isLoading, isError, refetch } = useQuery({
-    queryKey: ['portal-support-cases', page],
+    queryKey: ['portal-support-cases', page, pageSize],
     queryFn: () =>
       api.get<PaginatedResponse>(
-        `/v1/portal/support-cases?page=${String(page)}&limit=${String(SUPPORT_CASES_PAGE_SIZE)}`,
+        `/v1/portal/support-cases?page=${String(page)}&limit=${String(pageSize)}`,
       ),
     placeholderData: keepPreviousData,
   });
 
   const cases = data?.data ?? [];
-  const totalPages = Math.max(1, Math.ceil((data?.total ?? 0) / SUPPORT_CASES_PAGE_SIZE));
+  const totalPages = pageCount(data?.total ?? 0);
   // The list shrank past the current page: step back to the last page.
   useEffect(() => {
     if (page > totalPages) setPage(totalPages);

@@ -61,6 +61,18 @@ function makeChain(kind: string): Record<string, unknown> {
   return chain;
 }
 
+const lease = vi.hoisted((): { id: string | null; released: string[] } => ({
+  id: 'lease-1',
+  released: [],
+}));
+vi.mock('../lib/local-list-sync.js', () => ({
+  claimLocalListPush: () => Promise.resolve(lease.id),
+  releaseLocalListPush: (_station: string, id: string) => {
+    lease.released.push(id);
+    return Promise.resolve();
+  },
+  forgetSyncedLocalList: () => Promise.resolve(),
+}));
 vi.mock('@evtivity/database', () => ({
   db: {
     select: vi.fn(() => makeChain('select')),
@@ -544,6 +556,39 @@ describe('local auth list routes - uncovered paths', () => {
           (o) => o.op === 'update.set' && (o.args[0] as Record<string, unknown>)['lastSyncAt'],
         ),
       ).toBe(false);
+    });
+
+    it('returns 409 LOCAL_LIST_PUSH_IN_PROGRESS while another push holds the lease, sending nothing', async () => {
+      queuePush([]);
+      lease.id = null;
+      try {
+        const res = await app.inject({
+          method: 'POST',
+          url: `/stations/${STATION_ID}/local-auth-list/push`,
+          headers,
+        });
+        expect(res.statusCode).toBe(409);
+        expect(res.json()).toEqual({
+          error: 'Another push to this station is in progress',
+          code: 'LOCAL_LIST_PUSH_IN_PROGRESS',
+        });
+        expect(sendOcppCommandAndWait).not.toHaveBeenCalled();
+      } finally {
+        lease.id = 'lease-1';
+      }
+    });
+
+    it('releases the lease after a failed push', async () => {
+      queuePush([]);
+      lease.released.length = 0;
+      sendOcppCommandAndWait.mockResolvedValue({ response: { status: 'Failed' } });
+      const res = await app.inject({
+        method: 'POST',
+        url: `/stations/${STATION_ID}/local-auth-list/push`,
+        headers,
+      });
+      expect(res.statusCode).toBe(502);
+      expect(lease.released).toEqual(['lease-1']);
     });
 
     it('reports Unknown when the station reply has no status', async () => {

@@ -31,6 +31,7 @@ export interface RouteAccess {
 export const ROUTE_ACCESS: readonly RouteAccess[] = [
   { prefix: '/sites', permission: 'sites:read' },
   { prefix: '/stations', permission: 'stations:read' },
+  { prefix: '/local-controllers', permission: 'stations:read' },
   { prefix: '/sims', permission: 'sims:read' },
   { prefix: '/payment-terminals', permission: 'paymentTerminals:read' },
   { prefix: '/sessions', permission: 'sessions:read' },

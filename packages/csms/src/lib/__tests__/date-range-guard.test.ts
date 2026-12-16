@@ -100,6 +100,17 @@ describe('date range guard', () => {
     expect(offenders()).toEqual([]);
   });
 
+  it('links the two calendars of every range: DateRangeControl has no way to unlink them', () => {
+    const all = { ...CSMS_SOURCES, ...PORTAL_SOURCES };
+    const shared = Object.entries(all).find(([path]) => SHARED.has(relative(path)))?.[1] ?? '';
+    expect(shared).toContain("fromMax: to !== '' ? to : maxDate");
+    expect(shared).not.toMatch(/\blinked\b/);
+    const unlinked = Object.entries(all)
+      .filter(([, source]) => /<DateRangeControl\b[^>]*\blinked=/.test(source))
+      .map(([path]) => relative(path));
+    expect(unlinked).toEqual([]);
+  });
+
   it('counts DateInput elements, not mentions in comments', () => {
     expect(dateInputCount('<DateInput a />\n<DateInput b />')).toBe(2);
     expect(dateInputCount('// <DateInput />\n/* <DateInput /> */\n<DateInput />')).toBe(1);

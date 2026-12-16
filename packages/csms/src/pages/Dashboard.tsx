@@ -87,6 +87,7 @@ import {
 import { formatUnitPrice } from '@evtivity/lib/currency';
 import { StatCard, StatGrid, useAnimatedValue } from '@/components/dashboard/StatCard';
 import { Label } from '@/components/ui/label';
+import { useListPage } from '@/hooks/use-list-page';
 
 interface DashboardStats {
   totalStations: number;
@@ -377,7 +378,6 @@ function ModeToggle({
 }
 
 const REFETCH_INTERVAL = 60_000;
-const ACTIVE_SESSIONS_PAGE_SIZE = 20;
 
 const MONEY_PLACEHOLDER = '-';
 
@@ -571,7 +571,12 @@ function DashboardBody({
     enabled: operatorView && isChartShown('chart.freeVend'),
   });
 
-  const [activeSessionsPage, setActiveSessionsPage] = useState(1);
+  const {
+    page: activeSessionsPage,
+    setPage: setActiveSessionsPage,
+    pageSize: activeSessionsPageSize,
+    pageCount: activeSessionsPageCount,
+  } = useListPage();
   const activeSessionsSort = useListSort<SessionSortKey>(ALL_SESSIONS_SORT_KEYS);
   // A new sort starts again at page 1.
   const activeSessionsTableSort: ListSort<SessionSortKey> = {
@@ -582,12 +587,18 @@ function DashboardBody({
     },
   };
   const activeSessions = useQuery({
-    queryKey: ['sessions', 'active', activeSessionsPage, activeSessionsSort.params],
+    queryKey: [
+      'sessions',
+      'active',
+      activeSessionsPage,
+      activeSessionsPageSize,
+      activeSessionsSort.params,
+    ],
     queryFn: () =>
       api.get<{ data: Session[]; total: number }>(
         `/v1/sessions?${new URLSearchParams({
           page: String(activeSessionsPage),
-          limit: String(ACTIVE_SESSIONS_PAGE_SIZE),
+          limit: String(activeSessionsPageSize),
           status: 'active',
           ...activeSessionsSort.params,
         }).toString()}`,
@@ -597,16 +608,13 @@ function DashboardBody({
     // Keeps the current rows on screen while the next page loads.
     placeholderData: (previous) => previous,
   });
-  const activeSessionsTotalPages = Math.max(
-    1,
-    Math.ceil((activeSessions.data?.total ?? 0) / ACTIVE_SESSIONS_PAGE_SIZE),
-  );
+  const activeSessionsTotalPages = activeSessionsPageCount(activeSessions.data?.total ?? 0);
   // Sessions end while the card is open: step back when the page runs past the end.
   useEffect(() => {
     if (activeSessionsPage > activeSessionsTotalPages) {
       setActiveSessionsPage(activeSessionsTotalPages);
     }
-  }, [activeSessionsPage, activeSessionsTotalPages]);
+  }, [activeSessionsPage, activeSessionsTotalPages, setActiveSessionsPage]);
 
   const { yd, db, dayDelta, deltaLabel } = useDayDeltaContext(operatorView);
 

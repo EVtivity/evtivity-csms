@@ -132,7 +132,7 @@ describe('parseZodRequest', () => {
     phases: z
       .number()
       .int()
-      .refine((v) => [1, 3].includes(v), { message: 'Phases must be 1 or 3' }),
+      .refine((v) => [1, 3].includes(v), { error: 'Phases must be 1 or 3' }),
   });
 
   it('shows why it exists: the JSON Schema for Ajv has no trace of the refine', () => {

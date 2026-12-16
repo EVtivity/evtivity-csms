@@ -48,6 +48,7 @@ import { RemoveIconButton } from '@/components/remove-icon-button';
 import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
 import { FormField } from '@/components/ui/form-field';
 import { useHasPermission } from '@/lib/auth';
+import { useListPage } from '@/hooks/use-list-page';
 
 interface DisplayMessage {
   id: number;
@@ -123,7 +124,7 @@ export function StationDisplayMessages({
   const is201 = ocppProtocol === 'ocpp2.0.1';
   const queryClient = useQueryClient();
   const { toast } = useToast();
-  const [page, setPage] = useState(1);
+  const { page, setPage, pageSize: limit, pageCount } = useListPage();
   const [createOpen, setCreateOpen] = useState(false);
   const [clearTarget, setClearTarget] = useState<DisplayMessage | null>(null);
 
@@ -139,7 +140,6 @@ export function StationDisplayMessages({
   const [evseId, setEvseId] = useState('');
   const [hasSubmitted, setHasSubmitted] = useState(false);
 
-  const limit = 10;
   const messagesListSort = useListSort(DISPLAY_MESSAGE_SORT_KEYS);
   // A new sort starts again at page 1.
   const messagesSort: ListSort<DisplayMessageSortKey> = {
@@ -157,7 +157,7 @@ export function StationDisplayMessages({
     isError,
     refetch,
   } = useQuery({
-    queryKey: ['display-messages', stationId, page, messagesListSort.params],
+    queryKey: ['display-messages', stationId, page, limit, messagesListSort.params],
     queryFn: () =>
       api.get<{ data: DisplayMessage[]; total: number }>(
         `/v1/stations/${stationId}/display-messages?page=${String(page)}&limit=${String(limit)}${messagesSortQuery === '' ? '' : `&${messagesSortQuery}`}`,
@@ -165,7 +165,7 @@ export function StationDisplayMessages({
   });
 
   const messages = messagesResponse?.data ?? [];
-  const totalPages = Math.max(1, Math.ceil((messagesResponse?.total ?? 0) / limit));
+  const totalPages = pageCount(messagesResponse?.total ?? 0);
 
   const createMutation = useMutation({
     mutationFn: (body: Record<string, unknown>) =>

@@ -64,6 +64,7 @@ describe.skipIf(!enabled)('Stripe Connect against Stripe test mode', () => {
     provider = new StripePaymentProvider({
       client,
       publishableKey: 'pk_test_unused',
+      liveMode: false,
       webhookSecret: null,
       connectWebhookSecret: null,
     });

@@ -582,8 +582,9 @@ describe('sendTransactionEvent offline handling (E11)', () => {
     expect(queue(h).at(-1)?.payload).toMatchObject({ offline: true });
   });
 
-  it('rethrows a send error while still connected', async () => {
+  it('rethrows a send error while still connected once no attempt is left (E13.FR.04)', async () => {
     const h = await makeHarness();
+    h.sim.setConfigValue('OCPPCommCtrlr.MessageAttempts#TransactionEvent', '1');
     h.sendCall.mockRejectedValue(new Error('timeout'));
     await expect(
       h.sim.sendTransactionEvent(1, 'Updated', { triggerReason: 'Trigger', transactionId: 'b' }),

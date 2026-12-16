@@ -196,6 +196,15 @@
     "./ocpp-command": {
       "import": "./src/ocpp-command.ts"
     },
+    "./local-controller-alerts": {
+      "import": "./src/local-controller-alerts.ts"
+    },
+    "./local-controller-zone": {
+      "import": "./src/local-controller-zone.ts"
+    },
+    "./local-controller-sync": {
+      "import": "./src/local-controller-sync.ts"
+    },
     "./station-limit-check.service": {
       "import": "./src/station-limit-check.service.ts"
     },

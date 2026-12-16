@@ -97,10 +97,11 @@ export class SiteSimulationDriver {
           (extract(epoch FROM ends_at - now()) * 1000)::float8 AS remaining_ms,
           (status = 'running' AND ends_at > now()
             -- A site that gained a real station or was published to roaming stops its run's cars.
+            -- Operator stations only, as the start route counts them: a Local Controller is none.
             AND NOT EXISTS (
               SELECT 1 FROM charging_stations cs
               WHERE cs.site_id = site_simulation_runs.site_id AND cs.is_simulator = false
-                AND cs.is_conformance = false)
+                AND cs.is_conformance = false AND cs.kind = 'station')
             AND NOT EXISTS (
               SELECT 1 FROM ocpi_location_publish p
               WHERE p.site_id = site_simulation_runs.site_id AND p.is_published = true)

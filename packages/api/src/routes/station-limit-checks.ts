@@ -247,6 +247,11 @@ const ERROR_REPLIES: Record<
     error: 'The station is not idle: every connector must report Available',
     code: 'LIMIT_CHECK_STATION_NOT_IDLE',
   },
+  controller_zone: {
+    status: 400,
+    error: 'A local controller sets the limits of this station',
+    code: 'CHARGING_PROFILE_LOAD_MANAGED',
+  },
   no_profile_id: {
     status: 409,
     error: 'The station leaves no profile id for the test profiles below the TxProfile range',

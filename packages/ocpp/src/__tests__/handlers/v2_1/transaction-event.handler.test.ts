@@ -85,6 +85,17 @@ vi.mock('../../../handlers/supported-limits.js', async (importOriginal) => ({
   stationSupportedLimits: supportedLimitsMock,
 }));
 
+// The refused late token stop (controller review M2): membership and the stop itself.
+const memberMock = vi.fn().mockResolvedValue(false);
+const refusedStopMock = vi.fn().mockResolvedValue(true);
+vi.mock('../../../handlers/v2_1/refused-late-transaction-stop.js', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('../../../handlers/v2_1/refused-late-transaction-stop.js')
+  >()),
+  isControllerMember: memberMock,
+  stopRefusedLateTransaction: refusedStopMock,
+}));
+
 vi.mock('drizzle-orm', () => ({
   or: vi.fn((...args: unknown[]) => ({ type: 'or', args })),
   inArray: vi.fn((a: unknown, b: unknown) => ({ type: 'inArray', a, b })),
@@ -131,8 +142,8 @@ function makeCtx(
     payload,
     logger,
     eventBus: { publish: publishMock, subscribe: vi.fn(), drain: vi.fn(), track: vi.fn() },
-    correlator: {} as HandlerContext['correlator'],
-    dispatcher: {} as HandlerContext['dispatcher'],
+    correlator: {} as unknown as HandlerContext['correlator'],
+    dispatcher: {} as unknown as HandlerContext['dispatcher'],
   };
   return { ctx, publishMock };
 }
@@ -161,6 +172,8 @@ beforeEach(() => {
   grownCeilingMock.mockResolvedValue(null);
   raiseCeilingMock.mockReset();
   raiseCeilingMock.mockResolvedValue(false);
+  memberMock.mockResolvedValue(false);
+  refusedStopMock.mockResolvedValue(true);
 });
 
 describe('v2_1 TransactionEvent handler', () => {
@@ -462,6 +475,31 @@ describe('v2_1 TransactionEvent handler', () => {
           groupIdToken: { idToken: 'rfid-1', type: 'ISO14443' },
         },
       });
+    });
+
+    it('stops a controller member transaction whose token is refused, in the background', async () => {
+      whereResult = [
+        { id: 'dtk_3', driverId: 'drv_3', isActive: false, expiresAt: null, revokedAt: null },
+      ];
+      memberMock.mockResolvedValue(true);
+      const { handleTransactionEvent } = transactionEventHandlerModule;
+      const { ctx } = makeCtx(startedWithToken());
+      const response = await handleTransactionEvent(ctx);
+      expect((response['idTokenInfo'] as { status: string }).status).toBe('Blocked');
+      expect(refusedStopMock).toHaveBeenCalledOnce();
+      expect(refusedStopMock.mock.calls[0]?.slice(1)).toEqual(['CS-001', 'sta_db_1', 'tx-tok']);
+      expect(ctx.eventBus.track).toHaveBeenCalledOnce();
+    });
+
+    it('sends no stop for a refused token of a station connected directly and online', async () => {
+      whereResult = [
+        { id: 'dtk_3', driverId: 'drv_3', isActive: false, expiresAt: null, revokedAt: null },
+      ];
+      const { handleTransactionEvent } = transactionEventHandlerModule;
+      const { ctx } = makeCtx(startedWithToken());
+      await handleTransactionEvent(ctx);
+      expect(memberMock).toHaveBeenCalledOnce();
+      expect(refusedStopMock).not.toHaveBeenCalled();
     });
 
     it('returns Blocked for an inactive token', async () => {

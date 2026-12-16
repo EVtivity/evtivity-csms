@@ -538,6 +538,7 @@ async function attachReported(
   actor: SimAuditActor,
   log: ServiceLogger | undefined,
   executor: SimDb,
+  fields: SimFields = {},
 ): Promise<ReportedStationSimResult> {
   const existing = await openStationAttachment(stationId, executor);
   if (existing != null) {
@@ -560,7 +561,7 @@ async function attachReported(
   return executor.transaction(async (tx): Promise<ReportedStationSimResult> => {
     const { sim } = await ensureSim(
       iccid,
-      { actor: simActor, ...(log != null ? { log } : {}) },
+      { actor: simActor, fields, ...(log != null ? { log } : {}) },
       tx,
     );
     for (let attempt = 0; attempt < ATTACH_ATTEMPTS; attempt++) {
@@ -647,6 +648,42 @@ async function closeOnIccidChange(
     executor,
   );
   return closed != null;
+}
+
+/** An IMSI as the SIM inventory stores it (up to 15 digits), else null. */
+function reportedImsi(value: string | null | undefined): string | null {
+  const imsi = value?.trim() ?? '';
+  return /^\d{1,15}$/.test(imsi) ? imsi : null;
+}
+
+/**
+ * BootNotification with another ICCID than the stored one while a SIM
+ * provider switch is on (owner decision 2026-12-15, E10): after the
+ * `iccid_changed` close, the reported SIM is found or created by ICCID (a new
+ * SIM takes the reported IMSI) and attached as on a Refresh
+ * (`attachReportedStationSim`): `reported`, unconfirmed, with no attaching
+ * user. It never displaces: a SIM open elsewhere stays there
+ * (`attached_elsewhere`), an inactive SIM is not attached (`sim_inactive`),
+ * and a SIM attached before whose ICCID is the reported one keeps its
+ * attachment. Nothing is confirmed and no provider is called, so nothing is
+ * fetched until a person with access to every site confirms it. The caller
+ * checks the switches; with both off only the close runs (E19).
+ */
+export async function attachStationSimOnBoot(
+  stationId: string,
+  imsi: string | null,
+  log?: ServiceLogger,
+  executor: SimDb = db,
+): Promise<ReportedStationSimResult> {
+  const fields: SimFields = {};
+  const stored = reportedImsi(imsi);
+  if (stored != null) fields.imsi = stored;
+  return withPlanPush(
+    executor,
+    () => Promise.resolve([stationId]),
+    log,
+    () => attachReported(stationId, BOOT_ACTOR, log, executor, fields),
+  );
 }
 
 /**

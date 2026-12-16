@@ -930,6 +930,22 @@ export async function recordStationRateUnit(
   `;
 }
 
+/**
+ * Forgets the units a Local Controller proved for its zone budget: the budget
+ * always goes out in A, so a W stored from an earlier refusal is wrong. Run on
+ * an accepted controller boot and on a delegation change.
+ */
+export async function clearControllerRateUnits(
+  sql: postgres.Sql,
+  controllerDbId: string,
+): Promise<void> {
+  await sql`
+    UPDATE charging_stations SET load_limit_rate_units = NULL
+    WHERE id = ${controllerDbId} AND kind = 'local_controller'
+      AND load_limit_rate_units IS NOT NULL
+  `;
+}
+
 /** The applied allocations after a station's limit method changes, under the site row lock. */
 export function allocationsAfterMethodChange(
   applied: unknown,

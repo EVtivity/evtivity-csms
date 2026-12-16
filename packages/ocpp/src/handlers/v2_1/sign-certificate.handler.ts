@@ -1,10 +1,12 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { isPncEnabled } from '@evtivity/database';
+import { client, isLocalControllerEnabled, isPncEnabled } from '@evtivity/database';
 import type { HandlerContext } from '../../server/middleware/pipeline.js';
 import { getPkiProvider } from '../../services/pki/index.js';
 import { isValidCsr, markCsrFailed, recordCsrRequest } from '../../services/pki/csr-requests.js';
+import { isLcCertificateRequest, lcCsrProblem } from '../../services/pki/lc-certificate.js';
+import { LC_CERTIFICATE_TYPE } from '@evtivity/lib/local-controller';
 
 /**
  * SignCertificate (OCPP 2.1 A02, A03; the 1.6 Security Whitepaper message has
@@ -18,7 +20,10 @@ export async function handleSignCertificate(ctx: HandlerContext): Promise<Record
     csr: string;
     certificateType?: string;
     requestId?: number;
+    customData?: unknown;
   };
+
+  if (isLcCertificateRequest(request)) return handleLcCertificateRequest(ctx, request);
 
   ctx.logger.info(
     { stationId: ctx.stationId, certificateType: request.certificateType },
@@ -111,5 +116,66 @@ export async function handleSignCertificate(ctx: HandlerContext): Promise<Record
     }
   }
 
+  return { status: 'Accepted' };
+}
+
+/**
+ * An LCCertificate request ([LC-WP] 3.4, plan 8.3). Signed only on a Local
+ * Controller's own connection, only while it reports the othercertificate
+ * customization enabled, and only for its registered DNS name (LC.019). It
+ * never goes to a PKI provider: the operator CA signs it, or without one the
+ * operator signs it on the controller page and the API checks the signed
+ * certificate before CertificateSigned goes out. Any other
+ * connection's request is refused and logged as a security event (I10).
+ * With an operator CA stored, the CSMS signs it at once (lc-auto-sign.ts).
+ */
+async function handleLcCertificateRequest(
+  ctx: HandlerContext,
+  request: { csr: string; requestId?: number },
+): Promise<Record<string, unknown>> {
+  const refuse = async (reason: string): Promise<Record<string, unknown>> => {
+    ctx.logger.warn({ stationId: ctx.stationId, reason }, 'LCCertificate request refused');
+    if (ctx.stationDbId != null) {
+      try {
+        await client`
+          INSERT INTO connection_logs (station_id, event, metadata)
+          VALUES (${ctx.stationDbId}, 'lc_certificate_refused', ${client.json({ reason })})
+        `;
+      } catch (err) {
+        // fail-open: the request is refused either way
+        ctx.logger.warn({ err, stationId: ctx.stationId }, 'LCCertificate refusal not logged');
+      }
+    }
+    return { status: 'Rejected' };
+  };
+  if (ctx.stationDbId == null) return refuse('Unknown connection');
+  if (!(await isLocalControllerEnabled())) return refuse('Local controllers are turned off');
+  const [controller] = await client<{ dns_name: string; other_certificate_enabled: boolean }[]>`
+    SELECT lc.dns_name, lc.other_certificate_enabled
+    FROM charging_stations cs
+    JOIN local_controllers lc ON lc.station_id = cs.id
+    WHERE cs.id = ${ctx.stationDbId} AND cs.kind = 'local_controller'
+  `;
+  if (controller == null) return refuse('Not a Local Controller connection');
+  if (!controller.other_certificate_enabled) {
+    return refuse('The othercertificate customization is not reported enabled');
+  }
+  if (!(await isValidCsr(request.csr))) return refuse('The CSR is not a valid PKCS#10 request');
+  const problem = lcCsrProblem(request.csr, controller.dns_name);
+  if (problem != null) return refuse(problem);
+  const csrId = await recordCsrRequest({
+    stationDbId: ctx.stationDbId,
+    csr: request.csr,
+    certificateType: LC_CERTIFICATE_TYPE,
+    requestId: request.requestId ?? null,
+  });
+  ctx.logger.info({ stationId: ctx.stationId, csrId }, 'LCCertificate CSR queued');
+  // Signed after this answer goes out, by the operator CA when one is stored.
+  await ctx.eventBus.publish({
+    eventType: 'localController.CertificateRequested',
+    aggregateType: 'ChargingStation',
+    aggregateId: ctx.stationId,
+    payload: { stationId: ctx.stationId, stationDbId: ctx.stationDbId, csrId },
+  });
   return { status: 'Accepted' };
 }

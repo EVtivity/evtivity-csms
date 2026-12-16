@@ -191,7 +191,7 @@ describe('Webhook routes', () => {
     });
   });
 
-  it('returns 401 WEBHOOK_SIGNATURE_INVALID when Adyen Basic auth is wrong', async () => {
+  it('returns 401 WEBHOOK_AUTH_INVALID when Adyen Basic auth is wrong', async () => {
     mockIngestPaymentWebhook.mockRejectedValueOnce(
       new WebhookSignatureError('invalid', 'Wrong Basic auth', { kind: 'auth' }),
     );
@@ -199,7 +199,7 @@ describe('Webhook routes', () => {
     const res = await postWebhook({ authorization: 'Basic d3Jvbmc6d3Jvbmc=' }, 'adyen');
 
     expect(res.statusCode).toBe(401);
-    expect(res.json()).toEqual({ error: 'Invalid signature', code: 'WEBHOOK_SIGNATURE_INVALID' });
+    expect(res.json()).toEqual({ error: 'Invalid credentials', code: 'WEBHOOK_AUTH_INVALID' });
   });
 
   it('returns 400 WEBHOOK_SIGNATURE_INVALID when an Adyen item HMAC is wrong', async () => {

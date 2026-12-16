@@ -4,7 +4,12 @@
 import { X509Certificate } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
 import type postgres from 'postgres';
-import { getRegistrationPolicy, stationAuditLog, writeAudit } from '@evtivity/database';
+import {
+  getRegistrationPolicy,
+  isLocalControllerEnabled,
+  stationAuditLog,
+  writeAudit,
+} from '@evtivity/database';
 import type { Logger } from '@evtivity/lib';
 import { logConnectionEvent, logConnectionFailure } from './connection-log.js';
 import { hasSimulatorMarker, reconcileSimulatorIdentity } from './simulator-identity.js';
@@ -24,6 +29,7 @@ export type AuthFailure =
   | 'client_certificate'
   | 'credentials'
   | 'locked_out'
+  | 'local_controller_disabled'
   | 'unavailable';
 
 export interface AuthResult {
@@ -42,6 +48,16 @@ export interface AuthResult {
    * at boot status Pending and the boot guard refuses other CALLs.
    */
   awaitingApproval?: boolean | undefined;
+  /** The connection is a Local Controller's own (charging_stations.kind local_controller). */
+  localController?: boolean | undefined;
+  /** The station is a Local Controller member (charging_stations.local_controller_id set). */
+  localControllerMember?: boolean | undefined;
+  /**
+   * The charging_stations.id of the Local Controller whose client certificate
+   * opened this member connection (profile 3, LC.083). Unset for a direct
+   * connection and for a profile 2 member (its password is relayed as is).
+   */
+  viaLocalControllerId?: string | undefined;
 }
 
 export interface AuthRejection {
@@ -69,6 +85,7 @@ export function rejectionFor(auth: AuthResult): AuthRejection {
     case 'unknown_station':
       return { status: 404, message: 'Not Found' };
     case 'blocked':
+    case 'local_controller_disabled':
       return { status: 403, message: 'Forbidden' };
     case 'locked_out':
       return {
@@ -193,6 +210,7 @@ export async function authenticateConnection(
   const rows = await sql`
     SELECT cs.id, cs.security_profile, cs.pending_security_profile, cs.basic_auth_password_hash,
            cs.availability, cs.onboarding_status, cs.is_simulator, cs.ocpp_protocol,
+           cs.local_controller_id, cs.kind,
            css.enabled AS css_enabled, css.marker_seen_at AS css_marker_seen_at
     FROM charging_stations cs
     LEFT JOIN css_stations css ON css.station_id = cs.station_id
@@ -208,6 +226,8 @@ export async function authenticateConnection(
         onboarding_status: string;
         is_simulator?: boolean | null;
         ocpp_protocol?: string | null;
+        local_controller_id?: string | null;
+        kind?: string | null;
         css_enabled?: boolean | null;
         css_marker_seen_at?: Date | null;
       }
@@ -232,6 +252,20 @@ export async function authenticateConnection(
       stationDbId: station.id,
       error: 'Station is blocked',
       failure: 'blocked',
+    };
+  }
+
+  // While Local Controllers are off, a controller's own connection is refused
+  // (security review AUTH-I3): the CSMS does no controller work, so nothing on
+  // its connection is wanted. A failed switch read counts as off.
+  if (station.kind === 'local_controller' && !(await isLocalControllerEnabled())) {
+    logger.warn({ stationId }, 'Connection rejected: Local Controllers are off');
+    return {
+      authenticated: false,
+      stationId,
+      stationDbId: station.id,
+      error: 'Local Controllers are off',
+      failure: 'local_controller_disabled',
     };
   }
 
@@ -287,7 +321,13 @@ export async function authenticateConnection(
     const awaitingApproval =
       station.onboarding_status === 'pending' &&
       (await getRegistrationPolicy()) === 'approval-required';
-    result = { ...result, onboardingStatus: station.onboarding_status, awaitingApproval };
+    result = {
+      ...result,
+      onboardingStatus: station.onboarding_status,
+      awaitingApproval,
+      ...(station.kind === 'local_controller' ? { localController: true } : {}),
+      ...(station.local_controller_id != null ? { localControllerMember: true } : {}),
+    };
   }
 
   // A simulator-flagged station: tell the simulator from a real station that
@@ -328,6 +368,43 @@ export async function authenticateConnection(
   return result;
 }
 
+/**
+ * The Local Controller whose active ChargingStationCertificate is the
+ * presented certificate, when `localControllerId` (the member's
+ * charging_stations.local_controller_id) names a registered controller.
+ * Null otherwise: a non-member, a member at another site than its
+ * controller, another controller's certificate, a revoked or replaced
+ * certificate (plan 8.2, I10).
+ */
+export async function localControllerCertificateMatch(
+  sql: postgres.Sql,
+  memberDbId: string,
+  localControllerId: string | null,
+  normalizedSerial: string,
+  presentedFingerprint: string | undefined,
+): Promise<string | null> {
+  if (localControllerId == null || presentedFingerprint == null) return null;
+  if (!(await isLocalControllerEnabled())) return null;
+  const rows = await sql`
+    SELECT sc.certificate FROM station_certificates sc
+    JOIN charging_stations lc ON lc.id = sc.station_id
+    WHERE sc.station_id = ${localControllerId}
+      AND lc.kind = 'local_controller'
+      AND lc.onboarding_status <> 'blocked'
+      AND UPPER(REGEXP_REPLACE(sc.serial_number, '[^0-9A-Fa-f]', '', 'g')) = ${normalizedSerial}
+      AND sc.status = 'active'
+      AND sc.certificate_type = 'ChargingStationCertificate'
+      AND EXISTS (
+        SELECT 1 FROM charging_stations m
+        WHERE m.id = ${memberDbId} AND m.local_controller_id = lc.id AND m.site_id = lc.site_id
+      )
+    LIMIT 10
+  `;
+  return rows.some((row) => certificateFingerprint(row['certificate']) === presentedFingerprint)
+    ? localControllerId
+    : null;
+}
+
 async function storeNegotiatedProtocol(
   sql: postgres.Sql,
   stationDbId: string,
@@ -356,7 +433,11 @@ interface ProfileAuthContext {
   sql: postgres.Sql;
   logger: Logger;
   stationId: string;
-  station: { id: string; basic_auth_password_hash: string | null };
+  station: {
+    id: string;
+    basic_auth_password_hash: string | null;
+    local_controller_id?: string | null;
+  };
   remoteAddress: string | null;
   // TLS on the socket, or reported by a trusted load balancer that ended it.
   viaTls: boolean;
@@ -430,7 +511,11 @@ async function authenticateForProfile(
       };
     }
 
-    const tlsSocket = req.socket as import('node:tls').TLSSocket;
+    // The TLS server hands a TLSSocket; only its peer certificate check is read.
+    const tlsSocket = req.socket as unknown as Pick<
+      import('node:tls').TLSSocket,
+      'getPeerCertificate' | 'authorized' | 'authorizationError'
+    >;
     const cert = tlsSocket.getPeerCertificate();
     if (Object.keys(cert).length === 0) {
       await logEvent(
@@ -520,6 +605,25 @@ async function authenticateForProfile(
     const registered = certRows.some(
       (row) => certificateFingerprint(row['certificate']) === presentedFingerprint,
     );
+    // LC.083: a member of a Local Controller is relayed with the controller's
+    // own client certificate. It is accepted only for the controller whose id
+    // the station row carries, never for any other station.
+    const viaLocalControllerId = registered
+      ? null
+      : await localControllerCertificateMatch(
+          sql,
+          station.id,
+          station.local_controller_id ?? null,
+          normalizedSerial,
+          presentedFingerprint,
+        );
+    if (viaLocalControllerId != null) {
+      logger.debug(
+        { stationId, localControllerId: viaLocalControllerId, certSerial: normalizedSerial },
+        'SP3: authenticated via the Local Controller certificate of a member',
+      );
+      return { authenticated: true, stationId, stationDbId: station.id, viaLocalControllerId };
+    }
     if (!registered) {
       await logEvent(
         sql,

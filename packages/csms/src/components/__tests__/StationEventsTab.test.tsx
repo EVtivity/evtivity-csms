@@ -63,7 +63,7 @@ describe('StationEventsTab', () => {
     expect(screen.getByText('stations.events')).not.toBeNull();
     expect(screen.getByText('stations.seqNo')).not.toBeNull();
     expect(getMock).toHaveBeenCalledTimes(1);
-    expect(getMock).toHaveBeenCalledWith('/v1/stations/sta_1/events?page=1&limit=25');
+    expect(getMock).toHaveBeenCalledWith('/v1/stations/sta_1/events?page=1&limit=10');
   });
 
   it('expands a row to formatted JSON with a copy button and collapses it again', async () => {

@@ -20,6 +20,7 @@ import {
 import { ClockAlignedScheduler } from './clock-aligned-scheduler.js';
 import { isTlsReachable } from './tls-probe.js';
 import { config as cssConfig, simulatorServerUrls } from './lib/config.js';
+import { readMemberControllerUrl } from './member-controller-url.js';
 import { readStationSim } from './station-sim-read.js';
 import { logger } from './lib/logger.js';
 import { isStationStuck, MAX_HEAL_ATTEMPTS, MAX_HEAL_PER_TICK } from './simulator-heal.js';
@@ -515,7 +516,9 @@ export class SimulatorManager {
 
     // Only the OCPP server: a stored URL on another origin would get the
     // station password or certificate.
-    if (!isAllowedSimulatorTarget(targetUrl, simulatorServerUrls())) {
+    // A member's target may also be its Local Controller (the CSMS moved it there).
+    const memberUrl = await readMemberControllerUrl(this.sql, stationId);
+    if (!isAllowedSimulatorTarget(targetUrl, [...simulatorServerUrls(), memberUrl])) {
       if (!this.refusedTargets.has(stationId)) {
         this.refusedTargets.add(stationId);
         logger.warn(

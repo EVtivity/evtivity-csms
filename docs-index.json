@@ -205,6 +205,41 @@
     "description": "Manage offline authorization tokens stored on each charging station."
   },
   {
+    "path": "/docs/csms/local-controller-certificates",
+    "title": "Local Controller Certificates",
+    "description": "Set up the Local Controller CA and its domain suffix, sign controller server certificates automatically or by hand, and install the CA on member stations."
+  },
+  {
+    "path": "/docs/csms/local-controller-firmware",
+    "title": "Local Controller Firmware",
+    "description": "Serve station firmware from a Local Controller in a firmware campaign, and update or restart the controller itself."
+  },
+  {
+    "path": "/docs/csms/local-controller-members",
+    "title": "Local Controller Members",
+    "description": "Connect stations through a Local Controller and back to the CSMS directly, and see what the member list and the station page show."
+  },
+  {
+    "path": "/docs/csms/local-controller-offline",
+    "title": "Local Controller Offline Operation",
+    "description": "See what a site with a Local Controller does while the CSMS is unreachable, which alerts you get, and how to handle transaction messages the controller holds."
+  },
+  {
+    "path": "/docs/csms/local-controller-power-sharing",
+    "title": "Local Power Sharing",
+    "description": "Hand a panel to a Local Controller so it shares one power budget among its member stations, also while the CSMS is unreachable."
+  },
+  {
+    "path": "/docs/csms/local-controller-register",
+    "title": "Register a Local Controller",
+    "description": "Register a Local Controller before it connects, read its page and tabs, set its functions, and handle a station that reports itself as an unregistered controller."
+  },
+  {
+    "path": "/docs/csms/local-controllers",
+    "title": "Local Controllers",
+    "description": "Learn what an OCPP Local Controller does, when a site needs one, and how to turn the feature on in the CSMS."
+  },
+  {
     "path": "/docs/csms/maintenance",
     "title": "Maintenance Mode",
     "description": "Schedule per-site maintenance windows that mark stations unavailable, stop sessions gracefully, and cancel overlapping reservations."

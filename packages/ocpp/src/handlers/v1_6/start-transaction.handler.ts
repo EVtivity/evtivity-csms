@@ -3,18 +3,40 @@
 
 import { CARD_CHARGE_SCOPE_REASON, USAGE_LIMIT_REASON } from '@evtivity/lib/fleet-usage-limits';
 import { sql as dsql } from 'drizzle-orm';
-import { db } from '@evtivity/database';
+import { client, db } from '@evtivity/database';
 import type { HandlerContext } from '../../server/middleware/pipeline.js';
 import type { StartTransaction } from '@evtivity/ocpp-protocol/generated/v1_6/types/messages/StartTransaction';
 import type { StartTransactionResponse } from '@evtivity/ocpp-protocol/generated/v1_6/types/messages/StartTransactionResponse';
-import type { AuthorizeTokenInput } from '../../authorization/authorize-context.js';
+import type {
+  AuthorizeStatus,
+  AuthorizeTokenInput,
+} from '../../authorization/authorize-context.js';
 import {
   authorizeToken,
   logAuthorizeDecision,
   recordAuthorizeDecision,
 } from '../../authorization/authorize-token.js';
 import { vehicleIdFromIdTag } from '@evtivity/lib/vehicle-id';
+import { projectionQueueFor, transactionKey } from '../../server/projection-queue.js';
+import {
+  isControllerMember,
+  stopRefusedLateTransaction,
+} from '../v2_1/refused-late-transaction-stop.js';
 import { idTagInfoFor } from './id-tag-info.js';
+
+/**
+ * Decisions that refuse the transaction (StopTransactionOnInvalidId), the
+ * statuses the 2.x refused late stop uses. ConcurrentTx is left to the station.
+ */
+const REFUSED_STATUSES: ReadonlySet<AuthorizeStatus> = new Set<AuthorizeStatus>([
+  'blocked',
+  'expired',
+  'invalid',
+  'not_at_this_location',
+  'not_at_this_time',
+]);
+
+const PROJECTION_SETTLE_TIMEOUT_MS = 5000;
 
 async function nextOcpp16TransactionId(ctx: HandlerContext): Promise<number> {
   try {
@@ -157,6 +179,11 @@ export async function handleStartTransaction(
   logAuthorizeDecision(input, decision, ctx.logger);
   recordAuthorizeDecision(input, decision, ctx.logger);
 
+  const startRefused =
+    decision.outcome === 'no_credit' ||
+    decision.reason === CARD_CHARGE_SCOPE_REASON ||
+    decision.reason === USAGE_LIMIT_REASON;
+
   await ctx.eventBus.publish({
     eventType: 'ocpp.TransactionEvent',
     aggregateType: 'Transaction',
@@ -177,13 +204,38 @@ export async function handleStartTransaction(
       ...(vehicleId != null ? { vehicleId } : {}),
       // A start refused for no credit, a fleet card outside its charge scope
       // or a reached usage limit: the gate waits for the station to end it.
-      ...(decision.outcome === 'no_credit' ||
-      decision.reason === CARD_CHARGE_SCOPE_REASON ||
-      decision.reason === USAGE_LIMIT_REASON
-        ? { startRefusal: 'no_credit' }
-        : {}),
+      ...(startRefused ? { startRefusal: 'no_credit' } : {}),
     },
   });
+
+  // A refused idTag in a StartTransaction a Local Controller answered for its
+  // member while the CSMS was unreachable: the controller drops this late reply,
+  // so the station never sees the refusal. The CSMS stops the transaction once,
+  // in the background, as for a 2.x TransactionEvent (controller review M2).
+  // Starts refused for credit, charge scope or usage limits stay with the
+  // payment gate.
+  if (
+    !startRefused &&
+    REFUSED_STATUSES.has(decision.status) &&
+    (await isControllerMember(client, ctx.stationDbId, ctx.logger))
+  ) {
+    const lane = transactionKey(ctx.stationId, String(transactionId));
+    const queue = projectionQueueFor(ctx.eventBus);
+    void ctx.eventBus.track(
+      stopRefusedLateTransaction(
+        {
+          sql: client,
+          logger: ctx.logger,
+          waitForSession: () => queue.settled([lane], PROJECTION_SETTLE_TIMEOUT_MS),
+          requestStop: (stationId, txId) =>
+            ctx.dispatcher.requestStopTransaction(stationId, { transactionId: txId }),
+        },
+        ctx.stationId,
+        ctx.stationDbId,
+        String(transactionId),
+      ),
+    );
+  }
 
   const response: StartTransactionResponse = { transactionId, idTagInfo: idTagInfoFor(decision) };
   return response as unknown as Record<string, unknown>;

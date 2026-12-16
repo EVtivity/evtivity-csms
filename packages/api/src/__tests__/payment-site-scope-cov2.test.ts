@@ -37,10 +37,10 @@ describe('paymentRecordsOfOperatorStations', () => {
     const { sql } = new PgDialect().sqlToQuery(paymentRecordsOfOperatorStations());
     const normalized = sql.replace(/\s+/g, ' ');
     expect(normalized).toContain(
-      'NOT EXISTS (SELECT 1 FROM charging_stations conf_st WHERE conf_st.id = (SELECT "charging_sessions"."station_id" FROM "charging_sessions" WHERE "charging_sessions"."id" = "payment_records"."session_id") AND conf_st.is_conformance)',
+      `NOT EXISTS (SELECT 1 FROM charging_stations conf_st WHERE conf_st.id = (SELECT "charging_sessions"."station_id" FROM "charging_sessions" WHERE "charging_sessions"."id" = "payment_records"."session_id") AND (conf_st.is_conformance OR conf_st.kind <> 'station'))`,
     );
     expect(normalized).toContain(
-      'NOT EXISTS (SELECT 1 FROM charging_stations conf_st WHERE conf_st.id = (SELECT "reservations"."station_id" FROM "reservations" WHERE "reservations"."id" = "payment_records"."reservation_id") AND conf_st.is_conformance)',
+      `NOT EXISTS (SELECT 1 FROM charging_stations conf_st WHERE conf_st.id = (SELECT "reservations"."station_id" FROM "reservations" WHERE "reservations"."id" = "payment_records"."reservation_id") AND (conf_st.is_conformance OR conf_st.kind <> 'station'))`,
     );
   });
 });

@@ -7,6 +7,7 @@ import { useTranslation } from 'react-i18next';
 import { api } from '@/lib/api';
 import { OcppLogTable } from '@/components/OcppLogTable';
 import type { OcppLogEntry } from '@/components/OcppLogTable';
+import { useListPage } from '@/hooks/use-list-page';
 
 interface OcppLogsResponse {
   data: OcppLogEntry[];
@@ -21,12 +22,11 @@ interface OcppMessageLogProps {
 
 export function OcppMessageLog({ stationDbId, timezone }: OcppMessageLogProps): React.JSX.Element {
   const { t } = useTranslation();
-  const [page, setPage] = useState(1);
+  const { page, setPage, pageSize: limit, pageCount } = useListPage();
   const [actionFilter, setActionFilter] = useState('');
-  const limit = 10;
 
   const { data, isLoading, isError, refetch } = useQuery({
-    queryKey: ['stations', stationDbId, 'ocpp-logs', page, actionFilter],
+    queryKey: ['stations', stationDbId, 'ocpp-logs', page, limit, actionFilter],
     queryFn: () => {
       const params = new URLSearchParams({
         page: String(page),
@@ -43,7 +43,7 @@ export function OcppMessageLog({ stationDbId, timezone }: OcppMessageLogProps): 
   const entries = data?.data ?? [];
   const total = data?.total ?? 0;
   const actions = data?.actions ?? [];
-  const totalPages = Math.max(1, Math.ceil(total / limit));
+  const totalPages = pageCount(total);
 
   return (
     <OcppLogTable

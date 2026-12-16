@@ -32,6 +32,7 @@ const ALL_ON = {
   fleetEnabled: true,
   aiInsightsEnabled: true,
   simEnabled: true,
+  localControllerEnabled: true,
   paymentTerminalsEnabled: true,
   simsExist: true,
 };
@@ -169,6 +170,20 @@ describe('SIMs entry', () => {
     expect(none.map((e) => e.to)).not.toContain('/sims');
     const one = visibleNavEntries(['sims:read'], { ...ALL_ON, simsExist: true }, false);
     expect(one.map((e) => e.to)).toContain('/sims');
+  });
+});
+
+describe('Local Controllers entry', () => {
+  it('shows only while Local Controllers are on (off by default)', () => {
+    const on = visibleNavEntries(['stations:read'], ALL_ON, true).map((e) => e.to);
+    expect(on).toContain('/local-controllers');
+    const off = visibleNavEntries(
+      ['stations:read'],
+      { ...ALL_ON, localControllerEnabled: false },
+      true,
+    ).map((e) => e.to);
+    expect(off).not.toContain('/local-controllers');
+    expect(off).toContain('/stations');
   });
 });
 

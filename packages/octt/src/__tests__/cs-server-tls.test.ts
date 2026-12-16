@@ -43,7 +43,7 @@ function open(
     });
     let peerSubject: string | undefined;
     ws.once('upgrade', (res) => {
-      const socket = res.socket as import('node:tls').TLSSocket;
+      const socket = res.socket as unknown as import('node:tls').TLSSocket;
       peerSubject = String(socket.getPeerCertificate().subject.O);
     });
     ws.once('open', () => {

@@ -79,7 +79,13 @@ import {
   summarizeSiteCapacity,
   type UnboundBreachNode,
 } from '@evtivity/load-rules/load-management-rules';
-import { type SiteAllocation, computeSiteAllocation } from './load-management-site-allocation.js';
+import {
+  type DelegatedSiteZones,
+  type SiteAllocation,
+  computeSiteAllocation,
+} from './load-management-site-allocation.js';
+import { sendZoneConfig } from './local-controller-zone.js';
+import { sendOcppCommandAndWait } from './ocpp-command.js';
 import type { StationPowerInfo } from '@evtivity/load-rules/load-management-model';
 import { planOwnedSessions, clearHeldPlanProfiles } from './load-management-plan-bridge.js';
 import {
@@ -88,10 +94,10 @@ import {
   type CreditLimit,
   allocationKey,
   prepareAllocationSend,
-  stationRates,
   runLimitSend,
 } from './load-management-send.js';
 import { LOAD_MANAGEMENT_REFRESH_MS } from '@evtivity/load-rules/load-management-profiles';
+import { stationRates } from '@evtivity/load-rules/load-management-allocate';
 import {
   refreshCreditProfiles,
   mightMap,
@@ -116,12 +122,18 @@ interface LoadManagementSiteRow {
 export interface SiteCycleSources {
   allocate: (
     previous: readonly AppliedAllocation[] | null,
-  ) => Promise<SiteAllocation & { status: { totalDrawKw: number; stations: StationPowerInfo[] } }>;
+  ) => Promise<
+    SiteAllocation &
+      DelegatedSiteZones & { status: { totalDrawKw: number; stations: StationPowerInfo[] } }
+  >;
+  /** Sends each delegated panel's controller its zone configuration when it changed (plan 7.6). */
+  syncZones?: (zones: NonNullable<DelegatedSiteZones['zoneConfigs']>) => Promise<void>;
   planOwnedSessions: (due: boolean) => Promise<Set<string> | null>;
   clearProfiles: (stationIds: string[]) => Promise<boolean>;
   /** Clears the depot plan TxProfiles the site's stations may still hold. */
   planProfiles: (
-    allocation: SiteAllocation & { status: { totalDrawKw: number; stations: StationPowerInfo[] } },
+    allocation: SiteAllocation &
+      DelegatedSiteZones & { status: { totalDrawKw: number; stations: StationPowerInfo[] } },
   ) => Promise<void>;
   isEnabled: () => Promise<boolean>;
   now: () => Date;
@@ -162,8 +174,13 @@ export function siteCycleSources(
       }),
     planOwnedSessions: (due) => planOwnedSessions(site.siteId, due, log),
     clearProfiles: (stationIds) => clearLoadManagementProfiles(stationIds, log),
+    // A member of a delegated panel takes no clear from the CSMS (safety spec 10.6).
     planProfiles: (allocation) =>
-      clearHeldPlanProfiles(site.siteId, allocation.status.stations, log),
+      clearHeldPlanProfiles(
+        site.siteId,
+        allocation.status.stations.filter((s) => allocation.zoneMembers?.has(s.id) !== true),
+        log,
+      ),
     isEnabled: async () => {
       const [state] = await db
         .select({ isEnabled: siteLoadManagement.isEnabled })
@@ -179,6 +196,17 @@ export function siteCycleSources(
       await endPausedSessions(choices, log);
     },
     storeHealth: (derive) => recordSiteLimitHealth(client, site.siteId, derive),
+    syncZones: async (zones) => {
+      for (const { zone, config } of zones) {
+        await sendZoneConfig(
+          (stationId, action, payload) =>
+            sendOcppCommandAndWait(stationId, action, payload, undefined, { noQueue: true }),
+          zone,
+          config,
+          log,
+        );
+      }
+    },
   };
 }
 
@@ -235,6 +263,13 @@ async function runSiteSend(
         : stored;
   const allocation = await sources.allocate(read);
   seen.allocation = allocation;
+  // Zone configurations go out beside the cycle: a slow controller never holds the send.
+  const zoneConfigs = allocation.zoneConfigs ?? [];
+  if (zoneConfigs.length > 0 && sources.syncZones != null) {
+    sources.syncZones(zoneConfigs).catch((err: unknown) => {
+      log.warn({ err, siteId: site.siteId }, 'Zone configuration not sent, retried next cycle');
+    });
+  }
   seen.nowMs = nowMs;
   const {
     status,
@@ -624,8 +659,13 @@ async function runSiteSend(
 
   // Stations that had a limit and are no longer managed (unassigned from
   // their circuit, moved to another site): remove the limit.
+  // A member of a delegated panel is dropped without a clear: its controller's limit
+  // carries the same profile id and stack level (safety spec 10.6, C-I4).
   const managedIds = new Set(managed.map((s) => s.id));
-  const released = (previous ?? []).filter((a) => !managedIds.has(a.stationDbId));
+  const zoneMembers = allocation.zoneMembers ?? new Set<string>();
+  const released = (previous ?? []).filter(
+    (a) => !managedIds.has(a.stationDbId) && !zoneMembers.has(a.stationDbId),
+  );
   if (sources.recordBreach != null) {
     await sources.recordBreach(allocation.unboundBreaches ?? [], now);
   }

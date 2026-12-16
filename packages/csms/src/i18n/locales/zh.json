@@ -138,6 +138,7 @@
   "status": {
     "online": "在线",
     "offline": "离线",
+    "offlineViaLocalController": "离线（通过本地控制器）",
     "available": "可用",
     "unavailable": "不可用",
     "faulted": "故障",
@@ -216,7 +217,8 @@
     "aiInsights": "AI 洞察",
     "paymentTerminals": "支付终端",
     "invoices": "发票",
-    "payments": "付款"
+    "payments": "付款",
+    "localControllers": "本地控制器"
   },
   "roaming": {
     "partners": {
@@ -1709,7 +1711,6 @@
           "other": "充电桩：读取信号失败。"
         }
       },
-      "fromProviderTitle": "来自提供商",
       "emptyNoIccid": "此充电桩没有 ICCID。请在详情选项卡中输入其 SIM 卡的 ICCID，或等待充电桩报告。",
       "goToDetails": "打开详情选项卡",
       "emptyNoProvider": "没有启用的 SIM 提供商。",
@@ -1792,7 +1793,9 @@
         "deviceModelChanged": "设备型号已更改",
         "firstDevice": "首个设备",
         "signalLow": "信号弱",
-        "signalRestored": "信号已恢复"
+        "signalRestored": "信号已恢复",
+        "simAttached": "SIM 卡已关联",
+        "simDetached": "SIM 卡已解除关联"
       },
       "disconnectReason": {
         "serverShutdown": "CSMS 已重启",
@@ -1806,7 +1809,6 @@
         "pending": "原因待定",
         "unknown": "原因未知"
       },
-      "sessionEnded": "结束于 {{time}}",
       "cellIdValue": "小区 {{cell}}",
       "sourceSim": "SIM",
       "sourceOcpp": "OCPP",
@@ -1868,6 +1870,23 @@
         "attachedElsewhere": "ICCID 已保存。其 SIM 已关联到另一个充电桩，因此未关联到此充电桩。",
         "simInactive": "ICCID 已保存。其 SIM 已停用，因此未关联到此充电桩。请在其 SIM 页面上重新启用。",
         "attachConflict": "ICCID 已保存。同时有其他 SIM 关联更改在运行，因此未关联 SIM。请在连接选项卡上点击刷新以关联它。"
+      },
+      "changed": {
+        "title": "SIM 卡已更换",
+        "text": "充电桩于 {{time}} 报告了 SIM 卡 {{to}}，取代 SIM 卡 {{from}}。",
+        "unconfirmed": "在具有所有充电站访问权限的用户确认之前，不会从服务商获取新 SIM 卡的任何数据。"
+      },
+      "history": {
+        "title": "SIM 卡历史",
+        "empty": "此充电桩尚未关联任何 SIM 卡。",
+        "unconfirmed": "未确认",
+        "columns": {
+          "sim": "SIM 卡",
+          "from": "开始",
+          "to": "结束",
+          "reason": "原因",
+          "source": "来源"
+        }
       }
     },
     "simCoverage": {
@@ -1971,7 +1990,6 @@
       "deleteAttachedReason": "删除前请先解除 SIM 的关联。",
       "inactiveReason": "此 SIM 已停用。请先重新启用。",
       "noRecentAlerts": "此 SIM 没有存储的 SIM 警报。",
-      "refreshTitle": "提供商数据",
       "refreshHint": "刷新只读取 SIM 提供商，不向充电桩发送任何内容。打开此页面不会获取任何数据。",
       "noProvider": "尚不知道此 SIM 的 SIM 提供商。刷新会查找它。",
       "providerNotFound": "没有已启用的 SIM 提供商认识此 SIM。",
@@ -4793,12 +4811,31 @@
     "sessionsAtOnceHelp": "适用于每张没有自身设定值的 RFID 卡。在卡上设定的值会替代此值。预付卡始终一次只能进行一个会话。请输入 1 到 {{max}} 之间的整数。",
     "sessionsAtOnceInvalid": "请输入 1 到 {{max}} 之间的整数。",
     "sessionsAtOnceSaveFailed": "保存失败，请重试。",
+    "listPageSize": {
+      "title": "列表每页行数",
+      "description": "CSMS 和充电门户中每个分页列表每页显示的行数。行数取决于屏幕宽度。",
+      "desktop": "桌面",
+      "desktopHelp": "宽度 1280 像素及以上的屏幕。5 到 100 的整数。",
+      "tablet": "平板",
+      "tabletHelp": "宽度 768 到 1279 像素的屏幕。5 到 100 的整数。",
+      "mobile": "手机",
+      "mobileHelp": "宽度小于 768 像素的屏幕。5 到 100 的整数。",
+      "invalid": "请输入 {{min}} 到 {{max}} 的整数。",
+      "saveFailed": "列表每页行数未保存。"
+    },
     "updateCheck": {
       "title": "更新检查",
       "description": "有更新的 EVtivity CSMS 版本发布时通知管理员。",
       "enabled": "检查新版本",
       "enabledDesc": "服务器每天从 evtivity.com 读取一次最新版本号，有更新版本发布时，管理员会在仪表板上看到通知。只有服务器的 IP 地址会到达 evtivity.com，浏览器从不访问它。此设置关闭时，不发送任何内容。",
       "offEffect": "服务器不再从 evtivity.com 读取最新版本，有更新版本发布时管理员也不会再看到通知。"
+    },
+    "localController": {
+      "title": "本地控制器",
+      "description": "充电站网关，将充电桩中继到 CSMS，并在连接中断时继续分配功率。",
+      "enabled": "启用本地控制器",
+      "enabledDesc": "在菜单中显示本地控制器页面，并允许充电桩通过已注册的本地控制器连接。此设置关闭时，CSMS 不执行任何本地控制器相关工作，并将报告自己为控制器的充电桩视为普通充电桩。",
+      "offEffect": "本地控制器页面从菜单中移除，其操作被拒绝，CSMS 停止发送控制器成员列表、证书和警报。"
     },
     "station": {
       "title": "充电桩",
@@ -4842,6 +4879,32 @@
       "defaultMaxPower": "默认车辆最大功率（W）",
       "defaultMaxPowerHelp": "车辆未报告功率上限时，充电曲线假定的车辆功率上限。连接器的最大功率仍然适用。",
       "defaultMaxPowerRange": "请输入 {{min}} 到 {{max}} 之间的整数瓦数。"
+    },
+    "localControllerCa": {
+      "title": "本地控制器 CA",
+      "description": "CSMS 用于自动签发本地控制器服务器证书的 CA。充电桩必须信任其证书。没有它时，您需要在控制器页面逐个签发请求。",
+      "configured": "已配置",
+      "notConfigured": "未配置",
+      "generate": "生成 CA",
+      "upload": "上传 CA",
+      "generateDescription": "创建一个新的 ECDSA P-256 CA，有效期 10 年。其私钥加密保存在 CSMS 中，永不显示。",
+      "uploadDescription": "保存您自己的 CA 证书及其私钥。证书必须是可签发证书的 CA，并且至少还有 90 天有效期。私钥加密保存，永不显示。",
+      "replaceWarning": "这将替换已保存的 CA。请先在充电桩上安装新的 CA 证书，然后更换每个控制器的证书。旧 CA 签发的证书在到期前仍然有效。",
+      "subject": "主题",
+      "source": "来源",
+      "sourceGenerated": "由 CSMS 生成",
+      "sourceUploaded": "已上传",
+      "validTo": "有效期至",
+      "certificate": "CA 证书",
+      "certificatePem": "CA 证书 (PEM)",
+      "privateKeyPem": "私钥 (PEM)",
+      "privateKeyHelp": "未加密的 PEM 私钥：ECDSA P-256、P-384、P-521 或至少 2048 位的 RSA。",
+      "proofHint": "请确认您的身份以更改 CA。",
+      "trustHint": "充电桩必须信任此 CA 才能接受控制器证书：在控制器页面使用\"在成员上安装 CA\"将其安装为 CSMS 根证书，或在充电桩上安装。",
+      "saved": "本地控制器 CA 已保存。",
+      "dnsSuffix": "控制器域名后缀",
+      "dnsSuffixHelp": "CSMS 只签发此域名下的控制器名称，例如 lc.example.com 对应 lc01.lc.example.com。输入时不要带开头的点。生成的 CA 仅限于此域名，充电桩会拒绝其他名称的证书。",
+      "noDnsSuffix": "未设置：请重新配置 CA 以自动签发"
     }
   },
   "pnc": {
@@ -4881,7 +4944,13 @@
     "pending": "待处理",
     "submitted": "已提交",
     "signed": "已签署",
-    "rejected": "已拒绝"
+    "rejected": "已拒绝",
+    "certificateTypes": {
+      "V2GRootCertificate": "V2G 根证书",
+      "MORootCertificate": "MO 根证书",
+      "CSMSRootCertificate": "CSMS 根证书",
+      "ManufacturerRootCertificate": "制造商根证书"
+    }
   },
   "notifications": {
     "title": "通知",
@@ -4951,6 +5020,7 @@
     "sessionAlertEvents": "会话警报",
     "paymentTerminalAlertEvents": "支付终端警报",
     "loadManagementAlertEvents": "负载管理警报",
+    "localControllerAlertEvents": "本地控制器警报",
     "siteHostEvents": "充电站业主",
     "mfaEvents": "多因素认证",
     "tokenEvents": "令牌",
@@ -4988,6 +5058,10 @@
       "session.EndRequestFailed": "会话结束失败",
       "paymentTerminal.Offline": "支付终端离线",
       "loadManagement.StationHeldCharging": "充电桩未受负载管理",
+      "localController.CertificateExpiring": "本地控制器证书即将过期",
+      "localController.Unregistered": "未注册的本地控制器",
+      "localController.Offline": "本地控制器离线",
+      "localController.Online": "本地控制器已恢复在线",
       "site.PayoutOnboarding": "充电站收款设置",
       "driver.PasswordChanged": "密码已更改",
       "driver.MfaDisabled": "已禁用双重验证",
@@ -5253,7 +5327,6 @@
     "DOWNTIME_NOT_FOUND": "未找到排除的停机记录",
     "DRIVER_AI_NOTICE_OUTDATED": "AI 说明已更新，请阅读后重新选择",
     "DRIVER_ALREADY_IN_FLEET": "驾驶员已在此车队中",
-    "DRIVER_CREATE_FAILED": "创建驾驶员失败",
     "DRIVER_NOT_FOUND": "未找到驾驶员",
     "DRIVER_ERASED": "驾驶员数据已被清除",
     "DRIVER_HAS_ACTIVE_SESSION": "驾驶员有正在进行的充电会话",
@@ -5513,6 +5586,7 @@
     "VEHICLE_NOT_FOUND": "未找到车辆",
     "VENDOR_NOT_FOUND": "未找到供应商",
     "WEAK_PASSWORD": "密码不符合复杂度要求",
+    "WEBHOOK_AUTH_INVALID": "凭据无效",
     "WEBHOOK_NOT_CONFIGURED": "Webhook 未配置",
     "WEBHOOK_SIGNATURE_INVALID": "签名无效",
     "WEBHOOK_SIGNATURE_MISSING": "缺少 Webhook 签名或凭据",
@@ -5692,7 +5766,18 @@
     "PAYMENT_ALLOCATION_EXISTS": "该付款已分配到此发票",
     "PROVIDER_PAYMENT_LOCKED": "由支付服务商收取的付款不能手动分配、释放、冲销或退款",
     "PAYMENT_ALLOCATION_ALREADY_RELEASED": "该分配已被解除",
-    "RECEIVED_PAYMENT_NOT_FOUND": "未找到收款记录"
+    "RECEIVED_PAYMENT_NOT_FOUND": "未找到收款记录",
+    "LOCAL_CONTROLLER_NOT_FOUND": "未找到本地控制器",
+    "LOCAL_CONTROLLER_DNS_NAME_TAKEN": "另一个本地控制器正在使用此 DNS 名称",
+    "LOCAL_CONTROLLER_IN_USE": "请先移除此本地控制器的成员和委托的配电盘",
+    "LOCAL_CONTROLLER_MEMBER_INVALID": "此充电桩无法加入本地控制器",
+    "LOCAL_CONTROLLER_CIRCUIT_INVALID": "无法将充电桩放在此处：这与委托给本地控制器的配电盘冲突",
+    "LOCAL_CONTROLLER_DELEGATION_INVALID": "无法将配电盘委托给此本地控制器",
+    "LOCAL_CONTROLLER_DISABLED": "本地控制器已在设置中关闭",
+    "LOCAL_CONTROLLER_STRATEGY_UNSUPPORTED": "本地控制器仅支持平均分配和充电桩优先级",
+    "LOCAL_CONTROLLER_VERSION_UNSUPPORTED": "请将本地控制器更新到兼容的版本",
+    "LOCAL_CONTROLLER_CA_NOT_CONFIGURED": "请先在设置中配置本地控制器 CA",
+    "LOCAL_LIST_PUSH_IN_PROGRESS": "正在向此充电桩进行另一项推送。请稍后重试。"
   },
   "logs": {
     "title": "日志",
@@ -6222,7 +6307,31 @@
     "invalidRetryInterval": "请输入 1 到 {{max}} 之间的整数秒",
     "installInPast": "请输入将来的时间",
     "stationDecides": "由充电桩决定",
-    "afterDownload": "下载后"
+    "afterDownload": "下载后",
+    "serveFromLocalController": "由本地控制器提供",
+    "serveFromLocalControllerHelp": "勾选此项后，每个本地控制器只下载一次固件，并通过自己的 TLS 地址提供给其成员充电桩。不属于本地控制器的充电桩仍从固件 URL 下载。",
+    "firmwareChecksum": "固件 MD5 校验和",
+    "firmwareChecksumHelp": "整个固件文件的 MD5，32 个十六进制字符。每个本地控制器在提供文件之前用它校验下载的文件。",
+    "invalidChecksum": "请输入 32 个十六进制字符的 MD5 校验和。",
+    "servedFromLocalControllers": "是，MD5 {{checksum}}",
+    "publicationsTitle": "本地控制器",
+    "publicationsDescription": "每个本地控制器只下载一次固件并提供给其成员充电桩。发布后其成员才会收到更新；无法发布文件时其成员会失败。",
+    "publicationController": "本地控制器",
+    "publicationLocation": "下载地址",
+    "publicationStatuses": {
+      "Pending": "待处理",
+      "DownloadScheduled": "已计划下载",
+      "Downloading": "下载中",
+      "Downloaded": "已下载",
+      "DownloadPaused": "下载已暂停",
+      "ChecksumVerified": "校验和已验证",
+      "Published": "已发布",
+      "DownloadFailed": "下载失败",
+      "InvalidChecksum": "校验和无效",
+      "PublishFailed": "发布失败",
+      "Rejected": "已拒绝",
+      "CommandFailed": "未发送"
+    }
   },
   "smartCharging": {
     "title": "智能充电",
@@ -6797,6 +6906,8 @@
     "autoSaved": "已自动保存",
     "limitUnitHint": "负载管理如何选择单位：充电桩报告电流限制时发送 A；带交流 EVSE 但未报告任何单位的充电桩也发送 A，只有在它拒绝 A 限制后才发送 W。报告的单位中没有电流的充电桩发送 W，没有已知交流 EVSE 且未报告任何单位的充电桩也发送 W。已接受过 A 限制的充电桩保持 A。A 限制约束每一相的电流，W 限制只约束总功率。",
     "kindTransformer": "变压器",
+    "localControllerZone": "本地控制器",
+    "managedByLocalController": "由本地控制器 {{name}} 管理",
     "kindPanel": "配电板",
     "kindCircuit": "电路",
     "kindUnit": "单元",
@@ -7231,13 +7342,13 @@
     "eventMessageTtlSeconds": "事件消息TTL（秒）",
     "eventMessageTtlSecondsDesc": "事件驱动的一次性消息（支付失败、需要授权）在自动清除前在充电桩屏幕上停留的时间。用作OCPP 2.x的endDateTime以及OCPP 1.6的进程内回退清除。",
     "brandLine": "品牌行",
-    "brandLineDesc": "brandLine 变量使用的可选文本。为空时回退到公司名称。",
+    "brandLineDesc": "brandLine 变量使用的可选文本。为空时不显示任何内容，并省略该行。",
     "displayLanguage": "显示语言",
     "displayLanguageDesc": "充电桩屏幕的默认语言：决定模板语言以及价格、数字和税率的格式。充电站可在其详情标签页中设置自己的语言。",
     "templateLanguage": "模板语言",
     "templateLanguageDesc": "每种状态在每种语言下各有一个模板。充电桩显示显示语言的模板。",
     "varCompanyName": "来自设置的公司名称",
-    "varBrandLine": "设置中的品牌行，为空时使用公司名称",
+    "varBrandLine": "设置中的品牌行。为空时不显示",
     "varStationOcppId": "充电桩 OCPP ID",
     "varSupportPhone": "来自设置的支持电话",
     "varPricingDisplay": "显示语言的价格摘要。价格按设置 > 公司中的价格显示设置为不含税或含税。",
@@ -9926,6 +10037,206 @@
       "refundReference": "退款参考号",
       "refundOver": "最多 {{amount}}。",
       "refundSuccess": "退款已记录"
+    }
+  },
+  "localControllers": {
+    "title": "本地控制器",
+    "subtitle": "转发充电桩通信的充电站网关，在 CSMS 无法访问时保持充电站运行。",
+    "create": "注册本地控制器",
+    "search": "搜索",
+    "searchPlaceholder": "按标识、DNS 名称或充电站搜索",
+    "noControllers": "尚未注册本地控制器。",
+    "online": "在线",
+    "offline": "离线",
+    "versionUnsupported": "不支持的版本",
+    "filters": {
+      "site": "充电站",
+      "allSites": "所有充电站"
+    },
+    "columns": {
+      "identity": "标识",
+      "site": "充电站",
+      "dnsName": "DNS 名称",
+      "status": "状态",
+      "version": "版本",
+      "members": "成员"
+    },
+    "fields": {
+      "identity": "OCPP 标识",
+      "site": "充电站",
+      "dnsName": "DNS 名称",
+      "securityProfile": "安全配置文件",
+      "password": "密码",
+      "version": "版本",
+      "lastMessage": "最后消息",
+      "stationUrl": "充电桩连接地址",
+      "functions": "功能",
+      "connection": "自身连接"
+    },
+    "new": {
+      "title": "注册本地控制器",
+      "controllerTitle": "本地控制器",
+      "identityHelp": "控制器在其与 CSMS 的自身连接上使用的标识。",
+      "identityInvalid": "请使用 1 到 128 个字母、数字及 * - _ = : + | @ .",
+      "dnsHelp": "充电桩访问控制器所用的唯一名称。其服务器证书仅为此名称签发。",
+      "dnsInvalid": "请输入主机名，例如 lc01.site.example。不允许使用通配符和 IP 地址。",
+      "selectSite": "选择充电站",
+      "profile2": "配置文件 2：带密码的 TLS",
+      "profile3": "配置文件 3：带客户端证书的 TLS",
+      "passwordHelp": "控制器启动文件中的调试密码，16 到 40 个字符。",
+      "passwordInvalid": "请使用 16 到 40 个字母、数字及 * - _ = : + | @ .",
+      "profile3Help": "在控制器连接之前，在其充电桩页面上安装其客户端证书。",
+      "submit": "注册本地控制器"
+    },
+    "detail": {
+      "notFound": "未找到本地控制器。",
+      "tabs": {
+        "members": "成员",
+        "loadManagement": "负载管理"
+      },
+      "delete": "删除本地控制器",
+      "deleteTitle": "删除本地控制器",
+      "deleteDescription": "控制器及其连接记录将被删除。请先移除其成员和委托的配电盘。",
+      "updateVersion": "请将本地控制器更新到 {{range}} 范围内的版本。在此之前无法向其委托配电盘。",
+      "openConnection": "打开其连接、日志和命令"
+    },
+    "memberList": {
+      "title": "成员列表",
+      "description": "控制器只接纳此列表中的充电桩。CSMS 会在每次成员变更后以及控制器启动时发送该列表。",
+      "send": "重新发送",
+      "current": "最新",
+      "notCurrent": "非最新",
+      "acceptedAt": "上次接受于 {{time}}",
+      "accepted": "控制器已接受成员列表。",
+      "rejected": "控制器拒绝了成员列表。",
+      "unreachable": "无法连接控制器。它连接后会收到该列表。"
+    },
+    "certificate": {
+      "title": "服务器证书",
+      "description": "充电桩连接控制器时检查的证书。由控制器申请，您使用充电桩信任的 CA 签发，有效期最长 90 天。",
+      "expires": "到期时间",
+      "none": "尚未签发证书",
+      "customization": "支持证书申请",
+      "pendingRequest": "待签发的申请，收到于 {{time}}",
+      "sign": "签发证书",
+      "signTitle": "签发服务器证书",
+      "signDescription": "粘贴由充电桩信任的 CA 签发的 PEM 证书链，叶证书在前。它只能包含 {{dns}}，有效期最长 90 天。",
+      "chain": "证书链 (PEM)",
+      "signed": "证书已发送给控制器。",
+      "daysLeft_one": "剩余 {{count}} 天",
+      "daysLeft_other": "剩余 {{count}} 天",
+      "descriptionAutomatic": "充电桩连接控制器时检查的证书。控制器申请证书，CSMS 立即用本地控制器 CA 签发，有效期 90 天。",
+      "signWithCaDescription": "用本地控制器 CA 签发等待中的请求。证书只包含 {{dns}}，有效期 90 天。",
+      "replace": {
+        "action": "更换证书",
+        "title": "更换服务器证书",
+        "description": "要求控制器立即申请新的服务器证书。新请求像其他请求一样经过检查和签发；在新证书安装前，当前证书继续使用。",
+        "accepted": "控制器将申请新证书。",
+        "rejected": "控制器拒绝申请新证书。",
+        "unreachable": "控制器未连接。"
+      },
+      "installCa": {
+        "action": "在成员上安装 CA",
+        "title": "安装本地控制器 CA",
+        "description": "将本地控制器 CA 证书作为 CSMS 根证书发送到每个已连接的成员充电桩，使充电桩信任控制器的服务器证书。离线成员将被跳过。",
+        "result": "CA 证书已安装在 {{accepted}} 个成员上，{{rejected}} 个拒绝，未连接：{{unreachable}}。"
+      },
+      "heldAfterRename": "DNS 名称或本地控制器 CA 已更改：下一个证书请求需要您用\"签发证书\"手动签发一次，之后恢复自动签发。"
+    },
+    "members": {
+      "description": "通过此控制器连接的充电桩。充电桩在其自身页面上退出。",
+      "station": "充电桩",
+      "selectStation": "选择充电桩",
+      "noEligible": "此充电站没有可加入的充电桩",
+      "add": "添加成员",
+      "none": "尚无成员充电桩。",
+      "columns": {
+        "station": "充电桩",
+        "status": "状态",
+        "protocol": "OCPP 版本",
+        "securityProfile": "安全配置文件"
+      }
+    },
+    "delegation": {
+      "description": "由控制器管理其充电桩的配电盘。CSMS 随后为该配电盘向控制器发送一个功率预算。",
+      "panel": "委托配电盘",
+      "help": "配电盘下的每个充电桩都必须是成员，且充电站必须使用平均分配或充电桩优先级。",
+      "none": "无委托配电盘"
+    },
+    "station": {
+      "join": "通过本地控制器连接",
+      "joinTitle": "通过本地控制器连接",
+      "joinDescription": "充电桩加入控制器。已连接的 OCPP 2.x 充电桩会收到控制器地址并在空闲时重启。对于 OCPP 1.6 或离线充电桩，请手动输入地址。",
+      "leave": "直接连接",
+      "leaveTitle": "直接连接到 CSMS",
+      "leaveDescription": "充电桩离开其控制器。已连接的 OCPP 2.x 充电桩会收到 CSMS 地址并在空闲时重启。对于 OCPP 1.6 或离线充电桩，请手动输入地址。",
+      "controller": "本地控制器",
+      "selectController": "选择本地控制器",
+      "noController": "此充电站没有本地控制器",
+      "interface": "网络接口",
+      "selectInterface": "选择接口",
+      "sent": "充电桩已收到新地址，将在空闲时连接到该地址。",
+      "manual": "请在充电桩上输入此地址：{{url}}",
+      "passwordChangeRequired": "无法更改充电站密码（充电站离线或拒绝了更改）。控制器曾转发旧密码：请在充电站页面的“安全”中更改。",
+      "memberOf": "此充电桩通过本地控制器连接",
+      "unregisteredTitle": "未注册的本地控制器",
+      "unregisteredDescription": "此充电桩将自己报告为本地控制器。在注册为本地控制器之前，其启动将被拒绝。请删除此充电桩，并在本地控制器下注册该控制器。如果它是普通充电桩，请清除该标记。",
+      "clearFlag": "清除标记",
+      "clearFlagTitle": "清除本地控制器标记",
+      "clearFlagDescription": "此充电桩将再次作为普通充电桩启动，其后续报告不会再标记它。此更改会被审计。",
+      "flagCleared": "已清除本地控制器标记"
+    },
+    "functions": {
+      "title": "功能",
+      "description": "控制器为其成员承担的功能。当控制器报告的功能不同时，CSMS 会通过 SetVariables 设置。",
+      "edit": "编辑功能",
+      "editTitle": "编辑功能",
+      "editDescription": "选择控制器承担的功能。代理仅转发消息，不能与其他功能组合。离线的控制器会在下次启动时收到更改。",
+      "configured": "由 CSMS 设置",
+      "reported": "控制器报告",
+      "differs": "控制器报告的功能与 CSMS 设置的不同。它会在下次启动时再次收到，或请再次保存。",
+      "invalid": "请至少选择一个功能。代理不能与其他功能组合。",
+      "accepted": "控制器已接受这些功能",
+      "rejected": "控制器拒绝了这些功能",
+      "unreachable": "控制器未响应",
+      "offline": "已保存。控制器会在下次启动时收到。",
+      "names": {
+        "AuthorizationCache": "授权缓存",
+        "LocalAuthorizationList": "本地授权列表",
+        "LocalLoadBalancing": "本地负载均衡",
+        "Proxy": "代理"
+      }
+    },
+    "held": {
+      "title_one": "控制器暂存了 {{count}} 条交易消息",
+      "title_other": "控制器暂存了 {{count}} 条交易消息",
+      "description": "CSMS 在三次尝试后拒绝了这些交易消息。控制器会保留它们，在您重试之前不再发送。请检查充电桩日志后重试。",
+      "entry_one": "{{station}}：自 {{time}} 起 {{count}} 条消息",
+      "entry_other": "{{station}}：自 {{time}} 起 {{count}} 条消息",
+      "notMember": "（已不是成员）",
+      "retry": "重试暂存消息",
+      "retryTitle": "重试暂存消息",
+      "retryDescription": "控制器会将暂存的交易消息再次发送到 CSMS。",
+      "accepted_one": "控制器将再次发送 {{count}} 条消息",
+      "accepted_other": "控制器将再次发送 {{count}} 条消息",
+      "rejected": "控制器拒绝了重试",
+      "unreachable": "控制器未响应"
+    },
+    "update": {
+      "title": "控制器软件",
+      "description": "本地控制器运行的软件。更新会安装按摘要命名的控制器镜像；除非您另有选择，控制器会等到没有成员充电时再安装，新镜像在 10 分钟内未通过健康检查时会恢复到之前的镜像。",
+      "action": "更新控制器",
+      "currentVersion": "当前版本",
+      "dialogTitle": "更新控制器",
+      "dialogDescription": "控制器只安装来自其配置仓库、按摘要命名的镜像，并拒绝任何其他位置。进度显示在控制器充电桩页面的固件更新选项卡中。",
+      "imageReference": "控制器镜像",
+      "imageReferenceHelp": "按摘要命名的控制器镜像，例如 ghcr.io/evtivity/evtivity-local-controller@sha256: 后跟 64 个十六进制字符。",
+      "installWhileCharging": "即使有会话进行也安装",
+      "installWhileChargingHelp": "勾选此项可在成员充电桩充电时立即安装。控制器重启会短暂断开它们的连接；它们的会话会在各自的限值下继续。不勾选则在没有成员充电时安装。",
+      "invalidImage": "请按 <仓库>@sha256: 后跟 64 个小写十六进制字符的格式输入镜像。",
+      "accepted": "控制器已接受更新。",
+      "rejected": "控制器拒绝了更新。",
+      "unreachable": "控制器未连接。"
     }
   }
 }

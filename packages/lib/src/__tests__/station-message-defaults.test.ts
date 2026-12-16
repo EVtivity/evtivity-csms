@@ -14,6 +14,8 @@ import {
   stationScreenWelcome,
 } from '../station-message-defaults.js';
 import type { StationMessageState } from '../station-message.js';
+import { finishStationMessage } from '../station-message.js';
+import { compileAllowedTemplate } from '../template-safety.js';
 
 const EXPECTED_STATES: StationMessageState[] = [
   'available',
@@ -188,4 +190,64 @@ describe('stationScreenWelcome', () => {
   it('inserts a company name with replacement patterns as written', () => {
     expect(stationScreenWelcome('en', 'A$&B $1')).toBe('Welcome to A$&B $1');
   });
+});
+
+describe('default bodies keep related text on one line (owner decision 2026-12-15)', () => {
+  const full = {
+    companyName: 'EVtivity',
+    brandLine: 'ACME',
+    stationOcppId: 'CS-1',
+    pricingDisplay: '$0.30/kWh',
+    energyKwh: '12.4',
+    powerKw: '22',
+    costFormatted: '$3.42',
+    elapsedFormatted: '12m',
+    idleFeeRate: '$0.10/min',
+    supportPhone: '+1-555-0100',
+    driverFirstName: 'Alex',
+    reservationExpiresAt: '3:45 PM',
+    terminalAmount: '$50.00',
+    receiptUrl: 'https://example.com/r/1',
+  };
+  const render = (body: string, ctx: Record<string, unknown>): string =>
+    finishStationMessage(compileAllowedTemplate(body, { noEscape: true })(ctx));
+
+  for (const language of STATION_MESSAGE_LANGUAGES) {
+    describe(language, () => {
+      const defaults = STATION_MESSAGE_DEFAULTS[language];
+
+      it('renders the support phone on the support line, and that line alone without one', () => {
+        const withPhone = render(defaults.faulted, full).split('\n');
+        expect(withPhone).toHaveLength(3);
+        expect(withPhone[2]).toMatch(/\S \+1-555-0100$/);
+        const withoutPhone = render(defaults.faulted, { ...full, supportPhone: '' });
+        expect(withoutPhone.split('\n')).toHaveLength(3);
+        expect(withoutPhone).toBe(withPhone.join('\n').replace(' +1-555-0100', ''));
+      });
+
+      it('renders the reservation on one line, with or without the driver name', () => {
+        expect(render(defaults.reserved, full).split('\n')).toHaveLength(2);
+        expect(render(defaults.reserved, full)).toContain('Alex');
+        const anonymous = render(defaults.reserved, { ...full, driverFirstName: '' });
+        expect(anonymous.split('\n')).toHaveLength(2);
+        expect(anonymous).toContain('3:45 PM');
+        expect(anonymous).not.toContain('Alex');
+      });
+
+      it('keeps one sentence on one line in the Occupied and Unauthorized bodies', () => {
+        expect(render(defaults.occupied, full).split('\n')).toHaveLength(2);
+        expect(render(defaults.unauthorized, full).split('\n')).toHaveLength(1);
+      });
+
+      it('fits the OCPP 2.0.1 limit of 512 characters and leaves no blank line', () => {
+        for (const state of EXPECTED_STATES) {
+          for (const ctx of [full, { companyName: 'EVtivity', stationOcppId: 'CS-1' }]) {
+            const text = render(defaults[state], ctx);
+            expect(text.length).toBeLessThanOrEqual(512);
+            expect(text).not.toMatch(/\n\s*\n|^\s*\n| \n| $/);
+          }
+        }
+      });
+    });
+  }
 });

@@ -111,8 +111,8 @@ export function mapClearChargingProfile16(
   // field name leaking through becomes a FormationViolation.
   const { chargingProfileId, chargingProfileCriteria, ...rest } = payload;
   const criteria = (chargingProfileCriteria as Record<string, unknown> | undefined) ?? rest;
-  const { evseId, customData: _customData, ...flat } = criteria;
-  void _customData;
+  const { evseId, ...flat } = criteria;
+  delete flat.customData;
   const result: Record<string, unknown> = { ...flat };
   if (flat.chargingProfilePurpose != null) {
     result.chargingProfilePurpose = profilePurpose16(flat.chargingProfilePurpose);
@@ -126,8 +126,8 @@ export function mapGetCompositeSchedule16(
   payload: Record<string, unknown>,
 ): Record<string, unknown> {
   // The 1.6 schema is `additionalProperties: false`; keep only its fields.
-  const { evseId, customData: _customData, ...rest } = payload;
-  void _customData;
+  const { evseId, ...rest } = payload;
+  delete rest.customData;
   return { ...rest, connectorId: evseId ?? 0 };
 }
 

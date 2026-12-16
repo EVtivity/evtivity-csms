@@ -232,6 +232,7 @@ vi.mock('@evtivity/database', async () => {
     SESSION_END_REQUEST_CHANNEL: 'session_end_requests',
     recordSessionEndRequest: vi.fn().mockResolvedValue(true),
     isRoamingEnabled: vi.fn(() => Promise.resolve(false)),
+    isLocalControllerEnabled: vi.fn(() => Promise.resolve(false)),
     recordRemovedOcpiEvses: vi.fn(() => Promise.resolve()),
     stationStatusReasonSql: () => 'NULL',
     getCompanyCurrency: vi.fn(() => Promise.resolve('EUR')),

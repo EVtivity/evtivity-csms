@@ -7,6 +7,7 @@ import type { FastifyBaseLogger, FastifyInstance, FastifyReply, FastifyRequest }
 import { z } from 'zod';
 import { AI_INSIGHT_SCOPE_SETTING_KEY } from '@evtivity/lib/ai-insights';
 import { isSessionsAtOnceValue } from '@evtivity/lib/sessions-at-once';
+import { isListPageSizeSettingKey } from '@evtivity/lib/list-page-size';
 import { R2_REGION, effectiveStorageRegion } from '@evtivity/lib/object-storage-region';
 import {
   EINVOICE_FORMATS,
@@ -28,9 +29,13 @@ import {
   RFID_SELF_SERVICE_SETTING_KEY,
   SESSIONS_AT_ONCE_SETTING_KEY,
   clearSessionsAtOnceCache,
+  clearListPageSizeCache,
+  getListPageSizes,
   STATION_UNITS_SETTING_KEY,
   clearStationUnitsFeatureCache,
   isStationUnitsFeatureEnabled,
+  clearLocalControllerSettingCache,
+  isLocalControllerEnabled,
   writeStationUnitsSetting,
   isRoamingEnabled,
   isPncEnabled,
@@ -166,6 +171,7 @@ import {
   normalizeMeasurandList,
   UPDATE_CHECK_SETTING_KEY,
 } from '@evtivity/lib';
+import { LOCAL_CONTROLLER_SETTING_KEY } from '@evtivity/lib/local-controller';
 import { getPubSub } from '@evtivity/lib/pubsub-instance';
 import { requestStationMessageRepush } from '@evtivity/services/station-message.service';
 import { rescheduleReportSchedules } from '@evtivity/services/report.service';
@@ -287,6 +293,18 @@ function announceStationUnitsSwitch(): void {
     .publish('cache_invalidate', JSON.stringify({ kind: 'station_units' }))
     .catch((err: unknown) => {
       logger.warn({ err }, 'Station units switch not published, peers refresh within 60s');
+    });
+}
+
+// The Local Controllers switch: every API process drops its cached value at
+// once (cache_invalidate kind local_controller); the OCPP server and the worker
+// take it within the 60 s TTL.
+function announceLocalControllerSwitch(): void {
+  clearLocalControllerSettingCache();
+  void getPubSub()
+    .publish('cache_invalidate', JSON.stringify({ kind: 'local_controller' }))
+    .catch((err: unknown) => {
+      logger.warn({ err }, 'Local controller switch not published, peers refresh within 60s');
     });
 }
 
@@ -526,6 +544,8 @@ function normalizeSettingValue(key: string, value: unknown): { value: unknown } 
   if (key === STATION_UNITS_SETTING_KEY) return typeof value === 'boolean' ? { value } : null;
   // The update check off switch: only false turns it off, so only a boolean saves.
   if (key === UPDATE_CHECK_SETTING_KEY) return typeof value === 'boolean' ? { value } : null;
+  // Only true turns Local Controllers on, so only a boolean saves.
+  if (key === LOCAL_CONTROLLER_SETTING_KEY) return typeof value === 'boolean' ? { value } : null;
   if (key !== COMPANY_CURRENCY_KEY) return { value };
   const code = typeof value === 'string' ? value.trim().toUpperCase() : value;
   return isSupportedCurrency(code) ? { value: code } : null;
@@ -880,7 +900,8 @@ function invalidSettingError(key: string, value?: unknown): { error: string; cod
     key === INVOICE_ATTACH_PDF_TO_DRIVER_EMAIL_KEY ||
     key === RFID_SELF_SERVICE_SETTING_KEY ||
     key === STATION_UNITS_SETTING_KEY ||
-    key === UPDATE_CHECK_SETTING_KEY
+    key === UPDATE_CHECK_SETTING_KEY ||
+    key === LOCAL_CONTROLLER_SETTING_KEY
   ) {
     return { error: `${key} must be true or false`, code: 'VALIDATION_ERROR' };
   }
@@ -982,9 +1003,12 @@ function clearCachesForKey(key: string): void {
   if (key === 'roaming.enabled') clearRoamingCache();
   if (key === 'support.enabled') clearSupportCache();
   if (key === UPDATE_CHECK_SETTING_KEY) clearCsmsUpdateCheckSettingCache();
+  // A display preference: other API processes take it within the 60 s TTL.
+  if (isListPageSizeSettingKey(key)) clearListPageSizeCache();
   if (key === RFID_SELF_SERVICE_SETTING_KEY) announceRfidSelfServiceSwitch();
   if (key === SESSIONS_AT_ONCE_SETTING_KEY) announceSessionsAtOnceChange();
   if (key === STATION_UNITS_SETTING_KEY) announceStationUnitsSwitch();
+  if (key === LOCAL_CONTROLLER_SETTING_KEY) announceLocalControllerSwitch();
   if (key === 'fleet.enabled') clearFleetCache();
   if (key === 'fleetCharging.enabled') clearFleetChargingSettingCache();
   if (key === 'vdv463.enabled') announceVdv463Switch();
@@ -1379,6 +1403,11 @@ export function settingsRoutes(app: FastifyInstance): void {
                   .describe(
                     'Whether stations may group their EVSEs into physical units (stationUnits.enabled), so the CSMS shows the Uses Station Units switch. False when it cannot be read',
                   ),
+                localControllerEnabled: z
+                  .boolean()
+                  .describe(
+                    'Whether Local Controllers are on (localController.enabled): the Local Controllers page and the station controller actions. False when it cannot be read',
+                  ),
                 fleetChargingEnabled: z
                   .boolean()
                   .describe(
@@ -1458,6 +1487,32 @@ export function settingsRoutes(app: FastifyInstance): void {
                   .describe(
                     'Present (true) only while a SIM provider or station signal reads are on, so the CSMS shows the station Connectivity tab. Absent while both are off',
                   ),
+                listPageSize: z
+                  .object({
+                    desktop: z
+                      .number()
+                      .int()
+                      .min(5)
+                      .max(100)
+                      .describe('Rows per page from 1280 px wide (system.listPageSize.desktop)'),
+                    tablet: z
+                      .number()
+                      .int()
+                      .min(5)
+                      .max(100)
+                      .describe(
+                        'Rows per page from 768 to 1279 px wide (system.listPageSize.tablet)',
+                      ),
+                    mobile: z
+                      .number()
+                      .int()
+                      .min(5)
+                      .max(100)
+                      .describe('Rows per page below 768 px wide (system.listPageSize.mobile)'),
+                  })
+                  .describe(
+                    'Rows per page of every paged list in the CSMS and the driver portal by viewport width (Settings > System > List Page Size). 10 for a missing or invalid value',
+                  ),
                 simStationSignalEnabled: z
                   .literal(true)
                   .optional()
@@ -1478,6 +1533,7 @@ export function settingsRoutes(app: FastifyInstance): void {
       const pncEnabled = await isPncEnabled();
       const fleetEnabled = await isFleetEnabled();
       const stationUnitsEnabled = await isStationUnitsFeatureEnabled();
+      const localControllerEnabled = await isLocalControllerEnabled();
       const fleetChargingEnabled = await isFleetChargingEnabled();
       const guestChargingEnabled = await isGuestChargingEnabled();
       const registrationEnabled = await isPortalRegistrationEnabled();
@@ -1489,6 +1545,7 @@ export function settingsRoutes(app: FastifyInstance): void {
       const currency = await getCompanyCurrency();
       const simSettings = await readSimSettings();
       const fileStorageEnabled = await isFileStorageConfigured(request.log);
+      const listPageSize = await getListPageSizes();
       // Left out while off, so the reply stays as it was before SIM providers existed.
       const simFlags = {
         ...(isSimFeatureOn(simSettings) ? { simEnabled: true as const } : {}),
@@ -1502,6 +1559,7 @@ export function settingsRoutes(app: FastifyInstance): void {
         pncEnabled,
         fleetEnabled,
         stationUnitsEnabled,
+        localControllerEnabled,
         fleetChargingEnabled,
         guestChargingEnabled,
         registrationEnabled,
@@ -1516,6 +1574,7 @@ export function settingsRoutes(app: FastifyInstance): void {
         currency,
         avatarUploadEnabled: fileStorageEnabled,
         fileStorageEnabled,
+        listPageSize,
         ...simFlags,
       };
     },

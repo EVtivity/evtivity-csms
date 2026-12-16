@@ -9,10 +9,13 @@ vi.mock('../lib/site-access.js', async () =>
 import Fastify from 'fastify';
 import type { FastifyInstance } from 'fastify';
 
-const { mockGetCompanyPriceDisplay, mockWriteAudit } = vi.hoisted(() => ({
-  mockGetCompanyPriceDisplay: vi.fn(),
-  mockWriteAudit: vi.fn((..._args: unknown[]) => Promise.resolve()),
-}));
+const { mockGetCompanyPriceDisplay, mockGetStationMessageBrandLine, mockWriteAudit } = vi.hoisted(
+  () => ({
+    mockGetCompanyPriceDisplay: vi.fn(),
+    mockGetStationMessageBrandLine: vi.fn(() => Promise.resolve('')),
+    mockWriteAudit: vi.fn((..._args: unknown[]) => Promise.resolve()),
+  }),
+);
 
 let dbResults: unknown[][] = [];
 let dbCallIndex = 0;
@@ -93,7 +96,7 @@ vi.mock('@evtivity/database', () => ({
   getCompanyPriceDisplay: mockGetCompanyPriceDisplay,
   getCompanyTaxBasis: vi.fn().mockResolvedValue('net'),
   getStationMessagePricingFormat: vi.fn(() => Promise.resolve('compact')),
-  getStationMessageBrandLine: vi.fn(() => Promise.resolve('')),
+  getStationMessageBrandLine: mockGetStationMessageBrandLine,
 }));
 
 vi.mock('@evtivity/services/station-message.service', () => ({
@@ -437,7 +440,7 @@ describe('Station message template routes', () => {
       });
       expect(res.statusCode).toBe(200);
       expect(res.json().rendered).toBe(
-        'EVtivity\n0,357\u00a0€/kWh + 0,0238\u00a0€/Min. + 0,119\u00a0€/Min. Standzeit\ninkl. 19 % MwSt.\nZum Starten einstecken',
+        '0,357\u00a0€/kWh + 0,0238\u00a0€/Min. + 0,119\u00a0€/Min. Standzeit\ninkl. 19 % MwSt.\nZum Starten einstecken',
       );
     });
 
@@ -455,8 +458,24 @@ describe('Station message template routes', () => {
       });
       expect(res.statusCode).toBe(200);
       expect(res.json().rendered).toBe(
-        'EVtivity\n€0.30/kWh + €0.02/min + €0.10/min idle\nexcl. 19% tax\nPlug in to start',
+        '€0.30/kWh + €0.02/min + €0.10/min idle\nexcl. 19% tax\nPlug in to start',
       );
+    });
+
+    it('previews the brand line, and leaves its line out when it is empty (no company name)', async () => {
+      const preview = async (): Promise<string> => {
+        const res = await app.inject({
+          method: 'POST',
+          url: '/station-message-templates/preview',
+          headers: { authorization: `Bearer ${token}` },
+          payload: { state: 'faulted', language: 'en', body: '{{brandLine}}\nStation fault' },
+        });
+        expect(res.statusCode).toBe(200);
+        return res.json().rendered as string;
+      };
+      expect(await preview()).toBe('Station fault');
+      mockGetStationMessageBrandLine.mockResolvedValueOnce('ACME');
+      expect(await preview()).toBe('ACME\nStation fault');
     });
 
     it('returns 400 without a language', async () => {

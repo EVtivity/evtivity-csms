@@ -1,0 +1,12 @@
+<p
+  style="color:#4b5563;font-size:16px;line-height:1.6;margin:0 0 16px 0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+>{{#if firstName}}{{firstName}}，您好：{{else}}您好：{{/if}}</p>
+<h2
+  style="color:#1a1a1a;margin:0 0 8px 0;font-size:20px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+>本地控制器已恢復上線</h2>
+<p
+  style="color:#4b5563;line-height:1.6;margin:0 0 24px 0;font-size:16px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+>本地控制器 {{stationId}}（{{dnsName}}）{{#if siteName}}（{{siteName}}）{{/if}}已於 {{onlineSince}} 重新連線到 CSMS。它自 {{offlineSince}} 起離線。其 {{memberCount}} 個成員充電樁會透過它重新連線。</p>
+<p
+  style="font-size:14px;color:#6b7280;line-height:1.6;margin:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+>控制器現在會傳送離線期間暫存的交易。請在充電樁列表中檢查是否仍有成員離線。</p>

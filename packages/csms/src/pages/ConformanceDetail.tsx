@@ -31,6 +31,7 @@ import { formatNumber } from '@/lib/formatting';
 import { SectionHeading } from '@/components/ui/section-heading';
 import { Pagination } from '@/components/ui/pagination';
 import { FieldError } from '@/components/ui/field-error';
+import { useClientPage } from '@/hooks/use-client-page';
 
 const OCPP_VERSION_LABELS: Record<string, string> = {
   'ocpp1.6': 'OCPP 1.6',
@@ -116,8 +117,6 @@ export function ConformanceDetail(): React.JSX.Element {
   const [moduleFilter, setModuleFilter] = useState<string>('all');
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [expandedTests, setExpandedTests] = useState<Set<number>>(new Set());
-  const [page, setPage] = useState(1);
-  const pageSize = 50;
 
   const [isPolling, setIsPolling] = useState(true);
 
@@ -133,6 +132,13 @@ export function ConformanceDetail(): React.JSX.Element {
     },
     refetchInterval: isPolling ? 3000 : false,
   });
+  // A new module or status filter starts at page 1.
+  const {
+    pageItems: resultsOnPage,
+    page,
+    totalPages: resultTotalPages,
+    setPage,
+  } = useClientPage(detail?.results ?? [], `${moduleFilter}|${statusFilter}`);
 
   const isRunInProgress = detail?.run.status === 'running' || detail?.run.status === 'pending';
   useEffect(() => {
@@ -321,7 +327,7 @@ export function ConformanceDetail(): React.JSX.Element {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {detail?.results.slice((page - 1) * pageSize, page * pageSize).map((result) => (
+                {resultsOnPage.map((result) => (
                   <ResultRow
                     key={result.id}
                     result={result}
@@ -337,11 +343,7 @@ export function ConformanceDetail(): React.JSX.Element {
             {(detail?.results.length ?? 0) === 0 && (
               <EmptyState>{t('common.noResults')}</EmptyState>
             )}
-            <Pagination
-              page={page}
-              totalPages={Math.ceil((detail?.results.length ?? 0) / pageSize)}
-              onPageChange={setPage}
-            />
+            <Pagination page={page} totalPages={resultTotalPages} onPageChange={setPage} />
           </TabPanel>
         </TabsContent>
       </Tabs>

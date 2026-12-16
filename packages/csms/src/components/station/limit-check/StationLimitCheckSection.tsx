@@ -39,6 +39,7 @@ import {
   type LimitMethodStatusView,
 } from './limit-check-types';
 import { ProgressLine } from '@/components/ui/progress-line';
+import { useListPage } from '@/hooks/use-list-page';
 
 interface Props {
   stationId: string;
@@ -48,8 +49,6 @@ interface Props {
   perEvse?: boolean;
   timezone: string;
 }
-
-const HISTORY_LIMIT = 10;
 
 /** One method tab: the tab key, the method it selects, and the shape it tests. */
 const METHOD_TABS = [
@@ -92,7 +91,7 @@ export function StationLimitCheckSection({
   const [tab, setTab] = useState('general');
   const [useMethod, setUseMethod] = useState<LoadLimitMethod | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [page, setPage] = useState(1);
+  const { page, setPage, pageSize, pageCount } = useListPage();
   const [confirmUnchecked, setConfirmUnchecked] = useState(false);
   const base = `/v1/stations/${stationId}/limit-checks`;
   useEffect(() => {
@@ -107,10 +106,10 @@ export function StationLimitCheckSection({
     queryFn: () => api.get<LimitMethodStatusView>(`${base}/status`),
   });
   const history = useQuery({
-    queryKey: [...keyPrefix, 'list', page],
+    queryKey: [...keyPrefix, 'list', page, pageSize],
     queryFn: () =>
       api.get<{ data: LimitCheckView[]; total: number }>(
-        `${base}?page=${String(page)}&limit=${String(HISTORY_LIMIT)}`,
+        `${base}?page=${String(page)}&limit=${String(pageSize)}`,
       ),
   });
   const shownId = selectedId ?? status.data?.runningCheckId ?? history.data?.data[0]?.id ?? null;
@@ -187,7 +186,7 @@ export function StationLimitCheckSection({
     const method = passedMethod(result);
     return method != null ? methodLabel(method) : t('common.na');
   };
-  const totalPages = Math.max(1, Math.ceil((history.data?.total ?? 0) / HISTORY_LIMIT));
+  const totalPages = pageCount(history.data?.total ?? 0);
   const methodStates = METHOD_TABS.map((m) => {
     const steps =
       run?.steps.filter((s) => s.id.startsWith(`${m.shape}_`) || s.id === m.shape) ?? [];

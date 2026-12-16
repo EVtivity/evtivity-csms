@@ -159,6 +159,8 @@ import { cssRoutes } from './routes/css.js';
 import { smartChargingRoutes } from './routes/smart-charging.js';
 import { panelRoutes } from './routes/panels.js';
 import { transformerRoutes } from './routes/transformers.js';
+import { localControllerRoutes, localControllerSwitchHook } from './routes/local-controllers.js';
+import { localControllerCaRoutes } from './routes/local-controller-ca.js';
 import { unitLoadBudgetRoutes } from './routes/unit-load-budgets.js';
 import { stationLimitCheckRoutes } from './routes/station-limit-checks.js';
 import { energyAssetRoutes } from './routes/energy-assets.js';
@@ -281,6 +283,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
   // All versioned routes under /v1
   await app.register(
     async function v1Routes(v1) {
+      v1.addHook('preHandler', localControllerSwitchHook);
       await v1.register(siteRoutes);
       await v1.register(lookupRoutes);
       await v1.register(siteOcppMessageRoutes);
@@ -399,6 +402,8 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
       await v1.register(smartChargingRoutes);
       await v1.register(panelRoutes);
       await v1.register(transformerRoutes);
+      await v1.register(localControllerRoutes);
+      await v1.register(localControllerCaRoutes);
       await v1.register(unitLoadBudgetRoutes);
       await v1.register(stationLimitCheckRoutes);
       await v1.register(energyAssetRoutes);

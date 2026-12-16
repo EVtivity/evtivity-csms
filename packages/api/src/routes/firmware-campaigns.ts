@@ -19,7 +19,13 @@ import {
   newFirmwareRequestId,
   firmwareCampaigns,
   firmwareCampaignStations,
+  firmwareCampaignPublications,
   firmwareCampaignStatusEnum,
+  createFirmwareCampaignPublications,
+  recordFirmwarePublicationStatus,
+  failFirmwarePublicationMembers,
+  isLocalControllerEnabled,
+  type FirmwarePublication,
   firmwareUpdates,
   chargingStations,
   sites,
@@ -45,6 +51,7 @@ import {
   errorWith,
 } from '../lib/response-schemas.js';
 import { ERROR_CODES } from '../lib/error-codes.generated.js';
+import { FIRMWARE_CHECKSUM_PATTERN } from '@evtivity/lib/local-controller-update';
 import { getPubSub } from '@evtivity/lib/pubsub-instance';
 import { getUserSiteIds } from '../lib/site-access.js';
 import {
@@ -95,6 +102,13 @@ const campaignItem = z
       .describe(
         'Install time sent as firmware.installDateTime, null installs when the station can',
       ),
+    serveFromLocalController: z
+      .boolean()
+      .describe('Members of a Local Controller download the firmware from their controller'),
+    firmwareChecksum: z
+      .string()
+      .nullable()
+      .describe('MD5 of the firmware file the controllers check, null when not served by them'),
     status: z.enum(firmwareCampaignStatusEnum.enumValues).describe('Campaign status'),
     targetFilter: z
       .record(z.string(), z.unknown())
@@ -103,6 +117,32 @@ const campaignItem = z
     createdById: z.string().nullable().describe('User ID that created the campaign'),
     createdAt: z.string().describe('Row creation timestamp'),
     updatedAt: z.string().describe('Row last update timestamp'),
+  })
+  .loose();
+
+const campaignDetailItem = campaignItem
+  .extend({
+    publications: z
+      .array(
+        z
+          .object({
+            id: z.number().int().describe('Publication ID'),
+            controllerId: z.string().describe('Local controller ID (charging station ID)'),
+            controllerIdentity: z.string().describe('Local controller OCPP identity'),
+            status: z
+              .string()
+              .describe(
+                'Last PublishFirmwareStatus of the controller, Pending before any report, CommandFailed when the command was not sent',
+              ),
+            location: z
+              .string()
+              .nullable()
+              .describe('HTTPS location the members download from, set once Published'),
+            updatedAt: z.string().describe('Last change'),
+          })
+          .loose(),
+      )
+      .describe('One per Local Controller serving its members, empty otherwise'),
   })
   .loose();
 
@@ -174,7 +214,19 @@ const installDateTimeField = z.iso
   .datetime({ offset: true })
   .describe('Install time (ISO 8601); the station downloads first and installs at this time');
 
+const serveFromLocalControllerField = z
+  .boolean()
+  .describe(
+    'Members of a Local Controller download the firmware from their controller, which downloads it once (PublishFirmware); needs firmwareChecksum and the Local Controllers switch',
+  );
+const firmwareChecksumField = z
+  .string()
+  .regex(FIRMWARE_CHECKSUM_PATTERN)
+  .describe('MD5 of the whole firmware file, 32 hexadecimal characters (PublishFirmware checksum)');
+
 const createCampaignBody = z.object({
+  serveFromLocalController: serveFromLocalControllerField.optional(),
+  firmwareChecksum: firmwareChecksumField.optional(),
   name: z.string().min(1).describe('Campaign name'),
   firmwareUrl: z.url().max(2000).describe('Firmware download URL, at most 2000 characters'),
   version: z.string().optional().describe('Firmware version'),
@@ -196,6 +248,8 @@ const createCampaignBody = z.object({
 });
 
 const updateCampaignBody = z.object({
+  serveFromLocalController: serveFromLocalControllerField.optional(),
+  firmwareChecksum: firmwareChecksumField.nullable().optional(),
   name: z.string().min(1).optional(),
   firmwareUrl: z.url().max(2000).optional(),
   version: z.string().optional(),
@@ -279,8 +333,105 @@ function holdsMaskedPassword(url: string): boolean {
   );
 }
 
+const LOCAL_CONTROLLER_DISABLED = {
+  error: 'Local controllers are turned off in Settings',
+  code: 'LOCAL_CONTROLLER_DISABLED',
+};
+
+/**
+ * Serving from Local Controllers needs the MD5 the controllers check and the
+ * Local Controllers switch. Returns the 400 to send, or null.
+ */
+async function localControllerDeliveryProblem(
+  serve: boolean,
+  checksum: string | null,
+): Promise<{ error: string; code: string } | null> {
+  if (!serve) return null;
+  if (checksum == null) {
+    return {
+      error: 'firmwareChecksum is required to serve the firmware from local controllers',
+      code: 'VALIDATION_ERROR',
+    };
+  }
+  if (!(await isLocalControllerEnabled())) return LOCAL_CONTROLLER_DISABLED;
+  return null;
+}
+
 function emptyToNull(value: string | null | undefined): string | null {
   return value == null || value.trim() === '' ? null : value.trim();
+}
+
+/**
+ * Sends PublishFirmware to each controller of the campaign: the controller
+ * downloads the firmware once, checks the MD5 and serves it to its members.
+ * A controller offline at the start gets it from the offline queue. A publish
+ * that fails ends the publication (CommandFailed), which fails its members.
+ */
+async function publishCampaignFirmware(
+  request: FastifyRequest,
+  campaign: typeof firmwareCampaigns.$inferSelect,
+  publications: readonly FirmwarePublication[],
+): Promise<void> {
+  if (publications.length === 0 || campaign.firmwareChecksum == null) return;
+  const controllers = await db
+    .select({ id: chargingStations.id, stationId: chargingStations.stationId })
+    .from(chargingStations)
+    .where(
+      inArray(
+        chargingStations.id,
+        publications.map((p) => p.controllerStationId),
+      ),
+    );
+  const ocppIdOf = new Map(controllers.map((c) => [c.id, c.stationId]));
+  const pubsub = getPubSub();
+  for (const publication of publications) {
+    const stationOcppId = ocppIdOf.get(publication.controllerStationId);
+    try {
+      if (stationOcppId == null) throw new Error('controller station not found');
+      await publishOcppCommand(pubsub, {
+        stationId: stationOcppId,
+        action: 'PublishFirmware',
+        payload: {
+          location: campaign.firmwareUrl,
+          checksum: campaign.firmwareChecksum,
+          requestId: publication.requestId,
+          ...(campaign.retries != null ? { retries: campaign.retries } : {}),
+          ...(campaign.retryInterval != null ? { retryInterval: campaign.retryInterval } : {}),
+        },
+      });
+    } catch (err) {
+      request.log.warn(
+        { err, campaignId: campaign.id, controller: publication.controllerStationId },
+        'firmware-campaign: PublishFirmware not published; its members fail',
+      );
+      try {
+        await failFirmwarePublication(client, publication);
+      } catch (recordErr) {
+        request.log.warn(
+          { err: recordErr, campaignId: campaign.id },
+          'firmware-campaign: failed publication could not be recorded',
+        );
+      }
+    }
+  }
+}
+
+async function failFirmwarePublication(
+  sql: typeof client,
+  publication: FirmwarePublication,
+): Promise<void> {
+  const change = await recordFirmwarePublicationStatus(sql, {
+    controllerStationId: publication.controllerStationId,
+    requestId: publication.requestId,
+    status: 'CommandFailed',
+    location: null,
+  });
+  if (change == null) return;
+  await failFirmwarePublicationMembers(sql, {
+    publicationId: change.id,
+    campaignId: change.campaignId,
+    errorInfo: 'CommandFailed',
+  });
 }
 
 const campaignListQuery = paginationQuery.extend(firmwareCampaignListSort.query);
@@ -416,7 +567,7 @@ export function firmwareCampaignRoutes(app: FastifyInstance): void {
         params: zodSchema(campaignParams),
         querystring: zodSchema(campaignDetailQuery),
         response: {
-          200: itemResponse(campaignItem),
+          200: itemResponse(campaignDetailItem),
           404: errorWith('Campaign not found', [ERROR_CODES.CAMPAIGN_NOT_FOUND]),
         },
       },
@@ -435,7 +586,7 @@ export function firmwareCampaignRoutes(app: FastifyInstance): void {
         return;
       }
 
-      const [stations, [countResult], statusCounts] = await Promise.all([
+      const [stations, [countResult], statusCounts, publications] = await Promise.all([
         db
           .select({
             id: firmwareCampaignStations.id,
@@ -463,6 +614,22 @@ export function firmwareCampaignRoutes(app: FastifyInstance): void {
           .from(firmwareCampaignStations)
           .where(eq(firmwareCampaignStations.campaignId, id))
           .groupBy(firmwareCampaignStations.status),
+        db
+          .select({
+            id: firmwareCampaignPublications.id,
+            controllerId: firmwareCampaignPublications.controllerStationId,
+            controllerIdentity: chargingStations.stationId,
+            status: firmwareCampaignPublications.status,
+            location: firmwareCampaignPublications.location,
+            updatedAt: firmwareCampaignPublications.updatedAt,
+          })
+          .from(firmwareCampaignPublications)
+          .innerJoin(
+            chargingStations,
+            eq(firmwareCampaignPublications.controllerStationId, chargingStations.id),
+          )
+          .where(eq(firmwareCampaignPublications.campaignId, id))
+          .orderBy(asc(chargingStations.stationId)),
       ]);
 
       const counts: Record<string, number> = {};
@@ -473,6 +640,7 @@ export function firmwareCampaignRoutes(app: FastifyInstance): void {
       return {
         ...campaignView(campaign, await showsCampaignSecrets(request)),
         stations,
+        publications,
         stationsTotal: countResult?.total ?? 0,
         installedCount: counts['installed'] ?? 0,
         failedCount: counts['failed'] ?? 0,
@@ -497,7 +665,10 @@ export function firmwareCampaignRoutes(app: FastifyInstance): void {
         body: zodSchema(createCampaignBody),
         response: {
           201: itemResponse(campaignItem),
-          400: errorWith('Validation error', [ERROR_CODES.VALIDATION_ERROR]),
+          400: errorWith('Validation error or Local Controllers turned off', [
+            ERROR_CODES.VALIDATION_ERROR,
+            ERROR_CODES.LOCAL_CONTROLLER_DISABLED,
+          ]),
           404: errorWith('Target not found', [
             ERROR_CODES.SITE_NOT_FOUND,
             ERROR_CODES.STATION_NOT_FOUND,
@@ -523,6 +694,16 @@ export function firmwareCampaignRoutes(app: FastifyInstance): void {
         await reply.status(404).send(targetFilterNotFound(outOfScope));
         return;
       }
+      const serveFromLocalController = body.serveFromLocalController ?? false;
+      const firmwareChecksum = body.firmwareChecksum?.toLowerCase() ?? null;
+      const deliveryProblem = await localControllerDeliveryProblem(
+        serveFromLocalController,
+        firmwareChecksum,
+      );
+      if (deliveryProblem != null) {
+        await reply.status(400).send(deliveryProblem);
+        return;
+      }
 
       const [campaign] = await db
         .insert(firmwareCampaigns)
@@ -535,6 +716,8 @@ export function firmwareCampaignRoutes(app: FastifyInstance): void {
           installDateTime: body.installDateTime != null ? new Date(body.installDateTime) : null,
           signingCertificate: emptyToNull(body.signingCertificate),
           signature: emptyToNull(body.signature),
+          serveFromLocalController,
+          firmwareChecksum,
           targetFilter: body.targetFilter ?? null,
           createdById: userId,
         })
@@ -578,7 +761,10 @@ export function firmwareCampaignRoutes(app: FastifyInstance): void {
         body: zodSchema(updateCampaignBody),
         response: {
           200: itemResponse(campaignItem),
-          400: errorWith('Validation error', [ERROR_CODES.VALIDATION_ERROR]),
+          400: errorWith('Validation error or Local Controllers turned off', [
+            ERROR_CODES.VALIDATION_ERROR,
+            ERROR_CODES.LOCAL_CONTROLLER_DISABLED,
+          ]),
           404: errorWith('Campaign, site or station not found', [
             ERROR_CODES.CAMPAIGN_NOT_FOUND,
             ERROR_CODES.SITE_NOT_FOUND,
@@ -590,9 +776,14 @@ export function firmwareCampaignRoutes(app: FastifyInstance): void {
     },
     async (request, reply) => {
       const { id } = request.params as z.infer<typeof campaignParams>;
-      const { signingCertificate, signature, installDateTime, ...fields } = request.body as z.infer<
-        typeof updateCampaignBody
-      >;
+      const {
+        signingCertificate,
+        signature,
+        installDateTime,
+        serveFromLocalController,
+        firmwareChecksum,
+        ...fields
+      } = request.body as z.infer<typeof updateCampaignBody>;
 
       const { userId } = request.user as { userId: string };
       const accessibleSiteIds = await getUserSiteIds(userId);
@@ -637,6 +828,16 @@ export function firmwareCampaignRoutes(app: FastifyInstance): void {
           : campaign.signingCertificate;
       const nextSignature = signature !== undefined ? emptyToNull(signature) : campaign.signature;
       assertFirmwareSignature(nextSigningCertificate, nextSignature);
+      const nextServe = serveFromLocalController ?? campaign.serveFromLocalController;
+      const nextChecksum =
+        firmwareChecksum !== undefined
+          ? (firmwareChecksum?.toLowerCase() ?? null)
+          : campaign.firmwareChecksum;
+      const deliveryProblem = await localControllerDeliveryProblem(nextServe, nextChecksum);
+      if (deliveryProblem != null) {
+        await reply.status(400).send(deliveryProblem);
+        return;
+      }
 
       const [updated] = await db
         .update(firmwareCampaigns)
@@ -647,6 +848,8 @@ export function firmwareCampaignRoutes(app: FastifyInstance): void {
             : {}),
           signingCertificate: nextSigningCertificate,
           signature: nextSignature,
+          serveFromLocalController: nextServe,
+          firmwareChecksum: nextChecksum,
           updatedAt: new Date(),
         })
         // Draft re-checked in the write: a Start that committed after the read
@@ -832,12 +1035,13 @@ export function firmwareCampaignRoutes(app: FastifyInstance): void {
         tags: ['Fleet Operations'],
         summary: 'Start a firmware campaign - dispatch UpdateFirmware to targets',
         description:
-          'Resolves the stations matching the campaign target filter, transitions the campaign to active, and dispatches UpdateFirmware (with the campaign retries, retry interval and install time) to each online station. An offline station gets the update when it next connects. Per-station progress is tracked in firmware_campaign_stations and firmware_updates and updated by the FirmwareStatusNotification projection. Returns 409 if the campaign is not in draft state or no stations match.',
+          'Resolves the stations matching the campaign target filter, transitions the campaign to active, and dispatches UpdateFirmware (with the campaign retries, retry interval and install time) to each online station. An offline station gets the update when it next connects. With serveFromLocalController, each controller of a member target gets PublishFirmware first, and its members get UpdateFirmware with the controller location once it reports Published (they fail with the controller status when it cannot publish); 400 LOCAL_CONTROLLER_DISABLED while the Local Controllers switch is off. Per-station progress is tracked in firmware_campaign_stations and firmware_updates and updated by the FirmwareStatusNotification projection. Returns 409 if the campaign is not in draft state or no stations match.',
         operationId: 'startFirmwareCampaign',
         security: [{ bearerAuth: [] }],
         params: zodSchema(campaignParams),
         response: {
           200: successResponse,
+          400: errorWith('Local Controllers turned off', [ERROR_CODES.LOCAL_CONTROLLER_DISABLED]),
           404: errorWith('Campaign not found', [ERROR_CODES.CAMPAIGN_NOT_FOUND]),
           409: errorWith('No targets', [ERROR_CODES.NO_TARGETS]),
         },
@@ -860,6 +1064,11 @@ export function firmwareCampaignRoutes(app: FastifyInstance): void {
         return;
       }
 
+      if (campaign.serveFromLocalController && !(await isLocalControllerEnabled())) {
+        await reply.status(400).send(LOCAL_CONTROLLER_DISABLED);
+        return;
+      }
+
       // Resolve target stations from filter. Online stations get the update
       // now, offline ones when they connect (station.Ready projection).
       const conditions = targetFilterConditions(campaign.targetFilter as CampaignTargetFilter);
@@ -876,6 +1085,7 @@ export function firmwareCampaignRoutes(app: FastifyInstance): void {
           id: chargingStations.id,
           stationId: chargingStations.stationId,
           isOnline: chargingStations.isOnline,
+          localControllerId: chargingStations.localControllerId,
         })
         .from(chargingStations)
         .where(conditions.length > 0 ? and(...conditions) : undefined);
@@ -897,6 +1107,16 @@ export function firmwareCampaignRoutes(app: FastifyInstance): void {
       // campaign without stations, which would never complete.
       // dispatchedAt marks the stations sent now; an offline station's row
       // waits for its connect-time dispatch, which claims it once.
+      //
+      // A member of a Local Controller (when the campaign serves from
+      // controllers) waits for its controller's publication: its row stays
+      // undispatched with the publication id, and the publication rows are
+      // stored before any PublishFirmware goes out (P4).
+      const controllerOf = (t: (typeof targets)[number]): string | null =>
+        campaign.serveFromLocalController ? t.localControllerId : null;
+      const controllerIds = [
+        ...new Set(targets.map(controllerOf).filter((c): c is string => c != null)),
+      ];
       const now = new Date();
       const claimed = await db.transaction(async (tx) => {
         const won = await tx
@@ -904,23 +1124,30 @@ export function firmwareCampaignRoutes(app: FastifyInstance): void {
           .set({ status: 'active', updatedAt: now })
           .where(and(eq(firmwareCampaigns.id, id), eq(firmwareCampaigns.status, 'draft')))
           .returning({ id: firmwareCampaigns.id });
-        if (won.length === 0) return false;
+        if (won.length === 0) return null;
+        const publications = await createFirmwareCampaignPublications(tx, id, controllerIds);
+        const publicationOf = new Map(publications.map((p) => [p.controllerStationId, p]));
         await tx.insert(firmwareCampaignStations).values(
-          targets.map((t) => ({
-            campaignId: id,
-            stationId: t.id,
-            dispatchedAt: t.isOnline ? now : null,
-          })),
+          targets.map((t) => {
+            const controller = controllerOf(t);
+            const publication = controller == null ? undefined : publicationOf.get(controller);
+            return {
+              campaignId: id,
+              stationId: t.id,
+              publicationId: publication?.id ?? null,
+              dispatchedAt: publication == null && t.isOnline ? now : null,
+            };
+          }),
         );
-        return true;
+        return publications;
       });
-      if (!claimed) {
+      if (claimed == null) {
         await reply
           .status(409)
           .send({ error: 'Campaign is not in draft state', code: 'NOT_DRAFT' });
         return;
       }
-      const online = targets.filter((t) => t.isOnline);
+      const online = targets.filter((t) => t.isOnline && controllerOf(t) == null);
 
       const actor = getAuditActor(request);
       await writeAudit(
@@ -930,7 +1157,7 @@ export function firmwareCampaignRoutes(app: FastifyInstance): void {
           entityIdSnapshot: id,
           action: 'started',
           ...actor,
-          notes: `Started against ${String(targets.length)} station(s), ${String(online.length)} online`,
+          notes: `Started against ${String(targets.length)} station(s), ${String(online.length)} online${claimed.length > 0 ? `, ${String(claimed.length)} local controller publication(s)` : ''}`,
         },
         db,
         request.log,
@@ -1035,6 +1262,8 @@ export function firmwareCampaignRoutes(app: FastifyInstance): void {
           );
         }
       }
+
+      await publishCampaignFirmware(request, campaign, claimed);
 
       return { success: true };
     },

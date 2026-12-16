@@ -39,6 +39,7 @@ export const SEED_ENCRYPTED_KEY_MAP: Readonly<Record<string, string>> = {
   'security.recaptcha.secretKey': 'security.recaptcha.secretKeyEnc',
   'pnc.hubject.clientSecret': 'pnc.hubject.clientSecretEnc',
   'pnc.local.ca': 'pnc.local.caEnc',
+  'localController.operatorCa': 'localController.operatorCaEnc',
   ...aiProviderApiKeyInputs(),
   'sso.cert': 'sso.certEnc',
   'smtp.password': 'smtp.passwordEnc',

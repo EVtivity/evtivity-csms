@@ -1,7 +1,6 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { useState } from 'react';
 import { useParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -27,6 +26,7 @@ import { EmptyState } from '@/components/ui/content-state';
 import { DescriptionItem, DescriptionList } from '@/components/ui/description-list';
 import { Progress } from '@/components/ui/progress';
 import { FieldError } from '@/components/ui/field-error';
+import { useListPage } from '@/hooks/use-list-page';
 
 /** The sort keys of `GET /v1/config-template-pushes/:pushId (stations)` (the API list sort definition in `lib/sorts/`). */
 const PUSH_STATION_SORT_KEYS = ['station', 'status', 'updatedAt'] as const;
@@ -66,7 +66,7 @@ export function ConfigTemplatePushDetail(): React.JSX.Element {
   const { t } = useTranslation();
   const timezone = useUserTimezone();
   const { pushId } = useParams<{ pushId: string }>();
-  const [page, setPage] = useState(1);
+  const { page, setPage, pageSize: limit, pageCount } = useListPage();
   const listSort = useListSort(PUSH_STATION_SORT_KEYS);
   // A new sort starts again at page 1.
   const sort = {
@@ -77,10 +77,9 @@ export function ConfigTemplatePushDetail(): React.JSX.Element {
     },
   };
   const sortQuery = new URLSearchParams(listSort.params).toString();
-  const limit = 10;
 
   const { data: push, isLoading } = useQuery({
-    queryKey: ['config-template-pushes', pushId, page, listSort.params],
+    queryKey: ['config-template-pushes', pushId, page, limit, listSort.params],
     queryFn: () =>
       api.get<PushDetail>(
         `/v1/config-template-pushes/${pushId ?? ''}?page=${String(page)}&limit=${String(limit)}${sortQuery ? `&${sortQuery}` : ''}`,
@@ -111,7 +110,7 @@ export function ConfigTemplatePushDetail(): React.JSX.Element {
   const failed = push.failedCount;
   const processed = accepted + rejected + failed;
   const pct = total > 0 ? (processed / total) * 100 : 0;
-  const totalPages = Math.ceil(push.stationsTotal / limit);
+  const totalPages = pageCount(push.stationsTotal);
 
   return (
     <DetailPage

@@ -24,6 +24,7 @@ import { auditActionLabel, auditActorLabel } from '@/lib/audit-labels';
 import { AuditEntryDialog } from '@/components/audit/AuditEntryDialog';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
 import { useListSort, type ListSort } from '@/hooks/use-list-sort';
+import { useListPage } from '@/hooks/use-list-page';
 
 export interface AuditEntry {
   id: number;
@@ -89,7 +90,6 @@ interface Props {
   entityId: string | null;
   /** Further entity types merged into the same list. Only with entityId null (uses /v1/audit?entityTypes=X,Y). The query key stays under `['audit', entityType]`, so a write to a related type invalidates `['audit', entityType]`. */
   relatedEntityTypes?: string[];
-  pageSize?: number;
   /** Entity-specific columns inserted between Actor and Notes. */
   extraColumns?: AuditExtraColumn[];
   /** The card title; defaults to History (the tab label). Pass '' for a card without a header inside another container. */
@@ -127,7 +127,6 @@ export function EntityHistoryTab({
   entityType,
   entityId,
   relatedEntityTypes = [],
-  pageSize = 20,
   extraColumns = [],
   title,
   className,
@@ -139,7 +138,7 @@ export function EntityHistoryTab({
   // shows a consistent title. Pass title={''} (or null via a future opt-out)
   // to suppress when the surrounding container already labels the section.
   const resolvedTitle = title ?? t('audit.history');
-  const [page, setPage] = useState(1);
+  const { page, setPage, pageSize, pageCount } = useListPage();
   const [openEntry, setOpenEntry] = useState<AuditEntry | null>(null);
   const urlSort = useListSort(ENTITY_HISTORY_SORT_KEYS);
   // A new sort starts again at page 1.
@@ -182,7 +181,7 @@ export function EntityHistoryTab({
 
   const rows = data?.data ?? [];
   const total = data?.total ?? 0;
-  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const totalPages = pageCount(total);
 
   // Hide entirely when the operator lacks audit:read. Standalone callers
   // (Card-wrapped, no surrounding Tabs) get full hiding from this branch.

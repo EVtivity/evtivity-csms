@@ -216,7 +216,7 @@ export const vehicleClaimBody = z
       .describe('Turn Autocharge on for the vehicle (default true)'),
   })
   .refine((b) => (b.vehicleId != null) !== (b.vehicle != null), {
-    message: 'Send either vehicleId or vehicle',
+    error: 'Send either vehicleId or vehicle',
   });
 
 /**

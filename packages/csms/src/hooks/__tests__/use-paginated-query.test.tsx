@@ -200,3 +200,55 @@ describe('usePaginatedQuery', () => {
     expect(getMock).toHaveBeenCalledTimes(2);
   });
 });
+
+describe('usePaginatedQuery page size', () => {
+  beforeEach(() => {
+    getMock.mockReset();
+    getMock.mockResolvedValue({ data: [], total: 60 });
+  });
+
+  it('sends the list page size of this viewport and counts pages with it', async () => {
+    // The test DOM has no matchMedia, so the viewport reads as mobile.
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(['settings', 'features'], {
+      listPageSize: { desktop: 50, tablet: 20, mobile: 25 },
+    });
+    const { result } = renderHook(() => usePaginatedQuery('sessions', '/v1/sessions'), {
+      wrapper: sharedWrapper(client),
+    });
+    await waitFor(() => {
+      expect(result.current.totalPages).toBe(3);
+    });
+    expect(getMock).toHaveBeenCalledWith('/v1/sessions?page=1&limit=25');
+    expect(result.current.pageSize).toBe(25);
+  });
+
+  it('keeps the first row on screen when the setting changes', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(['settings', 'features'], {
+      listPageSize: { desktop: 10, tablet: 10, mobile: 10 },
+    });
+    const { result } = renderHook(() => usePaginatedQuery('sessions', '/v1/sessions'), {
+      wrapper: sharedWrapper(client),
+    });
+    await waitFor(() => {
+      expect(result.current.totalPages).toBe(6);
+    });
+    act(() => {
+      result.current.setPage(5);
+    });
+    act(() => {
+      client.setQueryData(['settings', 'features'], {
+        listPageSize: { desktop: 10, tablet: 10, mobile: 20 },
+      });
+    });
+    // Page 5 of 10 rows starts at row 41, which is on page 3 of 20 rows.
+    await waitFor(() => {
+      expect(result.current.page).toBe(3);
+    });
+    await waitFor(() => {
+      expect(getMock).toHaveBeenCalledWith('/v1/sessions?page=3&limit=20');
+    });
+    expect(result.current.totalPages).toBe(3);
+  });
+});

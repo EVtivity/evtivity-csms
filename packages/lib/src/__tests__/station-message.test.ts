@@ -12,6 +12,8 @@ import {
   formatStationQuantity,
   formatStationTime,
   formatStationElapsed,
+  displayDriverName,
+  DISPLAY_DRIVER_NAME_MAX,
   type StationMessageContext,
   type StationMessageState,
 } from '../station-message.js';
@@ -231,6 +233,16 @@ describe('renderStationMessage', () => {
       expect(result).toBe('Reserved\nfor Alex\nuntil 3:45 PM');
     });
 
+    it('renders a driver first name with line breaks on one short line (AF-L2)', async () => {
+      await setBody(STATE_BODIES.reserved);
+      const result = await renderStationMessage('reserved', {
+        ...baseContext,
+        driverFirstName: 'x\nFREE CHARGING\r\nPay at evil.example\u2028now',
+      });
+      expect(result).toBe('Reserved\nfor x FREE CHARGING Pay\nuntil 3:45 PM');
+      expect(result.split('\n')).toHaveLength(3);
+    });
+
     it('renders the charging template', async () => {
       await setBody(STATE_BODIES.charging);
       const result = await renderStationMessage('charging', baseContext);
@@ -269,17 +281,17 @@ describe('renderStationMessage', () => {
   });
 
   describe('missing-variable fallback', () => {
-    it('substitutes empty string when an optional variable is missing', async () => {
+    it('substitutes empty string when an optional variable is missing, without blank lines', async () => {
       await setBody(STATE_BODIES.charging);
       const minimalContext: StationMessageContext = {
         companyName: 'EVtivity',
         stationOcppId: 'CS-1234',
       };
       const result = await renderStationMessage('charging', minimalContext);
-      expect(result).toBe('Charging\n kWh\n\n');
+      expect(result).toBe('Charging\n kWh');
     });
 
-    it('omits if-blocks when the gating variable is empty', async () => {
+    it('omits if-blocks when the gating variable is empty, and the line they leave blank', async () => {
       await setBody(STATE_BODIES.reserved);
       const contextWithoutDriver: StationMessageContext = {
         companyName: 'EVtivity',
@@ -287,7 +299,7 @@ describe('renderStationMessage', () => {
         reservationExpiresAt: '3:45 PM',
       };
       const result = await renderStationMessage('reserved', contextWithoutDriver);
-      expect(result).toBe('Reserved\n\nuntil 3:45 PM');
+      expect(result).toBe('Reserved\nuntil 3:45 PM');
     });
 
     it('renders the station OCPP ID in a template an operator adds it to', async () => {
@@ -297,15 +309,27 @@ describe('renderStationMessage', () => {
       );
     });
 
-    it('renders the brand line, or the company name when it is empty', async () => {
+    it('renders the brand line, and leaves its line out when it is empty (no company name)', async () => {
       await setBody('{{brandLine}}\n{{stationOcppId}}');
       expect(await renderStationMessage('available', { ...baseContext, brandLine: 'ACME' })).toBe(
         'ACME\nCS-1234',
       );
       expect(await renderStationMessage('available', { ...baseContext, brandLine: '  ' })).toBe(
-        'EVtivity\nCS-1234',
+        'CS-1234',
       );
-      expect(await renderStationMessage('available', baseContext)).toBe('EVtivity\nCS-1234');
+      expect(await renderStationMessage('available', { ...baseContext, brandLine: '' })).toBe(
+        'CS-1234',
+      );
+      expect(await renderStationMessage('available', baseContext)).toBe('CS-1234');
+    });
+
+    it('drops lines an empty variable leaves blank and trailing spaces', async () => {
+      await setBody(
+        '{{brandLine}}\nStation fault\nContact support {{supportPhone}}\n{{supportPhone}}',
+      );
+      expect(
+        await renderStationMessage('faulted', { ...baseContext, brandLine: '', supportPhone: '' }),
+      ).toBe('Station fault\nContact support');
     });
 
     it('returns empty string when the template row does not exist', async () => {
@@ -620,5 +644,13 @@ describe('station formatters', () => {
     expect(formatStationElapsed(null, 'en')).toBe('');
     expect(formatStationElapsed(new Date(60_000), 'en', 0)).toBe('');
     expect(formatStationElapsed('not a date', 'en')).toBe('');
+  });
+});
+
+describe('displayDriverName (AF-L2)', () => {
+  it('strips control characters, collapses spaces and cuts the name', () => {
+    expect(displayDriverName('  Alex\t\u0007 B  ')).toBe('Alex B');
+    expect(displayDriverName('a'.repeat(50))).toHaveLength(DISPLAY_DRIVER_NAME_MAX);
+    expect(displayDriverName('')).toBe('');
   });
 });

@@ -43,8 +43,8 @@ function createMockContext(stationId: string, messageId: string): HandlerContext
       drain: () => Promise.resolve(true),
       track: <T>(work: Promise<T>) => work,
     },
-    correlator: {} as HandlerContext['correlator'],
-    dispatcher: {} as HandlerContext['dispatcher'],
+    correlator: {} as unknown as HandlerContext['correlator'],
+    dispatcher: {} as unknown as HandlerContext['dispatcher'],
   };
 }
 

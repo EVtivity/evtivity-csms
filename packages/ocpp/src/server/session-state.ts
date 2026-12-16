@@ -23,6 +23,12 @@ export interface SessionState {
   /** When the CSMS last pinged this connection; unset until the first ping. */
   lastPingAt?: Date;
   pendingMessages: Map<string, PendingMessage>;
+  /** A Local Controller's own connection: station-scoped messages are refused on it. */
+  localController?: boolean;
+  /** Pinged on the short link watch (a Local Controller and its members): see link-watch.ts. */
+  linkWatch?: boolean;
+  /** Link watch pings in a row with no frame after them. */
+  missedLinkPings?: number;
 }
 
 export interface PendingMessage {

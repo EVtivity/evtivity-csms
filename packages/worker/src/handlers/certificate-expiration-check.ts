@@ -5,6 +5,7 @@ import { certificateAuditLog, client, writeAudit } from '@evtivity/database';
 import type { Logger } from 'pino';
 import { publishOcppCommand } from '@evtivity/lib';
 import { getPubSub } from '@evtivity/lib/pubsub-instance';
+import { lcCertificateExpiryAlerts } from './local-controller-certificate-alerts.js';
 
 /** 2.x TriggerMessage for each certificate type the station renews itself. */
 const TRIGGER_FOR_TYPE: Record<string, string> = {
@@ -73,7 +74,7 @@ export async function certificateExpirationCheckHandler(log: Logger): Promise<vo
     WHERE status = 'active'
       AND valid_to IS NOT NULL
       AND valid_to < NOW()
-      AND (${pncEnabled} OR certificate_type = 'ChargingStationCertificate')
+      AND (${pncEnabled} OR certificate_type IN ('ChargingStationCertificate', 'LCCertificate'))
     RETURNING id, station_id, certificate_type, serial_number, valid_to
   `;
   if (expiredStation.length > 0) {
@@ -180,6 +181,8 @@ export async function certificateExpirationCheckHandler(log: Logger): Promise<vo
   if (warningCerts.length > 0) {
     log.info({ count: warningCerts.length }, 'Notified for certs in warning window');
   }
+
+  await lcCertificateExpiryAlerts(log, pubsub);
 }
 
 /**

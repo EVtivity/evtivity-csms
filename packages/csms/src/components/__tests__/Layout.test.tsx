@@ -43,6 +43,7 @@ const ALL_ROUTES = [
   ['/', 'dashboard:read'],
   ['/sites', 'sites:read'],
   ['/stations', 'stations:read'],
+  ['/local-controllers', 'stations:read'],
   ['/sessions', 'sessions:read'],
   ['/reservations', 'reservations:read'],
   ['/drivers', 'drivers:read'],
@@ -86,6 +87,9 @@ function expectedNav(settings: Settings, perms: string[]): string[] {
     if (to === '/fleets' && !fleet) return false;
     // Not a stored setting: the features answer derives it ('ai.insights' stands in here).
     if (to === '/ai/insights' && settings?.['ai.insights'] !== true) return false;
+    if (to === '/local-controllers' && settings?.['localController.enabled'] !== true) {
+      return false;
+    }
     if (to === '/settings') return settingsReads.some((p) => has(perms, p));
     return has(perms, required);
   }).map(([to]) => to);
@@ -114,6 +118,8 @@ const SETTINGS_CASES: { name: string; settings: Settings }[] = [
   }),
   // AI Insights are on: the AI Insights entry shows.
   { name: 'AI Insights on', settings: { 'ai.insights': true } },
+  // Local Controllers on: the Local Controllers entry shows (off by default).
+  { name: 'Local Controllers on', settings: { 'localController.enabled': true } },
 ];
 
 const ALL = permissionCatalog.all();
@@ -150,6 +156,7 @@ function featuresFor(settings: Record<string, unknown>): Record<string, boolean>
     supportEnabled: settings['support.enabled'] !== false,
     fleetEnabled: settings['fleet.enabled'] !== false,
     aiInsightsEnabled: settings['ai.insights'] === true,
+    localControllerEnabled: settings['localController.enabled'] === true,
   };
 }
 

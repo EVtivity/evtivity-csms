@@ -575,7 +575,7 @@ describe('the charge flow follows every reworked charging route', () => {
     return out;
   }
   const pathOf = (m: THREE.Mesh): THREE.Curve<THREE.Vector3> =>
-    (m.geometry as THREE.TubeGeometry).parameters.path;
+    (m.geometry as unknown as THREE.TubeGeometry).parameters.path;
 
   for (const c of ROUTE_CASES) {
     it(`${c.name}: the flow runs the whole charging route, none while suspended`, () => {

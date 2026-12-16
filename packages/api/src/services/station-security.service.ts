@@ -12,6 +12,7 @@ import {
   validateStationPassword,
 } from '@evtivity/lib';
 import { getPubSub } from '@evtivity/lib/pubsub-instance';
+import { isOcpp21 } from '@evtivity/lib';
 import type { Ocpp201NetworkInterface, StationOcppProtocol } from '@evtivity/lib';
 import {
   db,
@@ -616,4 +617,80 @@ async function upgrade201(
     securityProfile: profile,
     ocppInterface: target.ocppInterface,
   });
+}
+
+export type EndpointMoveResult =
+  // The station accepted the new network profile and resets when idle.
+  | { status: 'sent' }
+  // OCPP 1.6 has no command for the endpoint URL (OCPP-J 1.6 3.1.1), or the
+  // station is offline: the operator enters the URL on the station.
+  | { status: 'manual' };
+
+/**
+ * Points a station at another OCPP endpoint with its current security
+ * profile and credentials: a Local Controller's station URL when it joins one,
+ * the CSMS URL when it leaves (plan 8.2). OCPP 2.1 copies the active slot's
+ * interface and timeout; OCPP 2.0.1 needs the operator's interface. The
+ * password stays as it is, so a station that falls back to its old slot
+ * (B10.FR.03) still connects. Sent only to an online 2.x station.
+ */
+export async function moveStationEndpoint(
+  stationDbId: string,
+  ocppCsmsUrl: string,
+  ctx: SecurityChangeContext,
+  options: ProfileChangeOptions = {},
+): Promise<EndpointMoveResult> {
+  const station = await loadStation(stationDbId);
+  const protocol = protocolOf(station);
+  if (!station.isOnline || protocol === 'ocpp1.6') return { status: 'manual' };
+  const [priority, ocppInterface, messageTimeout] = isOcpp21(protocol)
+    ? await activeSlotSettings(station)
+    : await ocpp201SlotSettings(station, options.ocppInterface);
+  await applyNetworkProfile(station, prioritySlots(priority), {
+    ocppVersion: 'OCPP20',
+    ocppInterface,
+    ocppTransport: 'JSON',
+    messageTimeout: messageTimeoutSeconds(messageTimeout),
+    ocppCsmsUrl,
+    securityProfile: station.securityProfile,
+  });
+  await logConnectionEvent(station, 'endpoint_change_sent', { ocppCsmsUrl }, ctx);
+  await audit(station, `Network profile to ${ocppCsmsUrl} sent to the station`, ctx);
+  return { status: 'sent' };
+}
+
+async function activeSlotSettings(
+  station: StationRow,
+): Promise<[string | undefined, string, string | undefined]> {
+  const [priority] = await getVariables(station, [
+    { component: 'OCPPCommCtrlr', variable: 'NetworkConfigurationPriority' },
+  ]);
+  const activeSlot = prioritySlots(priority)[0] ?? '';
+  const [ocppInterface, messageTimeout] = await getVariables(station, [
+    { component: 'NetworkConfiguration', instance: activeSlot, variable: 'OcppInterface' },
+    { component: 'NetworkConfiguration', instance: activeSlot, variable: 'MessageTimeout' },
+  ]);
+  return [priority, ocppInterface ?? 'Wired0', messageTimeout];
+}
+
+async function ocpp201SlotSettings(
+  station: StationRow,
+  ocppInterface: Ocpp201NetworkInterface | undefined,
+): Promise<[string | undefined, string, string | undefined]> {
+  if (ocppInterface == null) {
+    throw new ValidationError(
+      'ocppInterface is required to change the endpoint of a connected OCPP 2.0.1 station',
+    );
+  }
+  const [priority, messageTimeout] = await getVariables(station, [
+    { component: 'OCPPCommCtrlr', variable: 'NetworkConfigurationPriority' },
+    { component: 'OCPPCommCtrlr', variable: 'MessageTimeout', variableInstance: 'Default' },
+  ]);
+  return [priority, ocppInterface, messageTimeout];
+}
+
+/** The public TLS OCPP URL of the CSMS (OCPP_STATION_TLS_URL), or null when not configured. */
+export function csmsStationTlsUrl(): string | null {
+  const url = config.OCPP_STATION_TLS_URL;
+  return url == null || url === '' ? null : url;
 }

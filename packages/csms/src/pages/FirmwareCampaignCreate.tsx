@@ -21,6 +21,14 @@ import {
   getFirmwareDeliveryErrors,
   type FirmwareDeliveryValue,
 } from '@/components/FirmwareDeliveryFields';
+import {
+  EMPTY_LOCAL_CONTROLLER_SERVE,
+  LocalControllerServeFields,
+  getLocalControllerServeErrors,
+  localControllerServePayload,
+  type LocalControllerServeValue,
+} from '@/components/firmware-campaign/LocalControllerServeFields';
+import { useFeatureFlags } from '@/hooks/use-feature-flags';
 import { Input } from '@/components/ui/input';
 import { Card, CardContent } from '@/components/ui/card';
 import { DetailPage } from '@/components/ui/detail-page';
@@ -48,6 +56,8 @@ interface CreateCampaignBody {
   retries?: number | null;
   retryInterval?: number | null;
   installDateTime?: string | null;
+  serveFromLocalController?: boolean;
+  firmwareChecksum?: string;
   targetFilter?: TargetFilterValue;
 }
 
@@ -65,6 +75,8 @@ export function FirmwareCampaignCreate(): React.JSX.Element {
     signature: '',
   });
   const [delivery, setDelivery] = useState<FirmwareDeliveryValue>(EMPTY_FIRMWARE_DELIVERY);
+  const [serve, setServe] = useState<LocalControllerServeValue>(EMPTY_LOCAL_CONTROLLER_SERVE);
+  const { localControllerEnabled } = useFeatureFlags().flags;
   const [filter, setFilter] = useState<TargetFilterValue>({});
   const [hasSubmitted, setHasSubmitted] = useState(false);
   const hasAllSiteAccess = useHasAllSiteAccess();
@@ -96,10 +108,12 @@ export function FirmwareCampaignCreate(): React.JSX.Element {
 
   const signingErrors = getFirmwareSignatureErrors(signing, t);
   const deliveryErrors = getFirmwareDeliveryErrors(delivery, t);
+  const serveErrors = localControllerEnabled ? getLocalControllerServeErrors(serve, t) : {};
   const errors: Record<string, string> = {
     ...getValidationErrors(),
     ...signingErrors,
     ...deliveryErrors,
+    ...serveErrors,
     ...getApiErrorFieldDetails(createMutation.error),
   };
 
@@ -112,6 +126,7 @@ export function FirmwareCampaignCreate(): React.JSX.Element {
       firmwareUrl,
       ...firmwareSignaturePayload(signing),
       ...firmwareDeliveryPayload(delivery, false),
+      ...(localControllerEnabled && serve.serve ? localControllerServePayload(serve) : {}),
     };
     if (version.trim() !== '') body.version = version;
     if (Object.keys(filter).length > 0) body.targetFilter = filter;
@@ -174,6 +189,15 @@ export function FirmwareCampaignCreate(): React.JSX.Element {
               idPrefix="campaign"
               errors={hasSubmitted ? deliveryErrors : {}}
             />
+
+            {localControllerEnabled && (
+              <LocalControllerServeFields
+                value={serve}
+                onChange={setServe}
+                idPrefix="campaign"
+                errors={hasSubmitted ? serveErrors : {}}
+              />
+            )}
 
             <FirmwareSignatureFields
               value={signing}

@@ -4,7 +4,14 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { like } from 'drizzle-orm';
-import { db, parseSimSettings, settingAuditLog, settings, writeAudit } from '@evtivity/database';
+import {
+  clearSimLookupMisses,
+  db,
+  parseSimSettings,
+  settingAuditLog,
+  settings,
+  writeAudit,
+} from '@evtivity/database';
 import {
   createLogger,
   encryptString,
@@ -315,7 +322,7 @@ export function simProviderSettingsRoutes(app: FastifyInstance): void {
         tags: ['Settings'],
         summary: 'Update SIM provider settings',
         description:
-          'Updates the given SIM provider and station signal settings; an omitted field keeps its value. The Hologram API key and the 1NCE client secret are stored encrypted and an empty string clears them. The Hologram organization id holds digits only; the 1NCE client id holds 1 to 128 printable characters without a space or colon. The good signal threshold must stay above the fair one.',
+          'Updates the given SIM provider and station signal settings; an omitted field keeps its value. The Hologram API key and the 1NCE client secret are stored encrypted and an empty string clears them. The Hologram organization id holds digits only; the 1NCE client id holds 1 to 128 printable characters without a space or colon. The good signal threshold must stay above the fair one. Switching a provider on, or changing the credentials of one that is on, clears every cached SIM lookup miss, so the next Refresh asks the providers again.',
         operationId: 'updateSimProviderSettings',
         security: [{ bearerAuth: [] }],
         body: zodSchema(updateSimProviderSettingsBody),
@@ -425,6 +432,31 @@ export function simProviderSettingsRoutes(app: FastifyInstance): void {
         pairs.push({ key: SIM_SETTING_KEYS.signalFairDbm, value: body.signalFairDbm });
       }
 
+      const changedPairs = pairs.filter(
+        ({ key, value }) => JSON.stringify(stored.get(key)) !== JSON.stringify(value),
+      );
+      // A provider switched on, or the credentials of one that is on changed,
+      // ends every cached lookup miss (owner decision 2026-12-15): the next
+      // Refresh asks the providers again. A switch off or a save that changes
+      // nothing keeps them.
+      const changedKeys = new Set(changedPairs.map(({ key }) => key));
+      const missTriggers: string[] = [
+        ...((body.hologram?.enabled ?? parsed.hologram.enabled)
+          ? [
+              SIM_SETTING_KEYS.hologramEnabled,
+              SIM_SETTING_KEYS.hologramOrgId,
+              SIM_SETTING_KEYS.hologramApiKeyEnc,
+            ]
+          : []),
+        ...((body['1nce']?.enabled ?? parsed['1nce'].enabled)
+          ? [
+              SIM_SETTING_KEYS.oneNceEnabled,
+              SIM_SETTING_KEYS.oneNceClientId,
+              SIM_SETTING_KEYS.oneNceClientSecretEnc,
+            ]
+          : []),
+      ].filter((key) => changedKeys.has(key));
+      let missesCleared = 0;
       if (pairs.length > 0) {
         await db.transaction(async (tx) => {
           for (const { key, value } of pairs) {
@@ -433,6 +465,7 @@ export function simProviderSettingsRoutes(app: FastifyInstance): void {
               .values({ key, value })
               .onConflictDoUpdate({ target: settings.key, set: { value, updatedAt: new Date() } });
           }
+          if (missTriggers.length > 0) missesCleared = await clearSimLookupMisses(tx);
         });
       }
       clearSimCaches();
@@ -460,23 +493,25 @@ export function simProviderSettingsRoutes(app: FastifyInstance): void {
         isEncryptedAtRest(key) && value !== '' && value != null ? '<redacted>' : value;
       const actor = getAuditActor(request);
       await Promise.allSettled(
-        pairs
-          .filter(({ key, value }) => JSON.stringify(stored.get(key)) !== JSON.stringify(value))
-          .map(({ key, value }) =>
-            writeAudit(
-              { table: settingAuditLog, idColumn: 'setting_key' },
-              {
-                entityId: key,
-                entityIdSnapshot: key,
-                action: 'updated',
-                ...actor,
-                before: { key, value: auditValue(key, stored.get(key)) },
-                after: { key, value: auditValue(key, value) },
+        changedPairs.map(({ key, value }) =>
+          writeAudit(
+            { table: settingAuditLog, idColumn: 'setting_key' },
+            {
+              entityId: key,
+              entityIdSnapshot: key,
+              action: 'updated',
+              ...actor,
+              before: { key, value: auditValue(key, stored.get(key)) },
+              after: {
+                key,
+                value: auditValue(key, value),
+                ...(missTriggers.includes(key) ? { lookupMissesCleared: missesCleared } : {}),
               },
-              db,
-              request.log,
-            ),
+            },
+            db,
+            request.log,
           ),
+        ),
       );
       // Runs after the reply, in batches, one run per process at a time.
       if (signalChanged) {

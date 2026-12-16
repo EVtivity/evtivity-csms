@@ -39,6 +39,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { RemoveIconButton } from '@/components/remove-icon-button';
 import { DescriptionItem, DescriptionList } from '@/components/ui/description-list';
 import { Label } from '@/components/ui/label';
+import { useListPage } from '@/hooks/use-list-page';
 
 interface LocalAuthEntry {
   id: number;
@@ -93,14 +94,13 @@ export function StationLocalAuthList({
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const { toast } = useToast();
-  const [page, setPage] = useState(1);
+  const { page, setPage, pageSize: limit, pageCount } = useListPage();
   const [addOpen, setAddOpen] = useState(false);
   const [removeTarget, setRemoveTarget] = useState<LocalAuthEntry | null>(null);
   const [pushConfirmOpen, setPushConfirmOpen] = useState(false);
   const [tokenSearch, setTokenSearch] = useState('');
   const [selectedTokenIds, setSelectedTokenIds] = useState<Set<string>>(new Set());
 
-  const limit = 10;
   const entriesListSort = useListSort(LOCAL_AUTH_ENTRY_SORT_KEYS);
   // A new sort starts again at page 1.
   const entriesSort: ListSort<LocalAuthEntrySortKey> = {
@@ -118,7 +118,7 @@ export function StationLocalAuthList({
     isError,
     refetch,
   } = useQuery({
-    queryKey: ['local-auth-list', stationId, page, entriesListSort.params],
+    queryKey: ['local-auth-list', stationId, page, limit, entriesListSort.params],
     queryFn: () =>
       api.get<VersionInfo>(
         `/v1/stations/${stationId}/local-auth-list?page=${String(page)}&limit=${String(limit)}${entriesSortQuery === '' ? '' : `&${entriesSortQuery}`}`,
@@ -126,7 +126,7 @@ export function StationLocalAuthList({
   });
 
   const entries = listData?.entries ?? [];
-  const totalPages = Math.max(1, Math.ceil((listData?.total ?? 0) / limit));
+  const totalPages = pageCount(listData?.total ?? 0);
   const localVersion = listData?.localVersion ?? 0;
   const lastSyncAt = listData?.lastSyncAt ?? null;
   const lastModifiedAt = listData?.lastModifiedAt ?? null;

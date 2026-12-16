@@ -386,7 +386,7 @@ const createTemplateBody = z
           }
           return true;
         },
-        { message: 'schedulePeriods must be ordered by strictly increasing startPeriod' },
+        { error: 'schedulePeriods must be ordered by strictly increasing startPeriod' },
       )
       .describe('Charging schedule periods (ordered by ascending startPeriod)'),
     startSchedule: z.iso
@@ -411,7 +411,7 @@ const createTemplateBody = z
       }
       return true;
     },
-    { message: 'validFrom must be strictly before validTo' },
+    { error: 'validFrom must be strictly before validTo' },
   )
   .refine(
     (data) => {
@@ -425,7 +425,7 @@ const createTemplateBody = z
       return true;
     },
     {
-      message: 'startSchedule is required when profileKind is Recurring',
+      error: 'startSchedule is required when profileKind is Recurring',
       path: ['startSchedule'],
     },
   );
@@ -456,7 +456,7 @@ const updateTemplateBody = z
       }
       return true;
     },
-    { message: 'validFrom must be strictly before validTo' },
+    { error: 'validFrom must be strictly before validTo' },
   );
 
 const templateListQuery = paginationQuery.extend(chargingProfileTemplateListSort.query);

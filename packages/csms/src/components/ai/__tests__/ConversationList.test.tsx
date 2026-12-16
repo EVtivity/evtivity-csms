@@ -27,7 +27,10 @@ vi.mock('@/lib/timezone', () => ({
   useUserTimezone: () => 'UTC',
 }));
 
-import { AI_CONVERSATIONS_PAGE_SIZE, ConversationList } from '../ConversationList';
+import { ConversationList } from '../ConversationList';
+
+/** The list page size the test DOM reads: the default 10. */
+const AI_CONVERSATIONS_PAGE_SIZE = 10;
 
 const ITEM = {
   id: 'c1',

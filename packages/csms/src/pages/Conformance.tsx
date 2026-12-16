@@ -28,6 +28,7 @@ import { useHasCompanyWidePermission } from '@/lib/auth';
 import { formatNumber } from '@/lib/formatting';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import { LoadingState, EmptyState } from '@/components/ui/content-state';
+import { useListPage } from '@/hooks/use-list-page';
 
 interface OcttRun {
   id: number;
@@ -47,12 +48,9 @@ interface OcttRun {
   createdAt: string;
 }
 
-/** Runs per page of the conformance run list. */
-export const CONFORMANCE_RUNS_PAGE_SIZE = 20;
-
-function runsUrl(page: number): string {
-  const offset = (page - 1) * CONFORMANCE_RUNS_PAGE_SIZE;
-  return `/v1/octt/runs?limit=${String(CONFORMANCE_RUNS_PAGE_SIZE)}&offset=${String(offset)}`;
+function runsUrl(page: number, pageSize: number): string {
+  const offset = (page - 1) * pageSize;
+  return `/v1/octt/runs?limit=${String(pageSize)}&offset=${String(offset)}`;
 }
 
 function statusBadge(status: string): React.JSX.Element {
@@ -106,12 +104,12 @@ export function Conformance({ embedded }: { embedded?: boolean } = {}): React.JS
   const [selectedSut, setSelectedSut] = useState<'csms' | 'cs'>('csms');
   const [confirmOpen, setConfirmOpen] = useState(false);
 
-  const [page, setPage] = useState(1);
+  const { page, setPage, pageSize, pageCount } = useListPage();
 
   // The first page holds the newest runs, so it also tells whether a run is still going.
   const firstPage = useQuery({
-    queryKey: ['octt-runs', 'list', 1],
-    queryFn: () => api.get<{ data: OcttRun[]; total: number }>(runsUrl(1)),
+    queryKey: ['octt-runs', 'list', 1, pageSize],
+    queryFn: () => api.get<{ data: OcttRun[]; total: number }>(runsUrl(1, pageSize)),
     refetchInterval: (query) => {
       const runs = query.state.data?.data;
       if (runs?.some((r) => r.status === 'running' || r.status === 'pending')) return 3000;
@@ -119,16 +117,16 @@ export function Conformance({ embedded }: { embedded?: boolean } = {}): React.JS
     },
   });
   const laterPage = useQuery({
-    queryKey: ['octt-runs', 'list', page],
-    queryFn: () => api.get<{ data: OcttRun[]; total: number }>(runsUrl(page)),
+    queryKey: ['octt-runs', 'list', page, pageSize],
+    queryFn: () => api.get<{ data: OcttRun[]; total: number }>(runsUrl(page, pageSize)),
     enabled: page > 1,
     placeholderData: keepPreviousData,
   });
   const { data, isLoading } = page > 1 ? laterPage : firstPage;
-  const totalPages = Math.max(1, Math.ceil((data?.total ?? 0) / CONFORMANCE_RUNS_PAGE_SIZE));
+  const totalPages = pageCount(data?.total ?? 0);
   useEffect(() => {
     if (page > totalPages) setPage(totalPages);
-  }, [page, totalPages]);
+  }, [page, totalPages, setPage]);
 
   const hasRunningRun = firstPage.data?.data.some(
     (r) => r.status === 'running' || r.status === 'pending',

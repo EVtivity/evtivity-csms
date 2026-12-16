@@ -43,7 +43,8 @@ const MODULES: Record<string, string> = {
   'load-management-site-status.ts': 'reads stations, sessions, readings and settings',
   'load-management-hierarchy.ts': 'reads the tree',
   'load-management-energy-assets.ts': 'reads batteries, solar and local generation onto the tree',
-  'load-management-site-allocation.ts': 'reads the stored limits and calls the rules in order',
+  'load-management-site-allocation.ts': 'reads the stored limits, then allocateZone',
+  'load-management-allocate.ts': 'calls the rules in order on the inputs read (allocateZone)',
   'load-management-send.ts': 'the send pipeline: publishes in the order the rules give',
   'load-management-session-stops.ts': 'sends the session ends the rules choose',
   'load-management-credit-refresh.ts': 'resends credit profiles through the send pipeline',
@@ -71,7 +72,8 @@ const MODULES: Record<string, string> = {
 
 /** Decision-named functions outside the rules module, each with why it is not a decision. */
 const ALLOWED_NAMES: Record<string, string> = {
-  'load-management-site-allocation.ts#allocateSite': 'calls the rules in order on the inputs read',
+  'load-management-site-allocation.ts#allocateSite': 'allocateZone with the depot planner',
+  'load-management-allocate.ts#allocateZone': 'calls the rules in order on the inputs read',
   'load-management-site-allocation.ts#computeSiteAllocation': 'reads the inputs, then allocateSite',
   'load-management-session-stops.ts#endPausedSessions': 'records and sends the chosen ends',
   'load-limit-backoff.ts#retryStationIds': 'state model: records not in force and out of backoff',

@@ -170,7 +170,6 @@ export function GenerateTab({ onGenerated }: { onGenerated: () => void }): React
             <FormField id="field-reports-date-range" label={t('reports.dateRange')} as="group">
               <DateRangeControl
                 fullWidth
-                linked={false}
                 from={dateFrom}
                 to={dateTo}
                 onFromChange={setDateFrom}

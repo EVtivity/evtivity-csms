@@ -83,6 +83,9 @@
     "./load-management-rate-units": {
       "import": "./src/load-management-rate-units.ts"
     },
+    "./load-management-allocate": {
+      "import": "./src/load-management-allocate.ts"
+    },
     "./load-management-rules": {
       "import": "./src/load-management-rules.ts"
     },

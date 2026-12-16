@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { lockSiteAndAssertStrategy } from '../lib/local-controller-strategy.js';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { eq, and, isNotNull } from 'drizzle-orm';
@@ -163,7 +164,11 @@ export function loadManagementRoutes(app: FastifyInstance): void {
         raiseHeldBeside,
         heldStations,
         unboundBreaches,
+        siteHierarchy,
+        delegatedPanels,
       } = await siteAllocationView(id, strategy, config?.appliedAllocations);
+      // The tab shows a delegated panel whole, marked with its controller (plan 8.4).
+      const shownHierarchy = siteHierarchy ?? hierarchy;
 
       // Compute current allocations for the UI
       let allocationMap = new Map<string, number>();
@@ -218,7 +223,7 @@ export function loadManagementRoutes(app: FastifyInstance): void {
         connected,
         parts: connectedParts,
         kinds: stationKinds,
-      } = await connectedKwByStation(hierarchy);
+      } = await connectedKwByStation(shownHierarchy);
       const stationCircuits = new Map<string, { voltageV: number; phases: number }>();
       const walkCircuits = (nodes: readonly HierarchyNode[]): void => {
         for (const node of nodes) {
@@ -234,7 +239,7 @@ export function loadManagementRoutes(app: FastifyInstance): void {
           walkCircuits(node.children);
         }
       };
-      walkCircuits(hierarchy);
+      walkCircuits(shownHierarchy);
       // The live allocation decides Over Limit and May Exceed Limit (`unboundBreaches`).
       const limitStatuses = enabled
         ? siteStationLimitStatuses({
@@ -265,10 +270,11 @@ export function loadManagementRoutes(app: FastifyInstance): void {
               }
             : null,
         hierarchy: annotateHierarchy(
-          hierarchy,
+          shownHierarchy,
           connected,
           await circuitRotations(id),
           await siteUnmanagedLoads(id),
+          delegatedPanels,
         ),
         stations: status.stations.map((s) => {
           const allocatedLimitKw = allocationMap.get(s.id) ?? null;
@@ -471,6 +477,9 @@ export function loadManagementRoutes(app: FastifyInstance): void {
             ERROR_CODES.FLEET_CHARGING_DISABLED,
           ]),
           404: errorWith('Site not found', [ERROR_CODES.SITE_NOT_FOUND]),
+          409: errorWith('Strategy not supported with a local controller', [
+            ERROR_CODES.LOCAL_CONTROLLER_STRATEGY_UNSUPPORTED,
+          ]),
         },
       },
     },
@@ -500,7 +509,6 @@ export function loadManagementRoutes(app: FastifyInstance): void {
         await reply.status(400).send(FLEET_CHARGING_DISABLED);
         return;
       }
-
       if (existing != null) {
         // A config change makes the next cycle send every limit again. The
         // station records stay (what a station may hold does not change with a
@@ -510,6 +518,12 @@ export function loadManagementRoutes(app: FastifyInstance): void {
         // cap it forever) and every record becomes unknown.
         const turnsOff = existing.isEnabled && !body.isEnabled;
         const updated = await db.transaction(async (tx) => {
+          // A site with a panel delegated to a local controller keeps Equal
+          // Share or station priority (local controller plan D6), checked
+          // under the site row lock the delegation takes.
+          if (body.strategy !== existing.strategy) {
+            await lockSiteAndAssertStrategy(tx, id, body.strategy);
+          }
           const [locked] = await tx
             .select({ appliedAllocations: siteLoadManagement.appliedAllocations })
             .from(siteLoadManagement)
@@ -574,17 +588,21 @@ export function loadManagementRoutes(app: FastifyInstance): void {
         return toConfigRecord(updated);
       }
 
-      const [created] = await db
-        .insert(siteLoadManagement)
-        .values({
-          siteId: id,
-          strategy: body.strategy,
-          isEnabled: body.isEnabled,
-          ...(body.departureBufferMinutes !== undefined
-            ? { departureBufferMinutes: body.departureBufferMinutes }
-            : {}),
-        })
-        .returning();
+      const created = await db.transaction(async (tx) => {
+        await lockSiteAndAssertStrategy(tx, id, body.strategy);
+        const [row] = await tx
+          .insert(siteLoadManagement)
+          .values({
+            siteId: id,
+            strategy: body.strategy,
+            isEnabled: body.isEnabled,
+            ...(body.departureBufferMinutes !== undefined
+              ? { departureBufferMinutes: body.departureBufferMinutes }
+              : {}),
+          })
+          .returning();
+        return row;
+      });
 
       await writeSiteLoadManagementAudit(request, id, {
         before: null,

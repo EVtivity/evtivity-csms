@@ -39,6 +39,11 @@ export async function handleNotifyEvent(ctx: HandlerContext): Promise<Record<str
     },
   });
 
+  // A Local Controller reports its own events, but it has no connectors: an
+  // AvailabilityState from its own connection must not create EVSEs or drive
+  // its availability (security review OO-L1).
+  if (ctx.session.localController === true) return {};
+
   // OCPP 2.1 Edition 2 stations report status as AvailabilityState events
   // (StatusNotification is deprecated), so apply them the same way as a
   // StatusNotification: a Connector for that plug, the ChargingStation as

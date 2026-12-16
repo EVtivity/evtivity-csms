@@ -78,8 +78,9 @@ export function GoogleMapPicker({
         marker.addListener('dragend', () => {
           const pos = marker.position;
           if (pos != null) {
-            const newLat = typeof pos.lat === 'function' ? pos.lat() : pos.lat;
-            const newLng = typeof pos.lng === 'function' ? pos.lng() : pos.lng;
+            const isLatLng = pos instanceof google.maps.LatLng;
+            const newLat = isLatLng ? pos.lat() : pos.lat;
+            const newLng = isLatLng ? pos.lng() : pos.lng;
             onLocationChangeRef.current(newLat.toFixed(6), newLng.toFixed(6));
           }
         });

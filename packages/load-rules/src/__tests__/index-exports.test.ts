@@ -18,7 +18,7 @@ const RENAMED: Record<string, Record<string, string>> = {
 describe('@evtivity/load-rules root export', () => {
   it('re-exports every value of every module, the same object', async () => {
     const modules = readdirSync(SRC).filter((f) => f.endsWith('.ts') && f !== 'index.ts');
-    expect(modules.length).toBe(24);
+    expect(modules.length).toBe(25);
     const rootExports = root as Record<string, unknown>;
     const missing: string[] = [];
     for (const file of modules) {

@@ -16,8 +16,10 @@ const {
   mockGetProvider,
   mockClear,
   mockSchedule,
+  mockClearMisses,
   published,
 } = vi.hoisted(() => ({
+  mockClearMisses: vi.fn(async (_tx: unknown) => 3),
   stored: { rows: [] as Array<{ key: string; value: unknown }> },
   written: [] as Array<{ key: string; value: unknown }>,
   mockWriteAudit: vi.fn(async () => undefined),
@@ -51,6 +53,7 @@ vi.mock('@evtivity/database', async (importOriginal) => {
       transaction: vi.fn(async (fn: (t: typeof tx) => Promise<void>) => fn(tx)),
     },
     writeAudit: mockWriteAudit,
+    clearSimLookupMisses: mockClearMisses,
   };
 });
 
@@ -320,6 +323,62 @@ describe('SIM provider settings routes', () => {
       const again = await put({ '1nce': { clientSecret: ' same ' } });
       expect(again.statusCode).toBe(200);
       expect(written).toEqual([]);
+    });
+
+    describe('cached lookup misses (owner decision 2026-12-15)', () => {
+      const auditAfter = (key: string): Record<string, unknown> | undefined =>
+        mockWriteAudit.mock.calls
+          .map(
+            (call) =>
+              (call as unknown[])[1] as { entityId: string; after: Record<string, unknown> },
+          )
+          .find((args) => args.entityId === key)?.after;
+
+      beforeEach(() => {
+        mockClearMisses.mockClear();
+        mockWriteAudit.mockClear();
+      });
+
+      it('clears them when a provider is switched on and audits the count on its row', async () => {
+        stored.rows = [{ key: 'sim.1nce.enabled', value: false }];
+        expect((await put({ '1nce': { enabled: true } })).statusCode).toBe(200);
+        expect(mockClearMisses).toHaveBeenCalledTimes(1);
+        expect(auditAfter('sim.1nce.enabled')).toEqual({
+          key: 'sim.1nce.enabled',
+          value: true,
+          lookupMissesCleared: 3,
+        });
+      });
+
+      it('clears them when the credentials of a provider that is on change', async () => {
+        stored.rows = [
+          { key: 'sim.hologram.enabled', value: true },
+          { key: 'sim.hologram.apiKeyEnc', value: encryptString('old-key', KEY) },
+        ];
+        expect((await put({ hologram: { apiKey: 'new-key' } })).statusCode).toBe(200);
+        expect(mockClearMisses).toHaveBeenCalledTimes(1);
+        expect(auditAfter('sim.hologram.apiKeyEnc')).toMatchObject({ lookupMissesCleared: 3 });
+      });
+
+      it('keeps them on a switch off, a save that changes nothing and credentials of a provider that is off', async () => {
+        stored.rows = [
+          { key: 'sim.1nce.enabled', value: true },
+          { key: 'sim.1nce.clientId', value: 'client-1' },
+          { key: 'sim.hologram.enabled', value: false },
+        ];
+        expect((await put({ '1nce': { enabled: false } })).statusCode).toBe(200);
+        expect(auditAfter('sim.1nce.enabled')).not.toHaveProperty('lookupMissesCleared');
+        stored.rows = [
+          { key: 'sim.1nce.enabled', value: true },
+          { key: 'sim.1nce.clientId', value: 'client-1' },
+        ];
+        expect((await put({ '1nce': { enabled: true, clientId: 'client-1' } })).statusCode).toBe(
+          200,
+        );
+        expect((await put({ hologram: { orgId: '42' } })).statusCode).toBe(200);
+        expect((await put({ fetchDays: 3 })).statusCode).toBe(200);
+        expect(mockClearMisses).not.toHaveBeenCalled();
+      });
     });
 
     it('stores an empty alert for null and an empty key', async () => {

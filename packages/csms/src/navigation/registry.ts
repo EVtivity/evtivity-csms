@@ -25,6 +25,7 @@ import {
   Nfc,
   FileText,
   Banknote,
+  Router,
   type LucideIcon,
 } from 'lucide-react';
 import type { ParseKeys } from 'i18next';
@@ -126,6 +127,14 @@ export const NAV_ENTRIES: readonly NavEntry[] = [
     // Hidden until the caller may see a SIM; the page stays reachable by URL, from
     // Settings and from the station SIM tab, so the first SIM can be added.
     isVisible: (flags) => flags.simEnabled && flags.simsExist,
+  },
+  {
+    to: '/local-controllers',
+    labelKey: 'nav.localControllers',
+    icon: Router,
+    order: 36,
+    requiredPermission: 'stations:read',
+    isVisible: (flags) => flags.localControllerEnabled,
   },
   // Operations
   {

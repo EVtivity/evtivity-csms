@@ -443,7 +443,7 @@ describe('fleet card routes', () => {
     expect(res.json().code).toBe(code);
   });
 
-  it.each([
+  it.each<() => Error>([
     () => new svc.DuplicateTokenError(),
     () => new svc.VehicleIdTokenInUseError(),
     () => new svc.VehicleShapedCardError(),

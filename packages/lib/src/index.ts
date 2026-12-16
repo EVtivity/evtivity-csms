@@ -627,6 +627,7 @@ export type { ConfigTemplateVariable, FreeVendRestoreKey16 } from './free-vend-d
 
 export {
   renderStationMessage,
+  finishStationMessage,
   clearStationMessageCache,
   buildStationPriceContext,
   stationTaxNoteContext,

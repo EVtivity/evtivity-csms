@@ -72,7 +72,7 @@ const PROFILES: Record<ContractSchema, Profile> = {
 
 const YEAR_MS = 365 * 24 * 60 * 60 * 1000;
 
-const CA_USAGE = x509.KeyUsageFlags.keyCertSign | x509.KeyUsageFlags.cRLSign;
+const CA_USAGE: x509.KeyUsageFlags = x509.KeyUsageFlags.keyCertSign | x509.KeyUsageFlags.cRLSign;
 
 /** 16 random octets with the high bit cleared, so the INTEGER is positive. */
 function randomSerial(): string {
@@ -104,7 +104,7 @@ async function issueCa(
   issuer: Issued | null,
   pathLength: number | undefined,
   validityYears: number,
-  usage: number,
+  usage: x509.KeyUsageFlags,
   ca: boolean,
 ): Promise<Issued> {
   const keys = (await webcrypto.subtle.generateKey(algorithm(profile), true, [

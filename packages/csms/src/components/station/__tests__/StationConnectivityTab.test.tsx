@@ -170,7 +170,7 @@ afterEach(() => {
 describe('StationConnectivityTab', () => {
   it('reads the stored status and timeline only, and never refetches on focus', async () => {
     renderTab();
-    expect(await screen.findByText('stations.sim.fromProviderTitle')).toBeTruthy();
+    expect(await screen.findByTestId('sim-provider-status')).toBeTruthy();
     await waitFor(() => {
       expect(getCalls().some((u) => u.startsWith('/v1/stations/st1/sim/timeline'))).toBe(true);
     });
@@ -183,6 +183,42 @@ describe('StationConnectivityTab', () => {
     });
     expect(apiMock.get.mock.calls.length).toBe(before);
     focusManager.setFocused(undefined);
+  });
+
+  it('shows Refresh, the fetched time and the provider status in one card titled by the tab', async () => {
+    renderTab();
+    const status = await screen.findByTestId('sim-provider-status');
+    const panels = screen.getAllByTestId('tab-panel');
+    const card = panels[0];
+    if (card == null) throw new Error('no card');
+    expect(within(card).getAllByRole('heading')[0]?.textContent).toBe('stations.sim.tab');
+    expect(card.contains(status)).toBe(true);
+    const controls = within(card).getByTestId('sim-refresh-controls');
+    const fetched = within(card).getByTestId('sim-fetched-at');
+    // Refresh and the fetched time sit above the provider status rows.
+    expect(
+      controls.compareDocumentPosition(fetched) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(fetched.compareDocumentPosition(status) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(card).getByRole('button', { name: 'stations.sim.detachSim' })).toBeTruthy();
+    expect(screen.queryByText('stations.sim.fromProviderTitle')).toBeNull();
+  });
+
+  it('shows an empty state inside the Connectivity card, below Refresh', async () => {
+    renderTab({
+      provider: null,
+      reason: 'not_found',
+      capabilities: null,
+      status: null,
+      attachment: null,
+    });
+    const empty = await screen.findByTestId('sim-empty-not_found');
+    const card = screen.getAllByTestId('tab-panel')[0];
+    if (card == null) throw new Error('no card');
+    expect(card.contains(empty)).toBe(true);
+    expect(within(card).getByTestId('sim-refresh-controls')).toBeTruthy();
+    expect(within(card).queryByTestId('sim-fetched-at')).toBeNull();
+    expect(within(empty).getByRole('button', { name: 'stations.sim.lookUpAgain' })).toBeTruthy();
   });
 
   it('preselects the default period and offers 1, 3, 7, 14 and 31 days and Custom Range', async () => {
@@ -404,12 +440,15 @@ describe('StationConnectivityTab', () => {
     renderTab({ historyDays: 90, retentionDays: 30 });
     fireEvent.click(await screen.findByRole('button', { name: 'stations.sim.customRange' }));
     const dialog = await screen.findByRole('dialog');
-    for (const name of ['common.startDate', 'common.endDate']) {
-      const input = within(dialog).getByLabelText<HTMLInputElement>(name);
-      expect(input.dataset['min']).toBe(dayOffset(30));
-      expect(input.dataset['max']).toBe(dayOffset(0));
-      expect(input.getAttribute('aria-label')).toBeNull();
-    }
+    const start = within(dialog).getByLabelText<HTMLInputElement>('common.startDate');
+    const end = within(dialog).getByLabelText<HTMLInputElement>('common.endDate');
+    // The window bounds both days; the two calendars are linked (no start after
+    // the end, no end before the start).
+    expect(start.dataset['min']).toBe(dayOffset(30));
+    expect(start.dataset['max']).toBe(end.value !== '' ? end.value : dayOffset(0));
+    expect(end.dataset['min']).toBe(start.value !== '' ? start.value : dayOffset(30));
+    expect(end.dataset['max']).toBe(dayOffset(0));
+    for (const input of [start, end]) expect(input.getAttribute('aria-label')).toBeNull();
   });
 
   it('refuses a range longer than 31 days in the dialog', async () => {
@@ -561,7 +600,7 @@ describe('StationConnectivityTab', () => {
     expect(await screen.findByText(/stations\.sim\.usageWarning/)).toBeTruthy();
     cleanup();
     renderTab();
-    await screen.findByText('stations.sim.fromProviderTitle');
+    await screen.findByTestId('sim-provider-status');
     expect(screen.queryByText(/stations\.sim\.usageWarning/)).toBeNull();
   });
 
@@ -666,7 +705,7 @@ describe('StationConnectivityTab', () => {
   it('hides Detach SIM without stations:write', async () => {
     perms.delete('stations:write');
     renderTab();
-    await screen.findByText('stations.sim.fromProviderTitle');
+    await screen.findByTestId('sim-provider-status');
     expect(screen.queryByRole('button', { name: 'stations.sim.detachSim' })).toBeNull();
   });
 
@@ -679,7 +718,7 @@ describe('StationConnectivityTab', () => {
     cleanup();
     perms.delete('sims:read');
     renderTab();
-    await screen.findByText('stations.sim.fromProviderTitle');
+    await screen.findByTestId('sim-provider-status');
     expect(screen.queryByRole('link', { name: 'stations.sim.viewSim' })).toBeNull();
   });
 
@@ -840,7 +879,7 @@ describe('StationConnectivityTab', () => {
         networkReset: false,
       },
     });
-    await screen.findByText('stations.sim.fromProviderTitle');
+    await screen.findByTestId('sim-provider-status');
     expect(screen.queryByRole('button', { name: 'stations.sim.resetNetwork' })).toBeNull();
   });
 
@@ -974,6 +1013,76 @@ describe('StationConnectivityTab', () => {
     ]);
   });
 
+  it('groups the timeline by day with one icon per event kind', async () => {
+    timeline = {
+      ...EMPTY_TIMELINE,
+      total: 6,
+      items: [
+        { at: '2026-10-22T10:00:00Z', source: 'ocpp', kind: 'connected', details: {} },
+        {
+          at: '2026-10-22T08:00:00Z',
+          source: 'sim',
+          kind: 'session',
+          details: { endedAt: '2026-10-22T09:30:00Z', bytes: 2048, networkName: 'AT&T' },
+        },
+        { at: '2026-10-21T23:00:00Z', source: 'sim', kind: 'data_limit', details: {} },
+        {
+          at: '2026-10-21T22:00:00Z',
+          source: 'ocpp',
+          kind: 'signal_low',
+          details: { instance: '1', actualValue: '-101' },
+        },
+        {
+          at: '2026-10-21T21:00:00Z',
+          source: 'sim',
+          kind: 'sim_detached',
+          details: { iccid: '8944500102198304826', reason: 'detached' },
+        },
+        {
+          at: '2026-10-21T20:00:00Z',
+          source: 'ocpp',
+          kind: 'disconnected',
+          details: { offlineCause: 'pending' },
+        },
+      ],
+    };
+    renderTab();
+    const list = await screen.findByTestId('sim-timeline');
+    const days = within(list).getAllByTestId('sim-timeline-day');
+    expect(days).toHaveLength(2);
+    expect(within(days[0] as HTMLElement).getAllByTestId(/^sim-timeline-item-/)).toHaveLength(2);
+    expect(within(days[1] as HTMLElement).getAllByTestId(/^sim-timeline-item-/)).toHaveLength(4);
+    const headings = within(list).getAllByRole('heading', { level: 4 });
+    expect(headings.map((h) => h.textContent)).toEqual([
+      'Thursday, October 22, 2026',
+      'Wednesday, October 21, 2026',
+    ]);
+    const tone = (kind: string): string | null =>
+      within(list)
+        .getByTestId(`sim-timeline-item-${kind}`)
+        .querySelector('[data-tone]')
+        ?.getAttribute('data-tone') ?? null;
+    expect(tone('connected')).toBe('success');
+    expect(tone('session')).toBe('info');
+    expect(tone('data_limit')).toBe('destructive');
+    expect(tone('signal_low')).toBe('warning');
+    expect(tone('sim_detached')).toBe('muted');
+    expect(tone('disconnected')).toBe('muted');
+    const session = within(list).getByTestId('sim-timeline-item-session');
+    // Time in the left column, then the duration, data used and network on one detail line.
+    expect(within(session).getByTestId('timeline-item-time').textContent).toBe('8:00:00 AM');
+    expect(within(session).getByText('1h 30m · 2.0 KB · AT&T')).toBeTruthy();
+    // A pending cause reads as a warning badge with its text.
+    const pending = within(list).getByText('stations.sim.offlineCause.pending');
+    expect(pending.className).toContain('warning');
+  });
+
+  it('shows the empty timeline state when no event is in the range', async () => {
+    renderTab();
+    expect(await screen.findByText('stations.sim.timelineEmpty')).toBeTruthy();
+    expect(screen.queryByTestId('sim-timeline')).toBeNull();
+  });
+
   it('labels the timeline sources and pages with Prev and Next', async () => {
     timeline = {
       ...EMPTY_TIMELINE,
@@ -996,11 +1105,11 @@ describe('StationConnectivityTab', () => {
     expect(within(list).getByText('stations.sim.kind.dataLimit')).toBeTruthy();
     expect(screen.queryByRole('button', { name: /loadMore/ })).toBeNull();
     expect(
-      getCalls().some((u) => u.includes('/sim/timeline?') && u.includes('page=1&limit=25')),
+      getCalls().some((u) => u.includes('/sim/timeline?') && u.includes('page=1&limit=10')),
     ).toBe(true);
     fireEvent.click(screen.getByRole('button', { name: /common\.next/ }));
     await waitFor(() => {
-      expect(getCalls().some((u) => u.includes('page=2&limit=25'))).toBe(true);
+      expect(getCalls().some((u) => u.includes('page=2&limit=10'))).toBe(true);
     });
     expect(getCalls().some((u) => u.includes('cursor='))).toBe(false);
   });
@@ -1140,5 +1249,94 @@ describe('StationConnectivityTab', () => {
     expect(within(list).getByText('stations.sim.kind.signalLow')).toBeTruthy();
     expect(within(list).getByText('stations.sim.kind.signalRestored')).toBeTruthy();
     expect(within(list).getByText(/stations\.sim\.signalReading \{"value":"-104"\}/)).toBeTruthy();
+  });
+});
+
+describe('StationConnectivityTab SIM change (owner decision 2026-12-15)', () => {
+  const OLD = {
+    id: 1,
+    simId: 'sim_old',
+    iccid: '8944500000000000072',
+    source: 'reported',
+    attachedAt: '2026-12-15T02:58:41Z',
+    detachedAt: '2026-12-15T23:05:57Z',
+    detachReason: 'iccid_changed',
+    confirmed: true,
+  };
+  const NEW = {
+    id: 2,
+    simId: null,
+    iccid: '8988303000000000010',
+    source: 'reported',
+    attachedAt: '2026-12-15T23:05:57Z',
+    detachedAt: null,
+    detachReason: null,
+    confirmed: false,
+  };
+
+  it('names the old and the new SIM masked, and that the new one waits for Confirm SIM', async () => {
+    renderTab({ ...UNCONFIRMED_SIM, simHistory: [NEW, OLD] });
+    const notice = await screen.findByTestId('sim-changed-notice');
+    expect(notice.textContent).toContain('"from":"894450…0072"');
+    expect(notice.textContent).toContain('"to":"898830…0010"');
+    expect(notice.textContent).toContain('stations.sim.changed.unconfirmed');
+    expect(notice.textContent).not.toContain('8944500000000000072');
+  });
+
+  it('shows no notice when the newest change was not a reported SIM change', async () => {
+    renderTab({ simHistory: [{ ...OLD, detachReason: 'detached' }] });
+    await screen.findByTestId('station-sim-history');
+    expect(screen.queryByTestId('sim-changed-notice')).toBeNull();
+  });
+
+  it('lists the station SIMs with from, to, reason and source, linking only a SIM the reader may open', async () => {
+    perms.add('sims:read');
+    renderTab({ ...UNCONFIRMED_SIM, simHistory: [NEW, OLD] });
+    const oldRow = await screen.findByTestId('station-sim-history-1');
+    expect(within(oldRow).getByRole('link', { name: '894450…0072' }).getAttribute('href')).toBe(
+      '/sims/sim_old',
+    );
+    expect(within(oldRow).getByText('sims.detail.attachments.reason.iccidChanged')).toBeTruthy();
+    expect(within(oldRow).getByText('sims.detail.attachments.sourceLabel.reported')).toBeTruthy();
+    const newRow = screen.getByTestId('station-sim-history-2');
+    expect(within(newRow).queryByRole('link')).toBeNull();
+    expect(within(newRow).getByText('898830…0010')).toBeTruthy();
+    expect(within(newRow).getByText('stations.sim.history.unconfirmed')).toBeTruthy();
+    expect(within(newRow).getByText('sims.detail.attachments.open')).toBeTruthy();
+  });
+
+  it('shows the empty history', async () => {
+    renderTab({ simHistory: [] });
+    const card = await screen.findByTestId('station-sim-history');
+    expect(within(card).getByText('stations.sim.history.empty')).toBeTruthy();
+  });
+
+  it('shows the SIM change on the timeline with the ICCID masked', async () => {
+    timeline = {
+      ...EMPTY_TIMELINE,
+      total: 2,
+      items: [
+        {
+          at: '2026-12-15T23:05:57.010Z',
+          source: 'sim',
+          kind: 'sim_attached',
+          details: { iccid: NEW.iccid, attachmentSource: 'reported' },
+        },
+        {
+          at: '2026-12-15T23:05:57.000Z',
+          source: 'sim',
+          kind: 'sim_detached',
+          details: { iccid: OLD.iccid, attachmentSource: 'reported', reason: 'iccid_changed' },
+        },
+      ],
+    };
+    renderTab({ simHistory: [NEW, OLD] });
+    expect(await screen.findByText('stations.sim.kind.simAttached')).toBeTruthy();
+    expect(screen.getByText('stations.sim.kind.simDetached')).toBeTruthy();
+    expect(
+      screen.getByText(
+        '894450…0072 · sims.detail.attachments.sourceLabel.reported · sims.detail.attachments.reason.iccidChanged',
+      ),
+    ).toBeTruthy();
   });
 });

@@ -59,7 +59,10 @@ export type StationMessageState =
 
 export interface StationMessageContext {
   companyName: string;
-  /** The `stationMessage.brandLine` setting. Empty or absent renders `companyName`. */
+  /**
+   * The `stationMessage.brandLine` setting. Empty, blank or absent renders
+   * nothing, and its line is left out (no company name fallback).
+   */
   brandLine?: string;
   stationOcppId: string;
   pricingDisplay?: string;
@@ -373,8 +376,7 @@ export async function renderStationMessage(
 
   const renderContext: Record<string, string | boolean> = {
     companyName: ctx.companyName,
-    brandLine:
-      ctx.brandLine != null && ctx.brandLine.trim() !== '' ? ctx.brandLine : ctx.companyName,
+    brandLine: ctx.brandLine?.trim() ?? '',
     stationOcppId: ctx.stationOcppId,
     pricingDisplay: ctx.pricingDisplay ?? '',
     energyPrice: ctx.energyPrice ?? '',
@@ -389,9 +391,39 @@ export async function renderStationMessage(
     elapsedFormatted: ctx.elapsedFormatted ?? '',
     idleFeeRate: ctx.idleFeeRate ?? '',
     supportPhone: ctx.supportPhone ?? '',
-    driverFirstName: ctx.driverFirstName ?? '',
+    driverFirstName: displayDriverName(ctx.driverFirstName ?? ''),
     reservationExpiresAt: ctx.reservationExpiresAt ?? '',
   };
 
-  return template(renderContext);
+  return finishStationMessage(template(renderContext));
+}
+
+/** Longest driver first name a station display shows (security review AF-L2). */
+export const DISPLAY_DRIVER_NAME_MAX = 20;
+
+/**
+ * The driver's first name as a public station display shows it: control
+ * characters and line breaks become spaces, runs of spaces collapse, and the
+ * result is cut to DISPLAY_DRIVER_NAME_MAX characters, so a driver cannot put
+ * their own lines (a URL, a fake notice) on a charger screen.
+ */
+export function displayDriverName(name: string): string {
+  // eslint-disable-next-line no-control-regex
+  const oneLine = name.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' ');
+  const collapsed = oneLine.replace(/\s+/g, ' ').trim();
+  return Array.from(collapsed).slice(0, DISPLAY_DRIVER_NAME_MAX).join('').trimEnd();
+}
+
+/**
+ * The last step of every station message render (stations and the template
+ * preview): trailing spaces are cut from each line and lines left blank are
+ * dropped, so an empty variable (an empty brand line, no support phone)
+ * leaves no blank line and no dangling space on the display.
+ */
+export function finishStationMessage(rendered: string): string {
+  return rendered
+    .split('\n')
+    .map((line) => line.trimEnd())
+    .filter((line) => line.trim() !== '')
+    .join('\n');
 }

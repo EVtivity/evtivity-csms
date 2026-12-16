@@ -45,7 +45,6 @@ import type { PubSubClient } from '@evtivity/lib';
 import {
   OCPP_COMMAND_RESULTS_CHANNEL,
   awaitPubSubReply,
-  circuitConductorPhases,
   createLogger,
   publishOcppCommand,
 } from '@evtivity/lib';
@@ -75,15 +74,8 @@ import {
   loadManagementCreditProfileId,
   buildLoadManagementProfile,
 } from '@evtivity/load-rules/load-management-profiles';
-import {
-  MAX_EXTERNAL_CONSTRAINTS_ID_VARIABLE,
-  sendRateUnit,
-} from '@evtivity/load-rules/load-management-rate-units';
-import {
-  type AllocationResult,
-  type HierarchyNode,
-  type ChargingRateUnit,
-} from '@evtivity/load-rules/load-management-model';
+import { MAX_EXTERNAL_CONSTRAINTS_ID_VARIABLE } from '@evtivity/load-rules/load-management-rate-units';
+import { type AllocationResult } from '@evtivity/load-rules/load-management-model';
 
 const logger = createLogger('load-management');
 
@@ -995,36 +987,6 @@ export function allocationKey(entries: readonly AppliedAllocation[]): string {
       }))
       .sort((a, b) => (a.s < b.s ? -1 : a.s > b.s ? 1 : 0)),
   );
-}
-
-/**
- * Unit and circuit of each managed station, for a limit in A: the circuit's
- * panel voltage and the conductor phases of the circuit. `rejected` holds the
- * units each station rejected (`sendRateUnit`).
- */
-export function stationRates(
-  nodes: readonly HierarchyNode[],
-  rejected: ReadonlyMap<string, readonly ChargingRateUnit[]> = new Map(),
-): Map<string, StationRate> {
-  const rates = new Map<string, StationRate>();
-  const walk = (list: readonly HierarchyNode[]): void => {
-    for (const node of list) {
-      if (node.type === 'circuit') {
-        const phases = circuitConductorPhases(node.phaseConnections, node.phases);
-        for (const station of node.stations) {
-          rates.set(station.id, {
-            rateUnit: sendRateUnit(station, rejected.get(station.id) ?? []),
-            voltageV: node.voltageV,
-            phases: station.singlePhaseOnThreePhase === true ? 1 : phases,
-            profileId: station.profileId,
-          });
-        }
-      }
-      walk(node.children);
-    }
-  };
-  walk(nodes);
-  return rates;
 }
 
 /**

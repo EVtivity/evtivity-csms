@@ -7,11 +7,16 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 // site load_management_changed audit row in the caller's name, and writes
 // nothing more when no row was written.
 
-const { state, writeAuditMock } = vi.hoisted(() => ({
+const { state, writeAuditMock, assertDeleteMock } = vi.hoisted(() => ({
+  assertDeleteMock: vi.fn(async (..._args: unknown[]) => {}),
   state: {
     results: [] as unknown[][],
     index: 0,
     ops: [] as Array<{ op: string; table: unknown; calls: Array<[string, unknown[]]> }>,
+    raw: [] as string[],
+    subtree: [] as Array<{ id: string }>,
+    subtreeCircuits: [] as Array<{ id: string; panel_id: string }>,
+    stepDowns: [] as Array<{ id: string }>,
   },
   writeAuditMock: vi.fn(),
 }));
@@ -43,7 +48,18 @@ function chainFor(op: string, table: unknown): Record<string, unknown> {
   return chain;
 }
 
+// The raw transaction of the deletes: answers by query text, records each statement.
+function rawTx(strings: TemplateStringsArray): Promise<unknown[]> {
+  const text = strings.join('?').replace(/\s+/g, ' ').trim();
+  state.raw.push(text);
+  if (text.includes('FROM down')) return Promise.resolve(state.subtree);
+  if (text.includes('FROM circuits WHERE panel_id')) return Promise.resolve(state.subtreeCircuits);
+  if (text.includes('FROM transformers')) return Promise.resolve(state.stepDowns);
+  return Promise.resolve([]);
+}
+
 vi.mock('../config.js', () => ({
+  client: { begin: (fn: (tx: typeof rawTx) => Promise<unknown>) => fn(rawTx) },
   db: {
     select: vi.fn(() => chainFor('select', null)),
     insert: vi.fn((t: unknown) => chainFor('insert', t)),
@@ -53,6 +69,11 @@ vi.mock('../config.js', () => ({
 }));
 
 vi.mock('../lib/audit.js', () => ({ writeAudit: writeAuditMock }));
+
+vi.mock('../lib/local-controller-placement.js', () => ({
+  assertTreeDeleteKeepsDelegation: assertDeleteMock,
+  assertStationPlacement: vi.fn(),
+}));
 
 import {
   createCircuit,
@@ -68,7 +89,7 @@ import {
   updateTransformer,
 } from '../lib/load-management-tree.js';
 import { circuits, panels, transformers } from '../schema/load-management.js';
-import { chargingStations, sites } from '../schema/assets.js';
+import { sites } from '../schema/assets.js';
 import { siteAuditLog } from '../schema/audit.js';
 import { db } from '../config.js';
 
@@ -90,6 +111,7 @@ const PANEL = {
   oversubscriptionRatio: '1.0',
   transformerId: null,
   sortOrder: 0,
+  localControllerId: null as string | null,
   createdAt: new Date('2026-01-01T00:00:00Z'),
   updatedAt: new Date('2026-01-01T00:00:00Z'),
 };
@@ -127,7 +149,12 @@ function auditArgs(n = 0): Record<string, unknown> {
 
 beforeEach(() => {
   state.ops = [];
+  state.raw = [];
+  state.subtree = [];
+  state.subtreeCircuits = [];
+  state.stepDowns = [];
   writeAuditMock.mockReset();
+  assertDeleteMock.mockClear();
   vi.mocked(db.insert).mockClear();
 });
 
@@ -251,15 +278,27 @@ describe('panels', () => {
     expect(auditArgs()).toMatchObject({ actor: 'system', notes: 'Site layout demo: moved' });
   });
 
-  it('deletes a panel after unassigning the stations of its circuits', async () => {
-    results([{ id: 'cir_1' }, { id: 'cir_2' }], [{ id: 'tfm_sd' }], [], [], []);
+  it('deletes a panel under the site lock after checking its whole subtree', async () => {
+    state.subtree = [{ id: PANEL.id }, { id: 'pnl_sub' }];
+    state.subtreeCircuits = [
+      { id: 'cir_1', panel_id: PANEL.id },
+      { id: 'cir_2', panel_id: PANEL.id },
+      { id: 'cir_sub', panel_id: 'pnl_sub' },
+    ];
+    state.stepDowns = [{ id: 'tfm_sd' }];
     await deletePanel({ siteId: SITE, panel: PANEL }, CTX);
-    expect(state.ops.map((o) => [o.op, o.table])).toEqual([
-      ['select', circuits],
-      ['select', transformers],
-      ['update', chargingStations],
-      ['update', chargingStations],
-      ['delete', panels],
+    expect(state.raw[0]).toContain('FROM sites WHERE id = ? FOR UPDATE');
+    // The sub-panel and its circuit lose their parent, so the check sees them too.
+    expect(assertDeleteMock).toHaveBeenCalledWith(
+      SITE,
+      ['cir_1', 'cir_2', 'cir_sub'],
+      [PANEL.id, 'pnl_sub'],
+      expect.anything(),
+    );
+    const writes = state.raw.filter((q) => /^(UPDATE|DELETE)/.test(q));
+    expect(writes).toEqual([
+      'UPDATE charging_stations SET circuit_id = NULL, updated_at = now() WHERE circuit_id = ANY(?) AND site_id = ?',
+      'DELETE FROM panels WHERE id = ?',
     ]);
     // The step-down units the panel fed go with it (foreign key cascade).
     expect(auditArgs()).toMatchObject({
@@ -267,6 +306,15 @@ describe('panels', () => {
       after: null,
       notes: 'panel deleted: Main',
     });
+  });
+
+  it('writes nothing when the delete would break a Local Controller delegation', async () => {
+    state.subtree = [{ id: PANEL.id }];
+    state.subtreeCircuits = [{ id: 'cir_1', panel_id: PANEL.id }];
+    assertDeleteMock.mockRejectedValueOnce(new Error('delegated'));
+    await expect(deletePanel({ siteId: SITE, panel: PANEL }, CTX)).rejects.toThrow('delegated');
+    expect(state.raw.filter((q) => /^(UPDATE|DELETE)/.test(q))).toEqual([]);
+    expect(writeAuditMock).not.toHaveBeenCalled();
   });
 });
 
@@ -454,18 +502,28 @@ describe('circuits', () => {
     expect(writeAuditMock).not.toHaveBeenCalled();
   });
 
-  it('deletes a circuit after unassigning its stations', async () => {
-    results([], []);
+  it('deletes a circuit under the site lock after unassigning its stations', async () => {
     await deleteCircuit({ siteId: SITE, circuit: { id: 'cir_1', name: 'C1' } }, CTX);
-    expect(state.ops.map((o) => [o.op, o.table])).toEqual([
-      ['update', chargingStations],
-      ['delete', circuits],
+    expect(state.raw).toEqual([
+      'SELECT id FROM sites WHERE id = ? FOR UPDATE',
+      'UPDATE charging_stations SET circuit_id = NULL, updated_at = now() WHERE circuit_id = ? AND site_id = ?',
+      'DELETE FROM circuits WHERE id = ?',
     ]);
     expect(auditArgs()).toMatchObject({
       before: { circuit: { id: 'cir_1', name: 'C1' } },
       after: null,
       notes: 'circuit deleted: C1',
     });
+    expect(assertDeleteMock).toHaveBeenCalledWith(SITE, ['cir_1'], [], expect.anything());
+  });
+
+  it('writes nothing when the circuit delete would break a Local Controller delegation', async () => {
+    assertDeleteMock.mockRejectedValueOnce(new Error('delegated'));
+    await expect(
+      deleteCircuit({ siteId: SITE, circuit: { id: 'cir_1', name: 'C1' } }, CTX),
+    ).rejects.toThrow('delegated');
+    expect(state.raw.filter((q) => /^(UPDATE|DELETE)/.test(q))).toEqual([]);
+    expect(writeAuditMock).not.toHaveBeenCalled();
   });
 });
 

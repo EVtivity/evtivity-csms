@@ -40,6 +40,7 @@ import { OCPP21_ONLY_MONITOR_TYPES } from '@evtivity/lib/ocpp-version';
 import { Ocpp201Option } from '@/components/ocpp201-option';
 import { RemoveIconButton } from '@/components/remove-icon-button';
 import { FormField } from '@/components/ui/form-field';
+import { useListPage } from '@/hooks/use-list-page';
 
 interface SchedulePeriod {
   startPeriod: number;
@@ -193,8 +194,13 @@ export function StationChargingNeedsTab({
   // Monitors are station configuration: stations:write and
   // settings.stationConfig:write.
   const canWrite = useCanSendOcppCommand()('SetVariableMonitoring');
-  const [schedulePage, setSchedulePage] = useState(1);
-  const [rulePage, setRulePage] = useState(1);
+  const {
+    page: schedulePage,
+    setPage: setSchedulePage,
+    pageSize: limit,
+    pageCount,
+  } = useListPage();
+  const { page: rulePage, setPage: setRulePage } = useListPage();
   const [createOpen, setCreateOpen] = useState(false);
   const [clearTarget, setClearTarget] = useState<MonitoringRule | null>(null);
   const [component, setComponent] = useState('');
@@ -203,7 +209,6 @@ export function StationChargingNeedsTab({
   const [value, setValue] = useState('');
   const [severity, setSeverity] = useState('0');
   const [hasSubmitted, setHasSubmitted] = useState(false);
-  const limit = 10;
   // The two tables share the URL sort; their keys differ, so a sort applies to one table.
   const schedulesListSort = useListSort(EV_CHARGING_SCHEDULE_SORT_KEYS);
   // A new sort starts again at page 1.
@@ -237,6 +242,7 @@ export function StationChargingNeedsTab({
       stationId,
       'ev-charging-schedules',
       schedulePage,
+      limit,
       schedulesListSort.params,
     ],
     queryFn: () =>
@@ -246,7 +252,7 @@ export function StationChargingNeedsTab({
   });
 
   const rulesQuery = useQuery({
-    queryKey: ['stations', stationId, 'monitoring-rules', rulePage, rulesListSort.params],
+    queryKey: ['stations', stationId, 'monitoring-rules', rulePage, limit, rulesListSort.params],
     queryFn: () =>
       api.get<{ data: MonitoringRule[]; total: number }>(
         `/v1/stations/${stationId}/monitoring-rules?page=${String(rulePage)}&limit=${String(limit)}${rulesSortQuery === '' ? '' : `&${rulesSortQuery}`}`,
@@ -425,7 +431,7 @@ export function StationChargingNeedsTab({
           <div className="mt-4">
             <Pagination
               page={schedulePage}
-              totalPages={Math.max(1, Math.ceil((schedules?.total ?? 0) / limit))}
+              totalPages={pageCount(schedules?.total ?? 0)}
               onPageChange={setSchedulePage}
             />
           </div>
@@ -531,7 +537,7 @@ export function StationChargingNeedsTab({
           <div className="mt-4">
             <Pagination
               page={rulePage}
-              totalPages={Math.max(1, Math.ceil((rules?.total ?? 0) / limit))}
+              totalPages={pageCount(rules?.total ?? 0)}
               onPageChange={setRulePage}
             />
           </div>

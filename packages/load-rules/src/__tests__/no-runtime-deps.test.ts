@@ -25,7 +25,7 @@ describe('@evtivity/load-rules has no runtime dependency', () => {
   });
 
   it('exports every source module', () => {
-    expect(exportEntries(PKG_DIR).length).toBe(25);
+    expect(exportEntries(PKG_DIR).length).toBe(26);
   });
 
   it('its bundle reads no file outside its src folder', async () => {

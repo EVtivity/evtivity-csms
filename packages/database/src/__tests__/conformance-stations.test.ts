@@ -20,26 +20,29 @@ const dialect = new PgDialect();
 
 describe('conformance station predicates', () => {
   it('keeps operator stations of a station alias', () => {
-    expect(operatorStationSql('cs')).toBe('cs.is_conformance = false');
+    expect(operatorStationSql('cs')).toBe("(cs.is_conformance = false AND cs.kind = 'station')");
   });
 
   it('leaves out rows of conformance stations by station id, null-safe', () => {
     const text = operatorStationIdSql('s.station_id');
     expect(text).toBe(
-      'NOT EXISTS (SELECT 1 FROM charging_stations conf_st WHERE conf_st.id = s.station_id AND conf_st.is_conformance)',
+      "NOT EXISTS (SELECT 1 FROM charging_stations conf_st WHERE conf_st.id = s.station_id AND (conf_st.is_conformance OR conf_st.kind <> 'station'))",
     );
   });
 
   it('builds the Drizzle condition on the station table', () => {
     const query = dialect.sqlToQuery(isOperatorStation());
-    expect(query.sql).toBe('"charging_stations"."is_conformance" = $1');
-    expect(query.params).toEqual([false]);
+    expect(query.sql).toBe(
+      '("charging_stations"."is_conformance" = $1 and "charging_stations"."kind" = $2)',
+    );
+    // Local Controllers are not operator stations (plan 8.1).
+    expect(query.params).toEqual([false, 'station']);
   });
 
   it('builds the Drizzle condition on a column holding a station id', () => {
     const query = dialect.sqlToQuery(inOperatorStation(chargingSessions.stationId));
     expect(query.sql).toBe(
-      'NOT EXISTS (SELECT 1 FROM charging_stations conf_st WHERE conf_st.id = "charging_sessions"."station_id" AND conf_st.is_conformance)',
+      `NOT EXISTS (SELECT 1 FROM charging_stations conf_st WHERE conf_st.id = "charging_sessions"."station_id" AND (conf_st.is_conformance OR conf_st.kind <> 'station'))`,
     );
   });
 

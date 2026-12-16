@@ -1,0 +1,12 @@
+<p
+  style="color:#4b5563;font-size:16px;line-height:1.6;margin:0 0 16px 0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+>{{#if firstName}}{{firstName}}，您好：{{else}}您好：{{/if}}</p>
+<h2
+  style="color:#1a1a1a;margin:0 0 8px 0;font-size:20px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+>本地控制器離線</h2>
+<p
+  style="color:#4b5563;line-height:1.6;margin:0 0 24px 0;font-size:16px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+>本地控制器 {{stationId}}（{{dnsName}}）{{#if siteName}}（{{siteName}}）{{/if}}於 {{offlineSince}} 與 CSMS 中斷連線。其 {{memberCount}} 個成員充電樁顯示為「離線（透過本地控制器）」，在控制器離線期間不會單獨傳送離線通知。</p>
+<p
+  style="font-size:14px;color:#6b7280;line-height:1.6;margin:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+>充電樁會繼續充電，控制器會暫存其交易。請檢查控制器的電源及其與 CSMS 的網路連線。</p>

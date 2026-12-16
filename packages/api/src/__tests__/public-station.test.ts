@@ -21,7 +21,9 @@ describe('publicStationServed', () => {
     const text = render(publicStationServed());
     expect(text).toContain('"charging_stations"."onboarding_status" = $1');
     expect(text).toContain('"charging_stations"."is_conformance" = $2');
-    expect(toQuery(publicStationServed()).params).toEqual(['accepted', false]);
+    // Local controllers are no operator stations either (kind).
+    expect(text).toContain('"charging_stations"."kind" = $3');
+    expect(toQuery(publicStationServed()).params).toEqual(['accepted', false, 'station']);
   });
 
   it('serves a station taken out of the portal listings', () => {
@@ -34,8 +36,8 @@ describe('publicStationListed', () => {
     const text = render(publicStationListed());
     expect(text).toContain('"charging_stations"."onboarding_status" = $1');
     expect(text).toContain('"charging_stations"."is_conformance" = $2');
-    expect(text).toContain('"charging_stations"."portal_listed" = $3');
-    expect(toQuery(publicStationListed()).params).toEqual(['accepted', false, true]);
+    expect(text).toContain('"charging_stations"."portal_listed" = $4');
+    expect(toQuery(publicStationListed()).params).toEqual(['accepted', false, 'station', true]);
   });
 });
 
@@ -44,7 +46,7 @@ describe('publicSiteListed', () => {
     const text = render(publicSiteListed());
     expect(text).toContain('EXISTS (SELECT 1 FROM "charging_stations"');
     expect(text).toContain('"charging_stations"."is_conformance" = $2');
-    expect(text).toContain('"charging_stations"."portal_listed" = $3');
+    expect(text).toContain('"charging_stations"."portal_listed" = $4');
   });
 });
 
@@ -55,8 +57,9 @@ describe('qrCheckableStation', () => {
     expect(text).toContain('"charging_stations"."onboarding_status" = $1');
     expect(text).toContain('"charging_stations"."is_conformance" = $2');
     expect(text).toContain(' or ');
-    expect(text).toContain('not "charging_stations"."is_conformance" = $4');
+    // The second branch takes conformance stations only, never a local controller.
+    expect(text).toContain('"charging_stations"."is_conformance" = $5');
     expect(text).not.toContain('portal_listed');
-    expect(query.params).toEqual(['accepted', false, 'accepted', false]);
+    expect(query.params).toEqual(['accepted', false, 'station', 'accepted', true]);
   });
 });

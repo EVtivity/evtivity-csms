@@ -432,14 +432,14 @@ describe('Dashboard states and permissions', () => {
     const table = screen.getByTestId('sessions-table');
     expect(table.getAttribute('data-loading')).toBe('true');
     expect(table.getAttribute('data-empty')).toBe('charts.noActiveSessions');
-    expect(requested).toContain('/v1/sessions?page=1&limit=20&status=active');
+    expect(requested).toContain('/v1/sessions?page=1&limit=10&status=active');
     resolve({ data: [{ id: 'ses_1' }], total: 1 });
     await waitFor(() => {
       expect(screen.getByTestId('sessions-table').getAttribute('data-rows')).toBe('1');
     });
   });
 
-  it('pages the Active Sessions card 20 at a time', async () => {
+  it('pages the Active Sessions card at the list page size', async () => {
     answers.set('/v1/sessions', () =>
       Promise.resolve({
         data: Array.from({ length: 20 }, (_, i) => ({ id: `ses_${String(i)}` })),
@@ -452,7 +452,7 @@ describe('Dashboard states and permissions', () => {
     expect(screen.getByText('common.pageOf')).toBeTruthy();
     fireEvent.click(next);
     await waitFor(() => {
-      expect(requested).toContain('/v1/sessions?page=2&limit=20&status=active');
+      expect(requested).toContain('/v1/sessions?page=2&limit=10&status=active');
     });
   });
 

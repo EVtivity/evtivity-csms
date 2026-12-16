@@ -23,7 +23,10 @@ vi.mock('react-i18next', () => ({
   }),
 }));
 
-import { NotificationDrawer, NOTIFICATIONS_PAGE_SIZE } from '../NotificationDrawer';
+import { NotificationDrawer } from '../NotificationDrawer';
+
+/** The list page size the test DOM reads: the default 10. */
+const NOTIFICATIONS_PAGE_SIZE = 10;
 
 function createWrapper() {
   const queryClient = new QueryClient({

@@ -33,7 +33,10 @@ vi.mock('@/lib/timezone', async (importOriginal) => {
   return { ...actual, useUserTimezone: () => 'UTC' };
 });
 
-import { Conformance, CONFORMANCE_RUNS_PAGE_SIZE } from '../Conformance';
+import { Conformance } from '../Conformance';
+
+/** The list page size the test DOM reads: the default 10. */
+const CONFORMANCE_RUNS_PAGE_SIZE = 10;
 
 function renderPage(): void {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });

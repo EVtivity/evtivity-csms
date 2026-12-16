@@ -7,6 +7,7 @@ import { useQrIcon } from '@/hooks/use-qr-icon';
 import { DownloadButton } from '@/components/download-button';
 import { guestChargeUrl } from '@/lib/guest-charge-url';
 import { CardSection } from '@/components/ui/card-section';
+import { CopyButton } from '@/components/ui/copy-button';
 
 export interface QrCodeCardProps {
   stationOcppId: string;
@@ -46,14 +47,17 @@ export function QrCodeCard({
         {t('stations.port', { id: evseId })}
       </p>
       {guestChargingEnabled && (
-        <a
-          href={portalUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="text-xs text-link hover:underline break-all text-center"
-        >
-          {portalUrl}
-        </a>
+        <div className="flex max-w-full items-center justify-center gap-1">
+          <a
+            href={portalUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="min-w-0 text-xs text-link hover:underline break-all text-center"
+          >
+            {portalUrl}
+          </a>
+          <CopyButton value={portalUrl} />
+        </div>
       )}
       <DownloadButton
         label={t('common.download')}

@@ -29,9 +29,9 @@ import { useAiCostFormatter, useCompanyAiUsage } from './usage-api';
 import { ErrorState, EmptyState, TableStateRow } from '@/components/ui/content-state';
 import { Progress } from '@/components/ui/progress';
 import { FormField } from '@/components/ui/form-field';
+import { useClientPage } from '@/hooks/use-client-page';
 
 /** Sites per page of the Sites card (the unattributed row sits on the last page). */
-const SITES_PAGE_SIZE = 10;
 
 interface UserName {
   firstName: string | null;
@@ -188,18 +188,18 @@ export function AiUsageTab({ warnPercent }: { warnPercent: number }): React.JSX.
   const { t } = useTranslation();
   const timezone = useUserTimezone();
   const [month, setMonth] = useState('');
-  const [sitePage, setSitePage] = useState(1);
   const { data, isLoading, isError } = useCompanyAiUsage(month !== '' ? month : null);
   const formatCost = useAiCostFormatter();
   const userIds = (data?.topUsers ?? []).map((u) => u.userId);
   const names = useUserNames(userIds);
   const sites = data?.sites ?? [];
-  const sitePageCount = Math.max(1, Math.ceil(sites.length / SITES_PAGE_SIZE));
-  const shownSitePage = Math.min(sitePage, sitePageCount);
-  const sitesOnPage = sites.slice(
-    (shownSitePage - 1) * SITES_PAGE_SIZE,
-    shownSitePage * SITES_PAGE_SIZE,
-  );
+  // Another month starts at page 1.
+  const {
+    pageItems: sitesOnPage,
+    page: shownSitePage,
+    totalPages: sitePageCount,
+    setPage: setSitePage,
+  } = useClientPage(sites, month);
 
   return (
     <div className="space-y-6" data-testid="ai-usage-tab">
@@ -210,7 +210,6 @@ export function AiUsageTab({ warnPercent }: { warnPercent: number }): React.JSX.
             value={month !== '' ? month : (data?.month ?? monthOf(new Date()))}
             onChange={(value) => {
               setMonth(value);
-              setSitePage(1);
             }}
           />
         </FormField>

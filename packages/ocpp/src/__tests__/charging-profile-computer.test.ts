@@ -378,17 +378,42 @@ describe('renegotiateChargingNeedsProfile', () => {
   });
   const input = { stationUuid: 'sta_1', stationOcppId: 'CS-1', evseId: 1 };
 
+  const directStation = {
+    managed: false,
+    enabled: false,
+    load_limit_method: null,
+    zone_member: false,
+  };
+
   it('sends the stored profile again while renegotiations remain', async () => {
     const payload = { evseId: 1, chargingProfile: { id: 7, transactionId: 'tx-1' } };
-    const sql = createSqlMock([{ csms_charging_profile: { payload, renegotiations: 1 } }]);
+    const sql = createSqlMock(
+      [directStation],
+      [{ csms_charging_profile: { payload, renegotiations: 1 } }],
+    );
     const ps = pubsub();
     await expect(renegotiateChargingNeedsProfile(sql as never, ps, input)).resolves.toBe(true);
     expect(sentCommand(ps)).toMatchObject({ action: 'SetChargingProfile', payload });
-    expect(sqlCalls[0]).toContain("'{renegotiations}'");
+    expect(sqlCalls[1]).toContain("'{renegotiations}'");
+  });
+
+  it('sends nothing to a zone member or a load managed station (OO-L2)', async () => {
+    const payload = { evseId: 1, chargingProfile: { id: 7, transactionId: 'tx-1' } };
+    for (const station of [
+      { ...directStation, zone_member: true },
+      { ...directStation, managed: true, enabled: true },
+    ]) {
+      const sql = createSqlMock([station], [{ csms_charging_profile: { payload } }]);
+      const ps = pubsub();
+      await expect(renegotiateChargingNeedsProfile(sql as never, ps, input)).resolves.toBe(false);
+      expect(ps.publish).not.toHaveBeenCalled();
+      // The renegotiation count is left alone.
+      expect(sqlCalls).toHaveLength(1);
+    }
   });
 
   it('sends nothing when the limit is reached or no profile is stored', async () => {
-    const sql = createSqlMock([]);
+    const sql = createSqlMock([directStation], []);
     const ps = pubsub();
     await expect(renegotiateChargingNeedsProfile(sql as never, ps, input)).resolves.toBe(false);
     expect(ps.publish).not.toHaveBeenCalled();

@@ -52,6 +52,7 @@ import { SortableTableHead } from '@/components/ui/sortable-table-head';
 import { RemoveIconButton } from '@/components/remove-icon-button';
 import { CancelButton } from '@/components/cancel-button';
 import { FormField } from '@/components/ui/form-field';
+import { useListPage } from '@/hooks/use-list-page';
 
 /** The API accepts at most this many slots per bulk reservation. */
 export const MAX_BULK_RESERVATION_SLOTS = 100;
@@ -105,8 +106,7 @@ export function FleetReservationsTab({ fleetId }: FleetReservationsTabProps): Re
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const canWrite = useHasPermission('reservations:write');
-  const [page, setPage] = useState(1);
-  const limit = 10;
+  const { page, setPage, pageSize: limit, pageCount } = useListPage();
 
   const [dialogOpen, setDialogOpen] = useState(false);
   const [cancelId, setCancelId] = useState<string | null>(null);
@@ -167,14 +167,14 @@ export function FleetReservationsTab({ fleetId }: FleetReservationsTabProps): Re
     isError,
     refetch,
   } = useQuery({
-    queryKey: ['fleets', fleetId, 'reservations', page, listSort.params],
+    queryKey: ['fleets', fleetId, 'reservations', page, limit, listSort.params],
     queryFn: () =>
       api.get<{ data: FleetReservation[]; total: number }>(
         `/v1/fleets/${fleetId}/reservations?${listQuery.toString()}`,
       ),
   });
 
-  const totalPages = Math.max(1, Math.ceil((response?.total ?? 0) / limit));
+  const totalPages = pageCount(response?.total ?? 0);
 
   const createMutation = useMutation({
     mutationFn: (body: Record<string, unknown>) =>

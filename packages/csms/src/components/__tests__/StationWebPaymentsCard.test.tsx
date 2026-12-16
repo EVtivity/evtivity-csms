@@ -122,6 +122,18 @@ describe('StationWebPaymentsCard', () => {
     expect(await screen.findByText(ENABLED.urlTemplate)).toBeTruthy();
   });
 
+  it('copies the dynamic QR code URL template', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.assign(navigator, { clipboard: { writeText } });
+    mockGet(ENABLED);
+    renderCard();
+    expect(await screen.findByText(ENABLED.urlTemplate)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'common.copy' }));
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledWith(ENABLED.urlTemplate);
+    });
+  });
+
   it('refuses a validity outside 6 to 3600 seconds', async () => {
     mockGet(DISABLED);
     renderCard();

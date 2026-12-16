@@ -157,14 +157,23 @@ export interface OneNceEvent {
   pdpContextId: string | null;
   /** MB of the closed data session (Delete PDP Context). */
   volumeTotal: number | null;
-  /** `detail.name`: the network name, unverified (Q4). */
+  /** `detail.name`: the network name (live: `AT&T` on PDP events). */
   networkName: string | null;
-  /** 3GPP TS 29.274 RAT type number, unverified (Q4). */
+  /** 3GPP TS 29.274 RAT type number (live: 6 for LTE). */
   ratType: number | null;
-  /** E-UTRAN cell id, else the cell id, unverified (Q4). */
+  /** E-UTRAN cell id, else the cell id; 0 reads as absent. */
   cellId: string | null;
   apn: string | null;
   tunnelCreatedAt: string | null;
+}
+
+/**
+ * A cell id. 0 is the placeholder a real PDP context sends beside its E-UTRAN
+ * cell id (live 2026-12-15: `ci: 0` with `gtp_v2_uli.eci` set), never a cell.
+ */
+function cellDigits(value: unknown): string | null {
+  const cell = digits(value);
+  return cell == null || /^0+$/.test(cell) ? null : cell;
 }
 
 function deviceHash(value: unknown): string | null {
@@ -181,7 +190,7 @@ export function pickEvent(raw: unknown): OneNceEvent | null {
   const context = asObject(detail?.['pdp_context']);
   const v2 = asObject(context?.['gtp_v2_uli']);
   const v1 = asObject(context?.['gtp_v1_uli']);
-  const cell = digits(v2?.['eci']) ?? digits(v1?.['ci']) ?? digits(context?.['ci']);
+  const cell = cellDigits(v2?.['eci']) ?? cellDigits(v1?.['ci']) ?? cellDigits(context?.['ci']);
   return {
     id,
     typeId: int(asObject(event['event_type'])?.['id']),

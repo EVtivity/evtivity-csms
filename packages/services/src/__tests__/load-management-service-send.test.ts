@@ -12,8 +12,8 @@ import {
   clearLoadManagementProfiles,
   prepareAllocationSend,
   limitSendCommand,
-  stationRates,
 } from '../load-management-send.js';
+import { stationRates } from '@evtivity/load-rules/load-management-allocate';
 import { storedLimitsOf } from '../load-management-site-allocation.js';
 import {
   buildLoadManagementProfile,

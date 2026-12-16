@@ -8,6 +8,7 @@ import {
   varchar,
   integer,
   timestamp,
+  jsonb,
   index,
   unique,
 } from 'drizzle-orm/pg-core';
@@ -25,6 +26,14 @@ export const stationLocalAuthVersions = pgTable('station_local_auth_versions', {
   lastSyncAt: timestamp('last_sync_at', { withTimezone: true }),
   lastModifiedAt: timestamp('last_modified_at', { withTimezone: true }),
   lastVersionCheckAt: timestamp('last_version_check_at', { withTimezone: true }),
+  // The list the station last accepted: its version and entries
+  // (`localListSnapshot`), the base of a Differential update.
+  syncedVersion: integer('synced_version'),
+  syncedList: jsonb('synced_list'),
+  // The push that holds the station's list now (one at a time) and until
+  // when; a crashed push frees it when the time passes.
+  pushLeaseId: text('push_lease_id'),
+  pushLeaseUntil: timestamp('push_lease_until', { withTimezone: true }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });

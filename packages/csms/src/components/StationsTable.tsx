@@ -122,6 +122,8 @@ export interface Station {
   units?: { id: string; name: string; connectorTypes: string[] }[] | null;
   unassignedConnectorTypes?: string[] | null;
   isOnline: boolean;
+  /** Offline while its Local Controller is offline. */
+  offlineViaLocalController?: boolean;
   isSimulator?: boolean;
   siteFreeVendEnabled?: boolean;
   underMaintenance?: boolean;
@@ -490,7 +492,10 @@ export function StationsTable({
               )}
               {isVisible('online') && (
                 <TableCell>
-                  <StationOnlineBadge isOnline={station.isOnline} />
+                  <StationOnlineBadge
+                    isOnline={station.isOnline}
+                    viaLocalController={station.offlineViaLocalController === true}
+                  />
                 </TableCell>
               )}
               {isVisible('lastHeartbeat') && (

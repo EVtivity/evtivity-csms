@@ -15,6 +15,7 @@ import {
   timestamp,
   jsonb,
   index,
+  uniqueIndex,
   check,
   foreignKey,
   pgEnum,
@@ -67,10 +68,17 @@ export const panels = pgTable(
       onDelete: 'set null',
     }),
     sortOrder: integer('sort_order').notNull().default(0),
+    // The Local Controller this panel's subtree is delegated to (plan D4):
+    // at most one panel per controller. Written only by
+    // local-controller.service.ts.
+    localControllerId: text('local_controller_id').references(() => chargingStations.id),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
+    uniqueIndex('uq_panels_local_controller')
+      .on(table.localControllerId)
+      .where(sql`local_controller_id IS NOT NULL`),
     index('idx_panels_site').on(table.siteId),
     index('idx_panels_parent').on(table.parentPanelId),
     index('idx_panels_transformer').on(table.transformerId),

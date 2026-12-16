@@ -26,6 +26,7 @@ import { FleetSessionDialog } from './FleetSessionDialog';
 import { FleetMemberCombobox, type FleetMemberSelection } from './FleetMemberCombobox';
 import { FleetCardCombobox, type FleetCardSelection } from './FleetCardCombobox';
 import { FormField } from '@/components/ui/form-field';
+import { useListPage } from '@/hooks/use-list-page';
 
 interface SessionRow {
   id: string;
@@ -61,7 +62,7 @@ export function FleetSessionsTab({ fleetId }: FleetSessionsTabProps): React.JSX.
   const canExport = useHasPermission('sessions:read');
   const { toast } = useToast();
   const [openSessionId, setOpenSessionId] = useState<string | null>(null);
-  const [page, setPage] = useState(1);
+  const { page, setPage, pageSize: limit, pageCount } = useListPage();
   const range = useUrlDateRange();
   const [member, setMember] = useState<FleetMemberSelection | null>(null);
   const [card, setCard] = useState<FleetCardSelection | null>(null);
@@ -70,7 +71,6 @@ export function FleetSessionsTab({ fleetId }: FleetSessionsTabProps): React.JSX.
     ...(member != null ? { driverId: member.id } : {}),
     ...(card != null ? { tokenId: card.id } : {}),
   };
-  const limit = 10;
   const listSort = useListSort<SessionSortKey>(FLEET_SESSION_SORT_KEYS);
   // A new sort starts again at page 1.
   const sessionsSort: ListSort<SessionSortKey> = {
@@ -93,14 +93,14 @@ export function FleetSessionsTab({ fleetId }: FleetSessionsTabProps): React.JSX.
     isError,
     refetch,
   } = useQuery({
-    queryKey: ['fleets', fleetId, 'sessions', page, listSort.params, filterParams],
+    queryKey: ['fleets', fleetId, 'sessions', page, limit, listSort.params, filterParams],
     queryFn: () =>
       api.get<{ data: SessionRow[]; total: number }>(
         `/v1/fleets/${fleetId}/sessions?${query.toString()}`,
       ),
   });
 
-  const totalPages = Math.max(1, Math.ceil((response?.total ?? 0) / limit));
+  const totalPages = pageCount(response?.total ?? 0);
 
   return (
     <>

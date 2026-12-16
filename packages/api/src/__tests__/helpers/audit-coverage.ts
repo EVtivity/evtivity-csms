@@ -68,6 +68,61 @@ export const AUDIT_COVERAGE: Readonly<Record<string, AuditCoverage>> = {
   'DELETE /fleets/:id/pricing-groups/:pricingGroupId': { audited: ['pricing_assignment', 'fleet'] },
   'DELETE /fleets/:id/stations/:stationId': { audited: 'fleet' },
   'DELETE /mcp': { allow: 'MCP session close' },
+  'DELETE /local-controllers/:id': {
+    audited: 'station',
+    service: 'api/src/services/local-controller.service.ts',
+  },
+  'PATCH /local-controllers/:id': {
+    audited: 'station',
+    service: 'api/src/services/local-controller.service.ts',
+  },
+  'POST /local-controllers': {
+    audited: 'station',
+    service: 'api/src/services/local-controller.service.ts',
+  },
+  'POST /local-controllers/:id/certificate-requests/:csrId/sign': {
+    audited: 'station',
+    service: 'api/src/services/local-controller.service.ts',
+  },
+  'POST /local-controllers/:id/certificate/replace': {
+    audited: 'station',
+    service: 'api/src/services/local-controller.service.ts',
+  },
+  'PUT /local-controllers/:id/functions': {
+    audited: 'station',
+    service: 'api/src/services/local-controller.service.ts',
+  },
+  'POST /local-controllers/:id/firmware-update': {
+    audited: 'station',
+    service: 'api/src/services/local-controller.service.ts',
+  },
+  'POST /local-controllers/:id/held-messages/retry': {
+    audited: 'station',
+    service: 'api/src/services/local-controller.service.ts',
+  },
+  'POST /local-controllers/:id/members/install-ca': {
+    audited: 'station',
+    service: 'api/src/services/local-controller.service.ts',
+  },
+  'POST /local-controllers/:id/members': {
+    audited: 'station',
+    service: 'api/src/services/local-controller.service.ts',
+  },
+  'POST /local-controllers/flagged-stations/:stationId/clear': {
+    audited: 'station',
+    service: 'api/src/services/local-controller.service.ts',
+  },
+  'POST /local-controllers/:id/members/:stationId/remove': {
+    audited: 'station',
+    service: 'api/src/services/local-controller.service.ts',
+  },
+  'PUT /local-controllers/:id/delegation': {
+    audited: 'station',
+    service: 'api/src/services/local-controller.service.ts',
+  },
+  'POST /local-controllers/:id/member-list/send': {
+    allow: 'sends the stored member list again; changes no stored state but the delivery record',
+  },
   'DELETE /nevi/excluded-downtime/:id': { audited: 'station' },
   'DELETE /notification-templates': { audited: 'notification_template' },
   'DELETE /ocpi/partners/:id': { audited: 'ocpi_partner' },
@@ -654,6 +709,14 @@ export const AUDIT_COVERAGE: Readonly<Record<string, AuditCoverage>> = {
   'POST /pnc/csr-requests/:id/sign': { audited: 'certificate' },
   'POST /pnc/refresh-root-certificates': { audited: 'certificate' },
   'POST /pnc/settings/local-ca': { audited: 'setting' },
+  'POST /settings/local-controller-ca/generate': {
+    audited: 'setting',
+    service: 'api/src/routes/local-controller-ca.ts',
+  },
+  'PUT /settings/local-controller-ca': {
+    audited: 'setting',
+    service: 'api/src/routes/local-controller-ca.ts',
+  },
   'POST /pnc/settings/local-ca/cpo-sub-ca': { audited: 'setting' },
   'POST /pnc/settings/test-provider': { allow: 'connection test, no stored state' },
   'POST /portal/access-logs': { allow: 'is the access log itself' },

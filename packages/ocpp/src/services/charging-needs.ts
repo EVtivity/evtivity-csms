@@ -167,7 +167,9 @@ export async function readTxProfileStation(stationDbId: string): Promise<TxProfi
   const rows = await client`
     SELECT st.circuit_id IS NOT NULL AS managed,
       COALESCE(slm.is_enabled, false) AS enabled,
-      st.load_limit_method
+      st.load_limit_method,
+      EXISTS (SELECT 1 FROM panels p WHERE p.local_controller_id = st.local_controller_id)
+        AS zone_member
     FROM charging_stations st
     LEFT JOIN site_load_management slm ON slm.site_id = st.site_id
     WHERE st.id = ${stationDbId}
@@ -179,5 +181,6 @@ export async function readTxProfileStation(stationDbId: string): Promise<TxProfi
     managed: row.managed === true,
     loadManagementEnabled: row.enabled === true,
     loadLimitMethod: (row.load_limit_method as string | null) ?? null,
+    ...(row.zone_member === true ? { zoneMember: true } : {}),
   };
 }

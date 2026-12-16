@@ -13,12 +13,8 @@ import type {
   StationPowerInfo,
   ChargingRateUnit,
 } from '@evtivity/load-rules/load-management-model';
-import {
-  type CreditLimit,
-  prepareAllocationSend,
-  stationRates,
-  runLimitSend,
-} from './load-management-send.js';
+import { type CreditLimit, prepareAllocationSend, runLimitSend } from './load-management-send.js';
+import { stationRates } from '@evtivity/load-rules/load-management-allocate';
 import { LOAD_MANAGEMENT_CREDIT_RESEND_MS } from '@evtivity/load-rules/load-management-profiles';
 
 /**

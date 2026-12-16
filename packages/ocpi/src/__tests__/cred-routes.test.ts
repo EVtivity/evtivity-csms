@@ -3,6 +3,7 @@
 
 import { describe, it, expect, vi, beforeAll, afterAll, beforeEach } from 'vitest';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
+import { OcpiStatusCode } from '../lib/ocpi-response.js';
 
 // Each awaited query chain resolves to the next queued result.
 let dbResults: unknown[][] = [];
@@ -311,7 +312,11 @@ describe('credentials', () => {
 
   it('POST answers a refused handshake with its status and message', async () => {
     mockRegistration.mockRejectedValue(
-      new CredentialsError(400, 2001, 'The credentials roles do not match the registered party'),
+      new CredentialsError(
+        400,
+        OcpiStatusCode.CLIENT_INVALID_PARAMS,
+        'The credentials roles do not match the registered party',
+      ),
     );
     const res = await app.inject({
       method: 'POST',
@@ -380,7 +385,13 @@ describe('credentials', () => {
   });
 
   it('PUT maps a refused update to its status', async () => {
-    mockUpdate.mockRejectedValue(new CredentialsError(400, 3001, "Unable to use the client's API"));
+    mockUpdate.mockRejectedValue(
+      new CredentialsError(
+        400,
+        OcpiStatusCode.SERVER_UNABLE_TO_USE_API,
+        "Unable to use the client's API",
+      ),
+    );
     const res = await app.inject({
       method: 'PUT',
       url: '/ocpi/2.2.1/credentials',

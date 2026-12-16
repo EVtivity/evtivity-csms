@@ -31,6 +31,7 @@ import { CancelButton } from '@/components/cancel-button';
 import { useListSort, type ListSort } from '@/hooks/use-list-sort';
 import { PaymentStateBadge } from '@/components/invoices/PaymentStateBadge';
 import type { InvoicePaymentState } from '@/components/invoices/payment-labels';
+import { useListPage } from '@/hooks/use-list-page';
 
 /** The sort keys of `GET /v1/invoices` (`invoiceListSort` in the API). */
 const INVOICE_SORT_KEYS = [
@@ -94,8 +95,7 @@ export function DriverInvoicesTab({ driverId, timezone }: Props): React.JSX.Elem
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const canWrite = useHasPermission('invoices:write');
-  const [page, setPage] = useState(1);
-  const limit = 25;
+  const { page, setPage, pageSize: limit, pageCount } = useListPage();
   const urlSort = useListSort(INVOICE_SORT_KEYS);
   // A new sort starts again at page 1.
   const listSort: ListSort<InvoiceSortKey> = {
@@ -113,7 +113,7 @@ export function DriverInvoicesTab({ driverId, timezone }: Props): React.JSX.Elem
   const [hasSubmitted, setHasSubmitted] = useState(false);
 
   const { data, isLoading, isError, refetch } = useQuery({
-    queryKey: ['drivers', driverId, 'invoices', page, urlSort.params],
+    queryKey: ['drivers', driverId, 'invoices', page, limit, urlSort.params],
     queryFn: () =>
       api.get<{ data: DriverInvoiceRow[]; total: number }>(
         `/v1/invoices?driverId=${driverId}&page=${String(page)}&limit=${String(limit)}${
@@ -176,7 +176,7 @@ export function DriverInvoicesTab({ driverId, timezone }: Props): React.JSX.Elem
     generateMutation.mutate();
   }
 
-  const totalPages = data != null ? Math.max(1, Math.ceil(data.total / limit)) : 1;
+  const totalPages = pageCount(data?.total ?? 0);
   const invoices = data?.data ?? [];
 
   return (
@@ -261,10 +261,7 @@ export function DriverInvoicesTab({ driverId, timezone }: Props): React.JSX.Elem
                   </TableCell>
                   <TableCell>
                     <Badge variant={INVOICE_STATUS_VARIANT[inv.status]}>
-                      {t(
-                        // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion
-                        `invoices.status.${inv.status}` as never,
-                      )}
+                      {t(`invoices.status.${inv.status}` as never)}
                     </Badge>
                   </TableCell>
                   <TableCell>
@@ -310,7 +307,6 @@ export function DriverInvoicesTab({ driverId, timezone }: Props): React.JSX.Elem
             <DateRangeControl
               layout="fields"
               id="invoice-date"
-              linked={false}
               labels={{ from: t('invoices.startDate'), to: t('invoices.endDate') }}
               from={startDate}
               to={endDate}

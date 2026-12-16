@@ -9,10 +9,7 @@ import { MemoryRouter, Route, Routes } from 'react-router';
 const { apiMock, perms, paymentTab, toastMock } = vi.hoisted(() => ({
   apiMock: { get: vi.fn(), post: vi.fn(), patch: vi.fn() },
   perms: new Set<string>(),
-  paymentTab: vi.fn((props: { canRefund: boolean }) => {
-    void props;
-    return null;
-  }),
+  paymentTab: vi.fn<(props: { canRefund: boolean }) => null>(() => null),
   toastMock: vi.fn(),
 }));
 

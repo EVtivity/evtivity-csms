@@ -1,0 +1,15 @@
+<p
+  style="color:#4b5563;font-size:16px;line-height:1.6;margin:0 0 16px 0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+>{{#if firstName}}{{firstName}}，您好：{{else}}您好：{{/if}}</p>
+<h2
+  style="color:#1a1a1a;margin:0 0 8px 0;font-size:20px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+>本地控制器证书即将过期</h2>
+<p
+  style="color:#4b5563;line-height:1.6;margin:0 0 24px 0;font-size:16px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+>本地控制器 {{stationId}}{{#if siteName}} ({{siteName}}){{/if}} 用于 {{dnsName}} 的服务器证书剩余有效期不超过 {{daysLeft}} 天，将于 {{expiresAt}} 过期。控制器会自行申请新证书，因此此警报表示尚未收到续期证书。</p>
+<p
+  style="color:#b91c1c;line-height:1.6;margin:0 0 24px 0;font-size:16px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+>证书过期后，成员充电桩将无法再通过该控制器连接。</p>
+<p
+  style="font-size:14px;color:#6b7280;line-height:1.6;margin:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+>请确认控制器已连接，然后在本地控制器下打开其页面并签署待处理的证书请求。</p>

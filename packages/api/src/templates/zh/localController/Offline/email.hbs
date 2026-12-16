@@ -1,0 +1,12 @@
+<p
+  style="color:#4b5563;font-size:16px;line-height:1.6;margin:0 0 16px 0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+>{{#if firstName}}{{firstName}}，您好：{{else}}您好：{{/if}}</p>
+<h2
+  style="color:#1a1a1a;margin:0 0 8px 0;font-size:20px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+>本地控制器离线</h2>
+<p
+  style="color:#4b5563;line-height:1.6;margin:0 0 24px 0;font-size:16px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+>本地控制器 {{stationId}}（{{dnsName}}）{{#if siteName}}（{{siteName}}）{{/if}}于 {{offlineSince}} 与 CSMS 断开连接。其 {{memberCount}} 个成员充电桩显示为“离线（通过本地控制器）”，在控制器离线期间不会单独发送离线通知。</p>
+<p
+  style="font-size:14px;color:#6b7280;line-height:1.6;margin:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+>充电桩会继续充电，控制器会暂存其交易。请检查控制器的电源及其与 CSMS 的网络连接。</p>

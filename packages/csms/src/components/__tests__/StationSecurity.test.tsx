@@ -280,11 +280,11 @@ describe('StationSecurity', () => {
 
     await screen.findByTestId('security-log-row-connection:0');
     expect(screen.getByText('common.pageOf')).toBeTruthy();
-    expect(getMock.mock.calls.some(([url]) => url.includes('page=1&limit=50'))).toBe(true);
+    expect(getMock.mock.calls.some(([url]) => url.includes('page=1&limit=10'))).toBe(true);
 
     fireEvent.click(screen.getByRole('button', { name: 'common.next' }));
     await waitFor(() => {
-      expect(getMock.mock.calls.some(([url]) => url.includes('page=2&limit=50'))).toBe(true);
+      expect(getMock.mock.calls.some(([url]) => url.includes('page=2&limit=10'))).toBe(true);
     });
 
     // A filter change goes back to page 1.
@@ -292,7 +292,7 @@ describe('StationSecurity', () => {
       target: { value: 'security' },
     });
     await waitFor(() => {
-      expect(getMock.mock.calls.at(-1)?.[0]).toContain('page=1&limit=50&source=security');
+      expect(getMock.mock.calls.at(-1)?.[0]).toContain('page=1&limit=10&source=security');
     });
   });
 

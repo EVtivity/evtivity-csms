@@ -31,6 +31,15 @@ const SiteDetail = lazy(() =>
 );
 const Stations = lazy(() => import('@/pages/Stations').then((m) => ({ default: m.Stations })));
 const Sims = lazy(() => import('@/pages/Sims').then((m) => ({ default: m.Sims })));
+const LocalControllers = lazy(() =>
+  import('@/pages/LocalControllers').then((m) => ({ default: m.LocalControllers })),
+);
+const LocalControllerNew = lazy(() =>
+  import('@/pages/LocalControllerNew').then((m) => ({ default: m.LocalControllerNew })),
+);
+const LocalControllerDetail = lazy(() =>
+  import('@/pages/LocalControllerDetail').then((m) => ({ default: m.LocalControllerDetail })),
+);
 const PaymentTerminals = lazy(() =>
   import('@/pages/PaymentTerminals').then((m) => ({ default: m.PaymentTerminals })),
 );
@@ -371,6 +380,30 @@ export function App(): React.JSX.Element {
                     element={
                       <AdminRoute requiredPermission="sims:read">
                         <SimDetail />
+                      </AdminRoute>
+                    }
+                  />
+                  <Route
+                    path="local-controllers"
+                    element={
+                      <AdminRoute requiredPermission="stations:read">
+                        <LocalControllers />
+                      </AdminRoute>
+                    }
+                  />
+                  <Route
+                    path="local-controllers/new"
+                    element={
+                      <AdminRoute requiredPermission="stations:write">
+                        <LocalControllerNew />
+                      </AdminRoute>
+                    }
+                  />
+                  <Route
+                    path="local-controllers/:id"
+                    element={
+                      <AdminRoute requiredPermission="stations:read">
+                        <LocalControllerDetail />
                       </AdminRoute>
                     }
                   />

@@ -83,8 +83,8 @@ describe('mapSetChargingProfile16', () => {
   });
 
   it('defaults a missing evseId to connector 0', () => {
-    const { evseId: _evseId, ...noEvse } = profile21();
-    void _evseId;
+    const noEvse = profile21();
+    delete noEvse.evseId;
     expect(mapSetChargingProfile16(noEvse).connectorId).toBe(0);
   });
 });

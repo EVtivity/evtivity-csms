@@ -1,0 +1,12 @@
+<p
+  style="color:#4b5563;font-size:16px;line-height:1.6;margin:0 0 16px 0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+>{{#if firstName}}Hola {{firstName}},{{else}}Hola,{{/if}}</p>
+<h2
+  style="color:#1a1a1a;margin:0 0 8px 0;font-size:20px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+>Controlador local desconectado</h2>
+<p
+  style="color:#4b5563;line-height:1.6;margin:0 0 24px 0;font-size:16px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+>El controlador local {{stationId}} ({{dnsName}}){{#if siteName}} en {{siteName}}{{/if}} perdió la conexión con el CSMS el {{offlineSince}}. Sus {{memberCount}} cargadores miembro se muestran como Desconectado (a través del controlador local) y no envían avisos propios de desconexión mientras esté desconectado.</p>
+<p
+  style="font-size:14px;color:#6b7280;line-height:1.6;margin:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+>Los cargadores siguen cargando y el controlador guarda sus transacciones. Revise la alimentación del controlador y su conexión de red con el CSMS.</p>

@@ -22,6 +22,7 @@ import { useUserTimezone } from '@/lib/timezone';
 import type { AvatarData } from '@/components/AccountAvatar';
 import { FleetInviteDriverDialog } from '@/components/fleet/FleetInviteDriverDialog';
 import { FleetInvitationsCard } from '@/components/fleet/FleetInvitationsCard';
+import { useListPage } from '@/hooks/use-list-page';
 
 interface FleetDriver {
   id: string;
@@ -57,7 +58,7 @@ export function FleetDriversTab({
   const { t } = useTranslation();
   const timezone = useUserTimezone();
 
-  const [page, setPage] = useState(1);
+  const { page, setPage, pageSize: limit, pageCount } = useListPage();
   const [removeDriverId, setRemoveDriverId] = useState<string | null>(null);
   const [inviteOpen, setInviteOpen] = useState(false);
   const [billingChange, setBillingChange] = useState<{
@@ -82,7 +83,6 @@ export function FleetDriversTab({
   const canRemove = isFleetUser ? canManageFleetMembers : canAddMembers;
   const canInvite = isFleetUser ? canManageFleetMembers : canAddMembers;
   const canReadInvitations = isFleetUser ? canReadFleetMembers : canManageMembers;
-  const limit = 10;
   const urlSort = useListSort(DRIVER_SORT_KEYS);
   // A new sort starts again at page 1.
   const listSort: ListSort<DriverSortKey> = {
@@ -100,7 +100,7 @@ export function FleetDriversTab({
     isError,
     refetch,
   } = useQuery({
-    queryKey: ['fleets', fleetId, 'drivers', page, urlSort.params],
+    queryKey: ['fleets', fleetId, 'drivers', page, limit, urlSort.params],
     queryFn: () =>
       api.get<{ data: FleetDriver[]; total: number }>(
         `/v1/fleets/${fleetId}/drivers?page=${String(page)}&limit=${String(limit)}${
@@ -109,7 +109,7 @@ export function FleetDriversTab({
       ),
   });
 
-  const totalPages = Math.max(1, Math.ceil((response?.total ?? 0) / limit));
+  const totalPages = pageCount(response?.total ?? 0);
 
   const removeDriverMutation = useMutation({
     mutationFn: (driverId: string) => api.delete(`/v1/fleets/${fleetId}/drivers/${driverId}`),

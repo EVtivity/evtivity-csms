@@ -61,6 +61,10 @@ import { isOcpp2x } from '@evtivity/lib/ocpp-version';
 import type { StationUnit } from '@/lib/station-units';
 import { StationOnlineBadge } from '@/components/StationOnlineBadge';
 import { SaveError } from '@/components/ui/field-error';
+import {
+  StationLocalControllerAction,
+  StationLocalControllerNotice,
+} from '@/components/local-controllers/StationLocalController';
 
 interface Station {
   id: string;
@@ -83,8 +87,14 @@ interface Station {
   firmwareState: string | null;
   reportedStatus: string | null;
   isOnline: boolean;
+  /** Offline while its Local Controller is offline. */
+  offlineViaLocalController?: boolean;
   isSimulator: boolean;
   simulatorConflictAt: string | null;
+  kind?: 'station' | 'local_controller';
+  localControllerId?: string | null;
+  localControllerStationId?: string | null;
+  localControllerReportedAt?: string | null;
   lastHeartbeat: string | null;
   ocppProtocol: string | null;
   securityProfile: number;
@@ -147,6 +157,7 @@ export function StationDetail(): React.JSX.Element {
       aiInsightsEnabled,
       simEnabled,
       simStationSignalEnabled,
+      localControllerEnabled,
     },
   } = useFeatureFlags();
   const showInsightsTab = useHasPermission('aiInsights:read') && aiInsightsEnabled;
@@ -256,7 +267,10 @@ export function StationDetail(): React.JSX.Element {
       subtitle={<CopyableId id={station.id} />}
       badges={
         <>
-          <StationOnlineBadge isOnline={station.isOnline} />
+          <StationOnlineBadge
+            isOnline={station.isOnline}
+            viaLocalController={station.offlineViaLocalController === true}
+          />
           <StationStatusBadge status={station.status} statusReason={station.statusReason} />
           {station.isSimulator && <Badge variant="info">{t('stations.simulator')}</Badge>}
           {station.siteFreeVendEnabled && <Badge variant="info">{t('stations.freeVend')}</Badge>}
@@ -273,6 +287,14 @@ export function StationDetail(): React.JSX.Element {
         <>
           {(!station.isOnline || station.status === 'faulted') && (
             <ExplainButton context={explainContext} size="header" />
+          )}
+          {canWriteStations && localControllerEnabled && (
+            <StationLocalControllerAction
+              station={station}
+              onChanged={() => {
+                void queryClient.invalidateQueries({ queryKey: ['stations', id] });
+              }}
+            />
           )}
           {canWriteStations && availabilityActions.enable && (
             <EnableButton
@@ -342,6 +364,8 @@ export function StationDetail(): React.JSX.Element {
           return false;
         }}
       />
+
+      {localControllerEnabled && <StationLocalControllerNotice station={station} />}
 
       {station.isSimulator && station.simulatorConflictAt != null && (
         <StationSimulatorConflict

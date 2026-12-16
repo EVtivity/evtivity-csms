@@ -29,7 +29,7 @@ const m = vi.hoisted(() => ({
     fetchDays: 7,
     retentionDays: 90,
   },
-  enabledProviders: vi.fn(async () => [{ id: 'hologram' }] as unknown[]),
+  enabledProviders: vi.fn(async () => [{ id: 'hologram', historyDays: 30 }] as unknown[]),
   getProvider: vi.fn<NullableRead>(async () => null),
   listSimViews: vi.fn(async () => ({ data: [] as unknown[], total: 0 })),
   visibleSim: vi.fn<NullableRead>(async () => null),
@@ -151,7 +151,6 @@ vi.mock('@evtivity/services/station-sim.service', async (importOriginal) => ({
   refreshSimProvider: m.refreshSimProvider,
   resetSimNetwork: m.resetSimNetwork,
   simCoveredDays: m.simCoveredDays,
-  simHistoryDays: async () => 30,
 }));
 
 import { registerAuth } from '../plugins/auth.js';
@@ -273,7 +272,7 @@ describe('SIM inventory routes', () => {
       fetchDays: 7,
       retentionDays: 90,
     };
-    m.enabledProviders.mockResolvedValue([{ id: 'hologram' }]);
+    m.enabledProviders.mockResolvedValue([{ id: 'hologram', historyDays: 30 }]);
     m.getProvider.mockResolvedValue(null);
     m.hasPermission.mockResolvedValue(true);
   });
@@ -794,6 +793,58 @@ describe('SIM inventory routes', () => {
       const res = await call('POST', `/sims/${SIM_ID}/refresh`, { days: 5 });
       expect(res.statusCode).toBe(400);
       expect(res.json()).toMatchObject({ code: 'VALIDATION_ERROR', reason: 'days_not_offered' });
+    });
+
+    describe("the SIM's own provider window bounds the period (Hologram 88 days, 1NCE 7)", () => {
+      const DAY = 86_400_000;
+      const range = (startDaysBack: number, endDaysBack: number) => ({
+        from: new Date(Date.now() - startDaysBack * DAY).toISOString(),
+        to: new Date(Date.now() - endDaysBack * DAY).toISOString(),
+      });
+      const refreshAs = async (provider: string | null, payload: Record<string, unknown>) => {
+        m.visibleSim.mockResolvedValueOnce(simRow({ provider }));
+        return call('POST', `/sims/${SIM_ID}/refresh`, payload);
+      };
+
+      beforeEach(() => {
+        m.enabledProviders.mockResolvedValue([
+          { id: 'hologram', historyDays: 88 },
+          { id: '1nce', historyDays: 7 },
+        ]);
+        m.refreshSimProvider.mockResolvedValue({ result: 'skipped', reason: 'provider_off' });
+      });
+
+      it('lets a Hologram SIM refresh 31 days and a range 87 days back with both on', async () => {
+        expect((await refreshAs('hologram', { days: 31 })).statusCode).toBe(200);
+        expect((await refreshAs('hologram', range(87, 60))).statusCode).toBe(200);
+        // Past the Hologram window is still refused.
+        const past = await refreshAs('hologram', range(89, 60));
+        expect(past.statusCode).toBe(400);
+        expect(past.json()).toMatchObject({ reason: 'before_history_window' });
+      });
+
+      it('refuses a 1NCE SIM beyond its 7 days', async () => {
+        expect((await refreshAs('1nce', { days: 7 })).statusCode).toBe(200);
+        for (const payload of [{ days: 14 }, range(10, 9)]) {
+          const res = await refreshAs('1nce', payload);
+          expect(res.statusCode).toBe(400);
+          expect(res.json()).toMatchObject({ reason: 'before_history_window' });
+        }
+      });
+
+      it('bounds a SIM without a known provider by the shortest enabled window', async () => {
+        expect((await refreshAs(null, { days: 7 })).statusCode).toBe(200);
+        const res = await refreshAs(null, { days: 14 });
+        expect(res.statusCode).toBe(400);
+        expect(res.json()).toMatchObject({ reason: 'before_history_window' });
+      });
+
+      it('falls back to the shortest window when the SIM provider is switched off', async () => {
+        m.enabledProviders.mockResolvedValue([{ id: '1nce', historyDays: 7 }]);
+        const res = await refreshAs('hologram', { days: 14 });
+        expect(res.statusCode).toBe(400);
+        expect(res.json()).toMatchObject({ reason: 'before_history_window' });
+      });
     });
 
     it('counts Refreshes per SIM and answers 429 over the limit', async () => {

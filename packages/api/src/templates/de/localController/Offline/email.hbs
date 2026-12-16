@@ -1,0 +1,12 @@
+<p
+  style="color:#4b5563;font-size:16px;line-height:1.6;margin:0 0 16px 0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+>{{#if firstName}}Hallo {{firstName}},{{else}}Hallo,{{/if}}</p>
+<h2
+  style="color:#1a1a1a;margin:0 0 8px 0;font-size:20px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+>Lokaler Controller offline</h2>
+<p
+  style="color:#4b5563;line-height:1.6;margin:0 0 24px 0;font-size:16px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+>Der lokale Controller {{stationId}} ({{dnsName}}){{#if siteName}} am Standort {{siteName}}{{/if}} hat seit {{offlineSince}} keine Verbindung zum CSMS. Seine {{memberCount}} Mitglieds-Ladestationen werden als Offline (über lokalen Controller) angezeigt und senden keine eigenen Offline-Meldungen, solange er offline ist.</p>
+<p
+  style="font-size:14px;color:#6b7280;line-height:1.6;margin:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+>Die Ladestationen laden weiter, und der Controller speichert ihre Transaktionen. Prüfen Sie die Stromversorgung des Controllers und seine Netzwerkverbindung zum CSMS.</p>

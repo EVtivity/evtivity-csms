@@ -1,0 +1,117 @@
+// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// SPDX-License-Identifier: BUSL-1.1
+
+import { describe, expect, it } from 'vitest';
+import {
+  LOCAL_CONTROLLER_DNS_NAME,
+  compatibleRangeText,
+  isCompatibleLocalControllerVersion,
+  memberListData,
+  memberListHash,
+  parseHeldMessages,
+  parseQueuedMessages,
+} from '../local-controller.js';
+
+describe('local controller values', () => {
+  it('accepts versions in the range and refuses the rest, fail closed', () => {
+    expect(isCompatibleLocalControllerVersion('0.0.0')).toBe(true);
+    expect(isCompatibleLocalControllerVersion('0.1.9')).toBe(true);
+    expect(isCompatibleLocalControllerVersion('v0.1.3-beta.2')).toBe(true);
+    expect(isCompatibleLocalControllerVersion('0.2.0')).toBe(false);
+    expect(isCompatibleLocalControllerVersion('1.0.0')).toBe(false);
+    expect(isCompatibleLocalControllerVersion('garbage')).toBe(false);
+    expect(isCompatibleLocalControllerVersion(null)).toBe(false);
+    expect(compatibleRangeText()).toBe('>=0.0.0 <0.2.0');
+  });
+
+  it('sends the member list sorted and unique with one hash per set', () => {
+    expect(memberListData(['CS2', 'CS1', 'CS2'])).toEqual({
+      schemaVersion: 1,
+      members: ['CS1', 'CS2'],
+    });
+    expect(memberListHash(['CS2', 'CS1'])).toBe(memberListHash(['CS1', 'CS2']));
+    expect(memberListHash(['CS1'])).not.toBe(memberListHash(['CS1', 'CS2']));
+  });
+
+  it('takes only a plain lowercase hostname as the DNS name', () => {
+    expect(LOCAL_CONTROLLER_DNS_NAME.test('lc01.site.example')).toBe(true);
+    expect(LOCAL_CONTROLLER_DNS_NAME.test('*.site.example')).toBe(false);
+    expect(LOCAL_CONTROLLER_DNS_NAME.test('10.0.0.1')).toBe(false);
+    expect(LOCAL_CONTROLLER_DNS_NAME.test('localhost')).toBe(false);
+    expect(LOCAL_CONTROLLER_DNS_NAME.test('LC01.site.example')).toBe(false);
+  });
+});
+
+describe('held messages report', () => {
+  it('reads a valid report and normalizes the times', () => {
+    expect(
+      parseHeldMessages({
+        schemaVersion: 1,
+        held: [{ stationId: 'CS-1', count: 2, oldestAt: '2026-12-15T01:00:00+01:00' }],
+      }),
+    ).toEqual([{ stationId: 'CS-1', count: 2, oldestAt: '2026-12-15T00:00:00.000Z' }]);
+    expect(parseHeldMessages({ schemaVersion: 1, held: [] })).toEqual([]);
+  });
+
+  it.each([
+    ['no data', null],
+    ['an array', []],
+    ['another schema version', { schemaVersion: 2, held: [] }],
+    ['no list', { schemaVersion: 1 }],
+    [
+      'an empty station id',
+      { schemaVersion: 1, held: [{ stationId: '', count: 1, oldestAt: '2026-12-15T00:00:00Z' }] },
+    ],
+    [
+      'a zero count',
+      { schemaVersion: 1, held: [{ stationId: 'CS', count: 0, oldestAt: '2026-12-15T00:00:00Z' }] },
+    ],
+    [
+      'a fractional count',
+      {
+        schemaVersion: 1,
+        held: [{ stationId: 'CS', count: 1.5, oldestAt: '2026-12-15T00:00:00Z' }],
+      },
+    ],
+    ['a bad time', { schemaVersion: 1, held: [{ stationId: 'CS', count: 1, oldestAt: 'soon' }] }],
+    [
+      'more entries than members',
+      {
+        schemaVersion: 1,
+        held: Array.from({ length: 201 }, (_, i) => ({
+          stationId: `CS-${String(i)}`,
+          count: 1,
+          oldestAt: '2026-12-15T00:00:00Z',
+        })),
+      },
+    ],
+  ])('refuses %s', (_name, data) => {
+    expect(parseHeldMessages(data)).toBeNull();
+  });
+});
+
+describe('queued messages of a held messages report (CSMS review L3)', () => {
+  it('reads the optional list, empty when absent', () => {
+    expect(parseQueuedMessages({ schemaVersion: 1, held: [] })).toEqual([]);
+    expect(
+      parseQueuedMessages({
+        schemaVersion: 1,
+        held: [],
+        queued: [{ stationId: 'CS-1', count: 3 }],
+      }),
+    ).toEqual([{ stationId: 'CS-1', count: 3 }]);
+  });
+
+  it.each([
+    ['not a list', { queued: {} }],
+    ['an empty station id', { queued: [{ stationId: '', count: 1 }] }],
+    ['a zero count', { queued: [{ stationId: 'CS', count: 0 }] }],
+    ['a fractional count', { queued: [{ stationId: 'CS', count: 1.5 }] }],
+    [
+      'too many members',
+      { queued: Array.from({ length: 201 }, (_, i) => ({ stationId: `S${String(i)}`, count: 1 })) },
+    ],
+  ])('refuses %s', (_name, data) => {
+    expect(parseQueuedMessages(data)).toBeNull();
+  });
+});

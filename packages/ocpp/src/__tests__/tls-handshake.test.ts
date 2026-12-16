@@ -26,6 +26,7 @@ vi.mock('@evtivity/database', async (importOriginal) => {
   return {
     ...(await importOriginal<typeof import('@evtivity/database')>()),
     getRegistrationPolicy: () => Promise.resolve('approval-required'),
+    isLocalControllerEnabled: () => Promise.resolve(true),
     getDataPlanValues: (plan: keyof typeof DATA_PLAN_DEFAULTS) =>
       Promise.resolve(DATA_PLAN_DEFAULTS[plan]),
     readStationDataPlans: () => Promise.resolve(new Map()),
@@ -150,6 +151,7 @@ let expired: Leaf;
 let foreign: Leaf;
 let otherOwner: Leaf;
 let twin: Leaf;
+let lcCert: Leaf;
 const SP2_PASSWORD = 'tls-sp2-password-0123';
 let sp2Hash = '';
 
@@ -212,6 +214,14 @@ beforeAll(async () => {
     CLIENT_AUTH,
     { serial: new X509Certificate(valid.cert).serialNumber.toLowerCase() },
   );
+  // The client certificate of a Local Controller's own connection (LC.082, LC.083).
+  lcCert = await leafCert(
+    testCa.issuer,
+    'LC01',
+    new Date(now - DAY_MS),
+    new Date(now + 30 * DAY_MS),
+    CLIENT_AUTH,
+  );
   sp2Hash = await argon2.hash(SP2_PASSWORD);
   const foreignCa = await newCa('CN=Foreign Test CA');
   foreign = await leafCert(
@@ -224,7 +234,16 @@ beforeAll(async () => {
 });
 
 /** Station id to its database id and security profile. */
-const STATIONS: Record<string, { id: string; profile: 2 | 3 }> = {
+const STATIONS: Record<string, { id: string; profile: 2 | 3; localControllerId?: string }> = {
+  // Members of a Local Controller (LC.083): of the controller with the
+  // certificate, of a controller whose certificate is no longer active.
+  'TLS-MEMBER': { id: 'sta_tls_member', profile: 3, localControllerId: 'sta_tls_lc' },
+  'TLS-MEMBER-REVOKED': {
+    id: 'sta_tls_member_revoked',
+    profile: 3,
+    localControllerId: 'sta_tls_lc_revoked',
+  },
+  'TLS-NONMEMBER': { id: 'sta_tls_nonmember', profile: 3 },
   'TLS-VALID': { id: 'sta_tls_valid', profile: 3 },
   'TLS-NONE': { id: 'sta_tls_none', profile: 3 },
   'TLS-EXPIRED': { id: 'sta_tls_expired', profile: 3 },
@@ -243,6 +262,9 @@ const STATIONS: Record<string, { id: string; profile: 2 | 3 }> = {
 function registeredCertificates(stationDbId: string): string[] {
   if (stationDbId === 'sta_tls_other') return [otherOwner.cert];
   if (stationDbId === 'sta_tls_twin') return [twin.cert];
+  if (stationDbId === 'sta_tls_lc') return [lcCert.cert];
+  if (stationDbId === 'sta_tls_lc_revoked') return [];
+  if (stationDbId.startsWith('sta_tls_member') || stationDbId === 'sta_tls_nonmember') return [];
   return [valid.cert, expired.cert, foreign.cert];
 }
 
@@ -268,6 +290,7 @@ function createSql(): postgres.Sql {
               basic_auth_password_hash: station.profile === 2 ? sp2Hash : null,
               availability: 'available',
               onboarding_status: 'accepted',
+              local_controller_id: station.localControllerId ?? null,
             },
           ];
     }
@@ -434,6 +457,44 @@ describe('security profile 3 binds the certificate to its station (review OO-I1)
     expect(failures.map((f) => f.reason)).toEqual([
       'Client certificate serial not registered for this station',
     ]);
+  });
+});
+
+describe('security profile 3 members of a Local Controller (LC.083, plan 8.2, I10)', () => {
+  it('accepts a member relayed with its controller certificate', async () => {
+    const port = await startTlsServer();
+
+    const result = await connect(port, 'TLS-MEMBER', lcCert);
+
+    expect(result).toEqual({ opened: true, authorized: true });
+    expect(failures).toEqual([]);
+  });
+
+  it('refuses the controller certificate for a station that is no member', async () => {
+    const port = await startTlsServer();
+
+    const result = await connect(port, 'TLS-NONMEMBER', lcCert);
+
+    expect(result.opened).toBe(false);
+    expect(failures.map((f) => f.reason)).toEqual([
+      'Client certificate serial not registered for this station',
+    ]);
+  });
+
+  it('refuses a member whose controller certificate is no longer active', async () => {
+    const port = await startTlsServer();
+
+    const result = await connect(port, 'TLS-MEMBER-REVOKED', lcCert);
+
+    expect(result.opened).toBe(false);
+  });
+
+  it('refuses another station certificate on a member connection', async () => {
+    const port = await startTlsServer();
+
+    const result = await connect(port, 'TLS-MEMBER', otherOwner);
+
+    expect(result.opened).toBe(false);
   });
 });
 

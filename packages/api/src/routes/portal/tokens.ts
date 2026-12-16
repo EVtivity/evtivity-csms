@@ -74,7 +74,7 @@ const createTokenBody = z.object({
     // A MAC address (12 hex digits) or VIN shape is a vehicle id, never a card
     // UID: such a card would take the car's 1.6 Autocharge starts.
     .refine((v) => !isVehicleShapedTokenValue(v), {
-      message: 'A vehicle id is added on the Vehicles page, not as a card',
+      error: 'A vehicle id is added on the Vehicles page, not as a card',
     })
     .describe(
       'RFID card identifier. A value with a MAC address (12 hex digits) or VIN (17 characters) shape answers 400',

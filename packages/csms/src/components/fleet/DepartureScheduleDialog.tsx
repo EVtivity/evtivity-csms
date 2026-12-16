@@ -413,7 +413,6 @@ function ScheduleForm({
         <DateRangeControl
           layout="fields"
           id="schedule-valid"
-          linked={false}
           labels={{ from: t('fleets.departures.validFrom'), to: t('fleets.departures.validTo') }}
           from={validFrom}
           to={validTo}

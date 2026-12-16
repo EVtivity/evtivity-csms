@@ -161,7 +161,8 @@ vi.mock('@evtivity/database', async () => ({
     },
     insert: vi.fn(),
   },
-  // The tagged-template client: only the A21 station lookup reaches it.
+  // The tagged-template client: the A21 station lookup and the controller
+  // membership read of a refused start (no member row here, so no stop).
   client: (): Promise<Row[]> => {
     h.state.trace.push('client:station');
     return Promise.resolve(h.state.stationRows);
@@ -1096,8 +1097,8 @@ function makeCtx(handler: HandlerName, kind: Kind | null): HandlerContext {
     payload: payloadFor(handler, kind),
     logger: makeLogger(),
     eventBus: eventBus,
-    correlator: {} as HandlerContext['correlator'],
-    dispatcher: {} as HandlerContext['dispatcher'],
+    correlator: {} as unknown as HandlerContext['correlator'],
+    dispatcher: {} as unknown as HandlerContext['dispatcher'],
   };
 }
 

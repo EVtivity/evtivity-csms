@@ -63,6 +63,8 @@ export interface SiteFixture {
   load: string;
   /** A rated service transformer of the site (linked to no panel). */
   transformer: string;
+  /** A registered local controller of the site (charging_stations row of kind local_controller). */
+  localController: string;
   /** A battery of the site with api telemetry. */
   energyAsset: string;
   csr: number;
@@ -384,6 +386,7 @@ const DEPOT_PROOF = { kind: 'password', password: 'TestPassword1' } as const;
 
 const st = (f: SiteFixture): string => `/stations/${f.station}`;
 const sit = (f: SiteFixture): string => `/sites/${f.site}`;
+const lcPath = (f: SiteFixture): string => `/local-controllers/${f.localController}`;
 
 /**
  * Variants of `POST /ocpp/commands/{version}/{action}` (one matrix entry for every
@@ -4492,6 +4495,167 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
 
   // stations
   l('/stations', 'stations:read', undefined, { unsited: true }),
+  // Local controllers (plan 2026-12-12-evtivity-local-controller, 8.1 to 8.3).
+  l('/local-controllers', 'stations:read'),
+  s('POST', '/local-controllers', 'stations:write', () => '/local-controllers', 'SITE_NOT_FOUND', {
+    body: (f) => ({
+      stationId: 'MATRIX-LC-NEW',
+      siteId: f.site,
+      dnsName: 'matrix-new.site.example',
+      securityProfile: 2,
+      password: 'matrix-password-0001',
+    }),
+  }),
+  s('GET', '/local-controllers/:id', 'stations:read', lcPath, 'LOCAL_CONTROLLER_NOT_FOUND'),
+  s(
+    'GET',
+    '/local-controllers/:id/neighbors',
+    'stations:read',
+    (f) => `${lcPath(f)}/neighbors`,
+    'LOCAL_CONTROLLER_NOT_FOUND',
+  ),
+  s(
+    'GET',
+    '/local-controllers/:id/eligible-stations',
+    'stations:read',
+    (f) => `${lcPath(f)}/eligible-stations`,
+    'LOCAL_CONTROLLER_NOT_FOUND',
+  ),
+  s('PATCH', '/local-controllers/:id', 'stations:write', lcPath, 'LOCAL_CONTROLLER_NOT_FOUND', {
+    body: () => ({ dnsName: 'renamed.site.example' }),
+  }),
+  s('DELETE', '/local-controllers/:id', 'stations:write', lcPath, 'LOCAL_CONTROLLER_NOT_FOUND'),
+  s(
+    'POST',
+    '/local-controllers/:id/members',
+    'stations:write',
+    (f) => `${lcPath(f)}/members`,
+    'LOCAL_CONTROLLER_NOT_FOUND',
+    {
+      body: (f) => ({ stationId: f.station }),
+      control: {
+        status: 409,
+        code: 'LOCAL_CONTROLLER_MEMBER_INVALID',
+        reason:
+          'the site station is on security profile 1, so it passes the site check and is refused as a member',
+      },
+    },
+  ),
+  s(
+    'POST',
+    '/local-controllers/flagged-stations/:stationId/clear',
+    'stations:write',
+    (f) => `/local-controllers/flagged-stations/${f.station}/clear`,
+    'STATION_NOT_FOUND',
+    { body: () => ({}) },
+  ),
+  s(
+    'POST',
+    '/local-controllers/:id/members/:stationId/remove',
+    'stations:write',
+    (f) => `${lcPath(f)}/members/${f.station}/remove`,
+    'LOCAL_CONTROLLER_NOT_FOUND',
+    {
+      body: () => ({}),
+      control: {
+        status: 404,
+        code: 'STATION_NOT_FOUND',
+        reason:
+          'the site station is no member, so it passes the site check and is not found as a member',
+      },
+    },
+  ),
+  s(
+    'POST',
+    '/local-controllers/:id/member-list/send',
+    'stations:write',
+    (f) => `${lcPath(f)}/member-list/send`,
+    'LOCAL_CONTROLLER_NOT_FOUND',
+  ),
+  s(
+    'PUT',
+    '/local-controllers/:id/delegation',
+    'stations:write',
+    (f) => `${lcPath(f)}/delegation`,
+    'LOCAL_CONTROLLER_NOT_FOUND',
+    {
+      body: () => ({ panelId: null }),
+    },
+  ),
+  s(
+    'POST',
+    '/local-controllers/:id/certificate-requests/:csrId/sign',
+    'stations:write',
+    (f) => `${lcPath(f)}/certificate-requests/1/sign`,
+    'LOCAL_CONTROLLER_NOT_FOUND',
+    {
+      body: () => ({ certificateChain: TEST_CERTIFICATE_PEM }),
+      control: {
+        status: 404,
+        code: 'CSR_NOT_FOUND',
+        reason:
+          'the controller has no pending LCCertificate request, so it passes the site check and finds none',
+      },
+    },
+  ),
+  s(
+    'POST',
+    '/local-controllers/:id/certificate/replace',
+    'stations:write',
+    (f) => `${lcPath(f)}/certificate/replace`,
+    'LOCAL_CONTROLLER_NOT_FOUND',
+    { body: () => ({}) },
+  ),
+  s(
+    'PUT',
+    '/local-controllers/:id/functions',
+    'stations:write',
+    (f) => `${lcPath(f)}/functions`,
+    'LOCAL_CONTROLLER_NOT_FOUND',
+    { body: () => ({ functions: ['AuthorizationCache'] }) },
+  ),
+  s(
+    'POST',
+    '/local-controllers/:id/held-messages/retry',
+    'stations:write',
+    (f) => `${lcPath(f)}/held-messages/retry`,
+    'LOCAL_CONTROLLER_NOT_FOUND',
+    { body: () => ({}) },
+  ),
+  s(
+    'POST',
+    '/local-controllers/:id/firmware-update',
+    'stations:write',
+    (f) => `${lcPath(f)}/firmware-update`,
+    'LOCAL_CONTROLLER_NOT_FOUND',
+    {
+      body: () => ({
+        imageReference: `ghcr.io/evtivity/evtivity-local-controller@sha256:${'a'.repeat(64)}`,
+        signingCertificate: 'not a certificate',
+        signature: 'c2ln',
+      }),
+      control: ctl(
+        400,
+        'VALIDATION_ERROR',
+        'the site check passes before the signing certificate, which does not parse here',
+      ),
+    },
+  ),
+  s(
+    'POST',
+    '/local-controllers/:id/members/install-ca',
+    'stations:write',
+    (f) => `${lcPath(f)}/members/install-ca`,
+    'LOCAL_CONTROLLER_NOT_FOUND',
+    {
+      body: () => ({}),
+      control: ctl(
+        409,
+        'LOCAL_CONTROLLER_CA_NOT_CONFIGURED',
+        'no Local Controller CA is stored in the test database',
+      ),
+    },
+  ),
   s('GET', '/stations/:id', 'stations:read', st, 'STATION_NOT_FOUND', { unsited: true }),
   s(
     'POST',
@@ -5858,6 +6022,40 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
         'PKI_ROOT_REFRESH_FAILED',
         'no PKI provider is configured in the test database',
       ),
+    },
+  ),
+  // The Local Controller CA: company-wide, the key never leaves the CSMS.
+  c(
+    'GET',
+    '/settings/local-controller-ca',
+    'settings.system:read',
+    () => '/settings/local-controller-ca',
+    'SETTING_NOT_FOUND',
+  ),
+  c(
+    'POST',
+    '/settings/local-controller-ca/generate',
+    'settings.system:write',
+    () => '/settings/local-controller-ca/generate',
+    'SETTING_NOT_FOUND',
+    {
+      body: () => ({ dnsSuffix: 'lc.example.com' }),
+      control: ctl(400, 'VALIDATION_ERROR', 'the request carries no fresh proof of the account'),
+    },
+  ),
+  c(
+    'PUT',
+    '/settings/local-controller-ca',
+    'settings.system:write',
+    () => '/settings/local-controller-ca',
+    'SETTING_NOT_FOUND',
+    {
+      body: () => ({
+        certificate: TEST_CERTIFICATE_PEM,
+        privateKey: 'x',
+        dnsSuffix: 'lc.example.com',
+      }),
+      control: ctl(400, 'VALIDATION_ERROR', 'the request carries no fresh proof of the account'),
     },
   ),
   c(

@@ -9,6 +9,7 @@ import {
   clearDriverRfidSelfServiceCache,
   clearSessionsAtOnceCache,
   clearStationUnitsFeatureCache,
+  clearLocalControllerSettingCache,
   clearSecuritySettingsCache,
   clearStationMessageSettingsCache,
   clearSystemSettingsCache,
@@ -35,6 +36,7 @@ interface CacheInvalidateMessage {
     | 'rfid_self_service'
     | 'sessions_at_once'
     | 'station_units'
+    | 'local_controller'
     | 'ai_settings'
     | 'legal_documents'
     | 'driver_active';
@@ -76,6 +78,9 @@ interface CacheInvalidateMessage {
  *
  * `station_units` comes from a save of `stationUnits.enabled`: every pod
  * drops its cached value, so the unit controls follow the switch at once.
+ *
+ * `local_controller` comes from a save of `localController.enabled`: every
+ * pod drops its cached value, so the routes follow the switch at once.
  *
  * `ai_settings` comes from a save of an AI setting: every pod drops its cached
  * AI settings, so a surface turned on or off applies at once.
@@ -128,6 +133,9 @@ export async function startCacheInvalidateListener(
         return;
       case 'station_units':
         clearStationUnitsFeatureCache();
+        return;
+      case 'local_controller':
+        clearLocalControllerSettingCache();
         return;
       case 'ai_settings':
         clearAiSettingsCache();

@@ -48,6 +48,7 @@ import { EmptyState } from '@/components/ui/content-state';
 import { CancelButton } from '@/components/cancel-button';
 import { FieldError } from '@/components/ui/field-error';
 import { FormField } from '@/components/ui/form-field';
+import { useListPage } from '@/hooks/use-list-page';
 
 interface ChargingProfile {
   id: number;
@@ -114,8 +115,7 @@ export function StationChargingProfilesTab({
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const { toast } = useToast();
-  const [page, setPage] = useState(1);
-  const limit = 25;
+  const { page, setPage, pageSize: limit, pageCount } = useListPage();
   const profilesListSort = useListSort(STATION_CHARGING_PROFILE_SORT_KEYS);
   // A new sort starts again at page 1.
   const profilesSort: ListSort<StationChargingProfileSortKey> = {
@@ -146,14 +146,14 @@ export function StationChargingProfilesTab({
   const isOcpp16 = ocppProtocol === 'ocpp1.6';
 
   const { data, isLoading, isError, refetch } = useQuery({
-    queryKey: ['stations', stationId, 'charging-profiles', page, profilesListSort.params],
+    queryKey: ['stations', stationId, 'charging-profiles', page, limit, profilesListSort.params],
     queryFn: () =>
       api.get<{ data: ChargingProfile[]; total: number }>(
         `/v1/stations/${stationId}/charging-profiles?page=${String(page)}&limit=${String(limit)}${profilesSortQuery === '' ? '' : `&${profilesSortQuery}`}`,
       ),
   });
 
-  const totalPages = data != null ? Math.ceil(data.total / limit) : 1;
+  const totalPages = pageCount(data?.total ?? 0);
 
   // The charging profile commands need smartCharging:write.
   const canManageProfiles = useHasPermission('smartCharging:write');

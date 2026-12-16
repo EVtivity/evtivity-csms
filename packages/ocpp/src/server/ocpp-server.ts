@@ -23,6 +23,7 @@ import type { DataPlan, DataPlanValues } from '@evtivity/lib';
 import { getDataPlanValues } from '@evtivity/database';
 import type { OcppProcessConfig } from '@evtivity/database';
 import { refreshSessionDataPlan } from './session-data-plan.js';
+import { LINK_WATCH_INTERVAL_MS, LinkWatch } from './link-watch.js';
 import type { Logger, EventBus, EventPersistence, PubSubClient, Subscription } from '@evtivity/lib';
 import { ConnectionManager } from './connection-manager.js';
 import { createSessionState } from './session-state.js';
@@ -47,6 +48,7 @@ import { validateMiddleware } from './middleware/validate.js';
 import { consumeStationMessage } from './middleware/rate-limit.js';
 import { createDedupMiddleware } from './middleware/dedup.js';
 import { createBootGuardMiddleware } from './middleware/boot-guard.js';
+import { controllerOwnConnectionGuard } from './middleware/controller-own-connection.js';
 import {
   authenticateConnection,
   extractStationId,
@@ -150,6 +152,8 @@ export interface OcppServerOptions {
   // Fixed idle timeout (tests). By default it follows the heartbeat of each
   // station's data plan.
   idleTimeoutMs?: number | undefined;
+  // Link watch ping interval of Local Controller and member connections (tests).
+  linkWatchIntervalMs?: number | undefined;
   // WebSocket permessage-deflate (RFC 7692) on both listeners
   // (OCPP_WS_COMPRESSION). Default on.
   wsCompression?: boolean | undefined;
@@ -220,6 +224,7 @@ export class OcppServer {
   private readonly lifecycle: MessageLifecycle;
   private readonly dispatcher: CommandDispatcher;
   private readonly pingMonitor: PingMonitor;
+  private readonly linkWatch: LinkWatch;
   private readonly sql: postgres.Sql | null;
   private readonly trustedProxies: ReturnType<typeof parseTrustedProxies>;
   private readonly fixedIdleTimeoutMs: number | null;
@@ -265,6 +270,11 @@ export class OcppServer {
     this.pingMonitor = new PingMonitor(this.connectionManager, this.logger, () => {
       void this.passwordVerifier.refreshKnownGood(this.connectionManager.connectedStationDbIds());
     });
+    this.linkWatch = new LinkWatch(
+      this.connectionManager,
+      this.logger,
+      options?.linkWatchIntervalMs ?? LINK_WATCH_INTERVAL_MS,
+    );
     this.sql = options?.sql ?? null;
     this.trustedProxies = parseTrustedProxies(options?.trustedProxyCidrs ?? '');
     this.fixedIdleTimeoutMs = options?.idleTimeoutMs ?? null;
@@ -291,6 +301,7 @@ export class OcppServer {
     // SecurityError for any non-BootNotification CALL, even one whose payload is malformed
     // (OCPP 2.1 B01.FR.10, and the Pending-specific B02.FR.09).
     this.pipeline.use(createBootGuardMiddleware());
+    this.pipeline.use(controllerOwnConnectionGuard);
     this.pipeline.use(validateMiddleware);
     this.pipeline.use(this.router.asMiddleware());
 
@@ -397,6 +408,7 @@ export class OcppServer {
     }
 
     this.pingMonitor.start(this.sql, null, options.instanceId, options.processConfig ?? null);
+    this.linkWatch.start();
 
     if (this.sql != null) {
       await this.refreshPlanValues();
@@ -732,6 +744,10 @@ export class OcppServer {
     // but BootNotification until a BootNotification is Accepted, even when it
     // never sends one (boot-guard.ts).
     if (auth.awaitingApproval === true) session.bootStatus = 'Pending';
+    if (auth.localController === true) session.localController = true;
+    if (auth.localController === true || auth.localControllerMember === true) {
+      session.linkWatch = true;
+    }
     if (auth.stationDbId != null) {
       session.stationDbId = auth.stationDbId;
     }
@@ -751,6 +767,10 @@ export class OcppServer {
         ocppProtocol: ws.protocol || null,
         remoteAddress: remoteIp,
         endpointUrl: stationEndpointUrl(req, isTlsConnection(req, this.trustedProxies)),
+        // LC.083: a member opened with its Local Controller's certificate.
+        ...(auth.viaLocalControllerId != null
+          ? { viaLocalControllerId: auth.viaLocalControllerId }
+          : {}),
       },
     });
 
@@ -1133,6 +1153,7 @@ export class OcppServer {
       clearInterval(this.planValuesRefreshTimer);
       this.planValuesRefreshTimer = null;
     }
+    this.linkWatch.stop();
     await this.pingMonitor.stop();
     // The counts of the aggregated failed-connection rows.
     await flushConnectionFailureLogs();

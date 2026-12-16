@@ -11,7 +11,7 @@ import { EntityNavButtons } from '@/components/entity-nav-buttons';
 import { LoadingLogo } from '@/components/loading-logo';
 import { Card, CardContent } from '@/components/ui/card';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { SimRefreshRangeDialog } from '@/components/sim/SimRefreshCard';
+import { SimRefreshRangeDialog } from '@/components/sim/SimRefreshControls';
 import { useSimRefresh } from '@/components/sim/use-sim-refresh';
 import { SimAttachmentsTab } from '@/components/sims/SimAttachmentsTab';
 import { SimDetailsTab } from '@/components/sims/SimDetailsTab';

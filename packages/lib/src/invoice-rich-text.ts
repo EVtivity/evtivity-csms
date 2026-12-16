@@ -41,7 +41,7 @@ export const richTextSchema = z
   .array(richTextBlockSchema)
   .max(100)
   .refine((blocks) => richTextLength(blocks) <= INVOICE_RICH_TEXT_MAX_CHARS, {
-    message: `At most ${String(INVOICE_RICH_TEXT_MAX_CHARS)} characters`,
+    error: `At most ${String(INVOICE_RICH_TEXT_MAX_CHARS)} characters`,
   });
 
 export type RichTextRun = z.infer<typeof richTextRunSchema>;

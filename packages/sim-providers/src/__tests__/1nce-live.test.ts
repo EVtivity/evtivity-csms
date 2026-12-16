@@ -191,6 +191,29 @@ describe.skipIf(!live)('1NCE live API (opt-in, read-only)', { timeout: 120_000 }
     report(
       `sessions ${String(sessions.items.length)} (covered from ${sessions.coveredFrom ?? 'range start'}), alerts ${alerts.items.map((a) => a.kind).join(',') || 'none'}`,
     );
+    // Every session a real SIM shows carries its detail fields (live
+    // 2026-12-15: the network name, LTE and the E-UTRAN cell), and the cell
+    // is never the placeholder 0.
+    for (const session of sessions.items) {
+      expect(Date.parse(session.endedAt)).toBeGreaterThanOrEqual(Date.parse(session.startedAt));
+      expect(session.bytes).not.toBeNull();
+      expect(session.networkName).not.toBeNull();
+      expect(session.radioAccessTechnology).not.toBeNull();
+      if (session.cellId != null) expect(session.cellId).toMatch(/^[1-9]\d*$/);
+    }
+    if (sessions.items.length > 0) {
+      // The status names the end of the newest closed session and an APN (live 2026-12-15).
+      expect(status.lastSessionAt).not.toBeNull();
+      expect(status.apn).not.toBeNull();
+      if (status.inSession === true) expect(status.openSessionBeganAt).not.toBeNull();
+      report(
+        `status last session ${status.lastSessionAt == null ? 'absent' : 'present'}, open session ${status.openSessionBeganAt == null ? 'none' : 'present'}`,
+      );
+      const first = sessions.items[0];
+      report(
+        `newest session: ${first?.radioAccessTechnology ?? 'none'}, cell ${first?.cellId == null ? 'absent' : 'present'}, apn ${first?.apn == null ? 'absent' : 'present'}`,
+      );
+    }
   });
 
   it('reports the event shape a real SIM shows (types, window, detail fields, page size)', async (ctx) => {

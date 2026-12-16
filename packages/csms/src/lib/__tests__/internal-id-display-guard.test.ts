@@ -30,6 +30,8 @@ const ALLOWED = new Set([
   'components/reports/NeviComplianceTab.tsx:station.stationId',
   'pages/MaintenanceEventStations.tsx:r.stationOcppId',
   'components/charts/SecurityEventsCard.tsx:row.stationId',
+  'components/local-controllers/LocalControllerMembersTab.tsx:member.stationId',
+  'components/local-controllers/LocalControllersTable.tsx:lc.stationId',
   'components/reservation/ReservationDetailsTab.tsx:reservation.stationOcppId',
   // The NEVI report EVSE id (the published EVSE identifier).
   'components/reports/NeviComplianceTab.tsx:record.evseId',

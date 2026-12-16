@@ -15,6 +15,7 @@ import {
   FLEET_DEPARTURE_EVENTS,
   OPERATOR_AI_EVENTS,
   OPERATOR_EVENT_TYPES,
+  OPERATOR_LOCAL_CONTROLLER_EVENTS,
   OPERATOR_PAYMENT_TERMINAL_EVENTS,
   OPERATOR_SESSION_EVENTS,
   TEMPLATE_VARIABLES,
@@ -139,6 +140,27 @@ describe('payment terminal events', () => {
       expect(eventNames['paymentTerminal.Offline'], lang).toBeTruthy();
       expect(eventNames['security.PaymentTerminalSettingsChanged'], lang).toBeTruthy();
       expect(notifications['paymentTerminalAlertEvents'], lang).toBeTruthy();
+    }
+  });
+});
+
+describe('local controller events', () => {
+  it('lists localController.Offline as an operator event with its variables', () => {
+    expect(OPERATOR_LOCAL_CONTROLLER_EVENTS).toContain('localController.Offline');
+    expect(OPERATOR_EVENT_TYPES).toContain('localController.Offline');
+    const names = (TEMPLATE_VARIABLES['localController.Offline'] ?? []).map((v) => v.name);
+    expect(names).toEqual(
+      expect.arrayContaining(['stationId', 'siteName', 'dnsName', 'memberCount', 'offlineSince']),
+    );
+  });
+
+  it('names the event and the via-controller status in every locale', () => {
+    for (const [lang, locale] of Object.entries(LOCALES)) {
+      const notifications = locale.notifications as Record<string, unknown>;
+      const eventNames = notifications['eventNames'] as Record<string, string>;
+      expect(eventNames['localController.Offline'], lang).toBeTruthy();
+      const status = locale.status as Record<string, string>;
+      expect(status['offlineViaLocalController'], lang).toBeTruthy();
     }
   });
 });

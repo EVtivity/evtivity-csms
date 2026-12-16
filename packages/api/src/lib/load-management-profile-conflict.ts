@@ -35,6 +35,7 @@ import {
   unitBoxDefaultMessage,
   usePriorityChargingMessage,
 } from './charging-profile-id.js';
+import { controllerZoneMessage, isControllerZoneMemberIdentity } from './controller-zone-member.js';
 
 /** The commands the load management rule of the other profile writers covers (safety spec I7). */
 type LoadManagedProfileAction =
@@ -73,7 +74,9 @@ function remoteStartProfileMessage(): string {
  * charging profile; any TxProfile, since a load managed station takes one per
  * session, load management's own (K01.FR.06). Reads the database only for a
  * command that could. `maxExternalId`: the station's MaxExternalConstraintsId
- * when the caller read it already.
+ * when the caller read it already. A member of a Local Controller's zone is
+ * refused every SetChargingProfile, ClearChargingProfile, UsePriorityCharging
+ * and remote start with a profile: the controller sets its limits (I4).
  */
 export async function loadManagementProfileConflict(
   stationIdentity: string,
@@ -84,10 +87,13 @@ export async function loadManagementProfileConflict(
   if (action === 'RequestStartTransaction' || action === 'RemoteStartTransaction') {
     // Its TxProfile reaches the transaction before load management can record it.
     if (payload['chargingProfile'] == null) return null;
+    if (await isControllerZoneMemberIdentity(stationIdentity)) return controllerZoneMessage();
     return (await isLoadManagedStationIdentity(stationIdentity))
       ? remoteStartProfileMessage()
       : null;
   }
+  // A member of a controller zone takes no limit-setting message from the CSMS (I4, D15).
+  if (await isControllerZoneMemberIdentity(stationIdentity)) return controllerZoneMessage();
   if (action === 'UsePriorityCharging') {
     return (await isLoadManagedStationIdentity(stationIdentity))
       ? usePriorityChargingMessage()

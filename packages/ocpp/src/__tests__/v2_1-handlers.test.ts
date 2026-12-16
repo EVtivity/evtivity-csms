@@ -145,8 +145,8 @@ function makeCtx(
       drain: vi.fn(),
       track: vi.fn(),
     },
-    correlator: {} as HandlerContext['correlator'],
-    dispatcher: {} as HandlerContext['dispatcher'],
+    correlator: {} as unknown as HandlerContext['correlator'],
+    dispatcher: {} as unknown as HandlerContext['dispatcher'],
   };
   return { ctx, publishMock };
 }
@@ -543,6 +543,27 @@ describe('NotifyEvent handler', () => {
         }) as unknown,
       }),
     );
+  });
+
+  it("keeps a Local Controller's AvailabilityState off its row (security review OO-L1)", async () => {
+    const { ctx, publishMock } = makeCtx('NotifyEvent', {
+      generatedAt: '2024-01-01T00:00:00Z',
+      seqNo: 0,
+      eventData: [
+        {
+          eventId: 1,
+          timestamp: '2024-01-01T00:00:05Z',
+          trigger: 'Delta',
+          actualValue: 'Faulted',
+          component: { name: 'Connector', evse: { id: 1, connectorId: 1 } },
+          variable: { name: 'AvailabilityState' },
+        },
+      ],
+    });
+    ctx.session.localController = true;
+    await handleNotifyEvent(ctx);
+    const types = publishMock.mock.calls.map((c) => (c[0] as { eventType: string }).eventType);
+    expect(types).toEqual(['ocpp.NotifyEvent']);
   });
 
   it('applies a ChargingStation AvailabilityState as the station status (EVSE 0)', async () => {

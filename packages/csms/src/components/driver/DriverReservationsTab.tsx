@@ -1,7 +1,6 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { useState } from 'react';
 import { EntityLink } from '@/components/entity-link';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -21,6 +20,7 @@ import { formatDateTime } from '@/lib/timezone';
 import { formatCents } from '@/lib/formatting';
 import { useListSort, type ListSort } from '@/hooks/use-list-sort';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
+import { useListPage } from '@/hooks/use-list-page';
 
 /** The sort keys of `GET /v1/drivers/:id/reservations` (`driverReservationListSort` in the API). */
 export const DRIVER_RESERVATION_SORT_KEYS = [
@@ -70,8 +70,7 @@ interface Props {
 
 export function DriverReservationsTab({ driverId, timezone }: Props): React.JSX.Element {
   const { t } = useTranslation();
-  const [page, setPage] = useState(1);
-  const limit = 25;
+  const { page, setPage, pageSize: limit, pageCount } = useListPage();
   const listSort = useListSort(DRIVER_RESERVATION_SORT_KEYS);
   // A new sort starts again at page 1.
   const sort: ListSort<DriverReservationSortKey> = {
@@ -88,7 +87,7 @@ export function DriverReservationsTab({ driverId, timezone }: Props): React.JSX.
   });
 
   const { data, isLoading, isError, refetch } = useQuery({
-    queryKey: ['drivers', driverId, 'reservations', page, listSort.params],
+    queryKey: ['drivers', driverId, 'reservations', page, limit, listSort.params],
     queryFn: () =>
       api.get<{ data: DriverReservation[]; total: number }>(
         `/v1/drivers/${driverId}/reservations?${query.toString()}`,
@@ -96,23 +95,15 @@ export function DriverReservationsTab({ driverId, timezone }: Props): React.JSX.
     enabled: driverId !== '',
   });
 
-  const totalPages = data != null ? Math.max(1, Math.ceil(data.total / limit)) : 1;
+  const totalPages = pageCount(data?.total ?? 0);
   const reservations = data?.data ?? [];
 
   function formatCancelReason(r: DriverReservation): string {
     if (r.cancelledBy == null) return 'n/a';
     // i18next type config requires literal keys; build dynamic keys here.
-    const actor: string = t(
-      // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion
-      `reservations.cancelledByActor.${r.cancelledBy}` as never,
-    );
+    const actor: string = t(`reservations.cancelledByActor.${r.cancelledBy}` as never);
     const reason: string =
-      r.cancelReason != null
-        ? t(
-            // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion
-            `reservations.cancelReason.${r.cancelReason}` as never,
-          )
-        : '';
+      r.cancelReason != null ? t(`reservations.cancelReason.${r.cancelReason}` as never) : '';
     const note = r.cancelNote != null && r.cancelNote.trim() !== '' ? ` (${r.cancelNote})` : '';
     return reason !== '' ? `${actor} - ${reason}${note}` : `${actor}${note}`;
   }

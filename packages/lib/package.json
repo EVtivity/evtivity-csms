@@ -14,11 +14,23 @@
     "./permissions": {
       "import": "./src/permissions.ts"
     },
+    "./local-controller": {
+      "import": "./src/local-controller.ts"
+    },
+    "./local-controller-functions": {
+      "import": "./src/local-controller-functions.ts"
+    },
+    "./local-controller-update": {
+      "import": "./src/local-controller-update.ts"
+    },
     "./fleet-usage-limits": {
       "import": "./src/fleet-usage-limits.ts"
     },
     "./sessions-at-once": {
       "import": "./src/sessions-at-once.ts"
+    },
+    "./list-page-size": {
+      "import": "./src/list-page-size.ts"
     },
     "./fleet-card": {
       "import": "./src/fleet-card.ts"
@@ -370,7 +382,7 @@
     "@evtivity/load-rules": "*",
     "@sentry/node": "^10.57.0",
     "@xmldom/xmldom": "^0.9.12",
-    "bullmq": "^6.3.14",
+    "bullmq": "^6.7.10",
     "handlebars": "^4.7.10",
     "html-to-text": "^10.0.1",
     "htmlparser2": "^10.1.0",

@@ -47,6 +47,7 @@ const harnesses: Harness[] = [
       new StripePaymentProvider({
         client: fakeClient() as unknown as Stripe,
         publishableKey: 'pk_test_1',
+        liveMode: false,
         webhookSecret: 'whsec_test',
         connectWebhookSecret: null,
       }),

@@ -18,6 +18,7 @@ import { Pagination } from '@/components/ui/pagination';
 import { JsonDetailBlock, JsonPreviewToggle } from '@/components/ExpandableJson';
 import { api } from '@/lib/api';
 import { formatDateTime } from '@/lib/timezone';
+import { useListPage } from '@/hooks/use-list-page';
 
 interface NotifyEvent {
   id: number;
@@ -38,19 +39,18 @@ interface Props {
  */
 export function StationEventsTab({ stationId, timezone }: Props): React.JSX.Element {
   const { t } = useTranslation();
-  const [page, setPage] = useState(1);
+  const { page, setPage, pageSize: limit, pageCount } = useListPage();
   const [expandedId, setExpandedId] = useState<number | null>(null);
-  const limit = 25;
 
   const { data, isLoading, isError, refetch } = useQuery({
-    queryKey: ['stations', stationId, 'events', page],
+    queryKey: ['stations', stationId, 'events', page, limit],
     queryFn: () =>
       api.get<{ data: NotifyEvent[]; total: number }>(
         `/v1/stations/${stationId}/events?page=${String(page)}&limit=${String(limit)}`,
       ),
   });
 
-  const totalPages = data != null ? Math.ceil(data.total / limit) : 1;
+  const totalPages = pageCount(data?.total ?? 0);
 
   return (
     <TabPanel

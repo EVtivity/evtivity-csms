@@ -71,7 +71,7 @@ const ALLOWED_READS: Record<string, { fields: string[]; reason: string }> = {
     fields: ['allocatedKw', 'reserved', 'allocatedBaseKw', 'limitKw', 'limitA'],
     reason: 'change detection: a hash of what was sent, never a count',
   },
-  'packages/services/src/load-management-site-allocation.ts#withHeldEvseLimits': {
+  'packages/load-rules/src/load-management-allocate.ts#withHeldEvseLimits': {
     fields: ['limitKw', 'limitA'],
     reason: 'the EVSE limit last sent, compared with the draw; it only lowers that demand',
   },

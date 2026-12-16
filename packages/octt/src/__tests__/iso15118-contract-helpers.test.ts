@@ -33,7 +33,7 @@ function ctxWith(
   return {
     calls,
     ctx: {
-      client: {} as TestContext['client'],
+      client: {} as unknown as TestContext['client'],
       version: 'ocpp2.1',
       stationId: 'OCTT-1',
       tokens: {} as TestContext['tokens'],

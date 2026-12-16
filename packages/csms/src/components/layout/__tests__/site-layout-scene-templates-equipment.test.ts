@@ -45,7 +45,7 @@ const postSigns: StationSigns = {
 function boxes(g: THREE.Object3D): THREE.Mesh<THREE.BoxGeometry>[] {
   return g.children.filter(
     (c): c is THREE.Mesh<THREE.BoxGeometry> =>
-      (c as THREE.Mesh).geometry instanceof THREE.BoxGeometry,
+      (c as unknown as THREE.Mesh).geometry instanceof THREE.BoxGeometry,
   );
 }
 
@@ -54,7 +54,7 @@ describe('EV signs', () => {
     const { t, evSignTexture } = scene();
     const g = t.evSigns(postSigns);
     const planes = g.children.filter(
-      (c) => (c as THREE.Mesh).geometry instanceof THREE.PlaneGeometry,
+      (c) => (c as unknown as THREE.Mesh).geometry instanceof THREE.PlaneGeometry,
     );
     expect(planes).toHaveLength(2);
     const [top, tow] = planes;
@@ -79,7 +79,7 @@ describe('EV signs', () => {
     const { t } = scene();
     const g = t.evSigns({ ...postSigns, onWall: true, towAwayBottomM: null, postTopM: null });
     const planes = g.children.filter(
-      (c) => (c as THREE.Mesh).geometry instanceof THREE.PlaneGeometry,
+      (c) => (c as unknown as THREE.Mesh).geometry instanceof THREE.PlaneGeometry,
     );
     expect(planes).toHaveLength(1);
     expect(planes[0]?.position.z).toBeCloseTo(0.0065);
@@ -91,7 +91,7 @@ describe('EV signs', () => {
     const g = t.evSigns({ ...postSigns, arrows: 'both', towAwayDxM: 0.4 });
     expect(evSignTexture).toHaveBeenCalledWith('chargingOnly', 'both');
     const planes = g.children.filter(
-      (c) => (c as THREE.Mesh).geometry instanceof THREE.PlaneGeometry,
+      (c) => (c as unknown as THREE.Mesh).geometry instanceof THREE.PlaneGeometry,
     );
     expect(planes[1]?.position.x).toBeCloseTo(0.4);
   });
@@ -112,15 +112,15 @@ describe('cone', () => {
     const g = t.cone();
     expect(g.position.toArray()).toEqual([0.15, 0, 2.2]);
     const cone = g.children.find(
-      (c) => (c as THREE.Mesh).geometry instanceof THREE.ConeGeometry,
+      (c) => (c as unknown as THREE.Mesh).geometry instanceof THREE.ConeGeometry,
     ) as THREE.Mesh<THREE.ConeGeometry> | undefined;
     expect(cone?.geometry.parameters.height).toBeCloseTo(0.62);
     expect(cone?.position.y).toBeCloseTo(0.04 + 0.31);
     const bands = g.children.filter(
       (c) =>
-        (c as THREE.Mesh).geometry instanceof THREE.CylinderGeometry &&
-        !((c as THREE.Mesh).geometry instanceof THREE.ConeGeometry),
-    ) as THREE.Mesh<THREE.CylinderGeometry>[];
+        (c as unknown as THREE.Mesh).geometry instanceof THREE.CylinderGeometry &&
+        !((c as unknown as THREE.Mesh).geometry instanceof THREE.ConeGeometry),
+    ) as unknown as THREE.Mesh<THREE.CylinderGeometry>[];
     expect(bands).toHaveLength(2);
     // Each band sits just outside the cone surface at its height.
     for (const band of bands) {
@@ -149,8 +149,8 @@ describe('power equipment and card readers', () => {
     for (const g of [t.powerCabinet(), t.panelboard(), t.wallPanelboard()]) {
       const label = g.children.find(
         (c) =>
-          Array.isArray((c as THREE.Mesh).material) &&
-          ((c as THREE.Mesh).material as THREE.MeshStandardMaterial[])[4]?.map != null,
+          Array.isArray((c as unknown as THREE.Mesh).material) &&
+          ((c as unknown as THREE.Mesh).material as THREE.MeshStandardMaterial[])[4]?.map != null,
       );
       expect(label).toBeDefined();
     }
@@ -174,7 +174,7 @@ describe('power equipment and card readers', () => {
     const materialsOf = (g: THREE.Object3D): THREE.MeshStandardMaterial[] => {
       const out = new Set<THREE.MeshStandardMaterial>();
       g.traverse((o) => {
-        const m = (o as THREE.Mesh).material;
+        const m = (o as unknown as THREE.Mesh).material;
         if (m instanceof THREE.MeshStandardMaterial) out.add(m);
       });
       return [...out];

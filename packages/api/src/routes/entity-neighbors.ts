@@ -166,6 +166,18 @@ const TARGETS: NeighborTarget[] = [
     baseWhere: isOperatorStation(),
   },
   {
+    path: '/local-controllers/:id/neighbors',
+    tag: 'Stations',
+    operationId: 'getLocalControllerNeighbors',
+    permission: 'stations:read',
+    notFoundCode: 'LOCAL_CONTROLLER_NOT_FOUND',
+    idColumn: chargingStations.id,
+    createdAtColumn: chargingStations.createdAt,
+    scopeWhere: (siteIds) => inArray(chargingStations.siteId, siteIds),
+    // Only local controllers, as their list.
+    baseWhere: eq(chargingStations.kind, 'local_controller'),
+  },
+  {
     path: '/sessions/:id/neighbors',
     tag: 'Sessions',
     operationId: 'getSessionNeighbors',

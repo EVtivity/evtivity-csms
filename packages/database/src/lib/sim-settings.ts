@@ -1,7 +1,7 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { like } from 'drizzle-orm';
+import { inArray, like } from 'drizzle-orm';
 import {
   createLogger,
   decryptSettingOrNull,
@@ -144,8 +144,39 @@ export async function getSimGeneralSettings(): Promise<SimGeneralSettings> {
   }
 }
 
+let cachedSwitchOn: { value: boolean; at: number } | undefined;
+
+/**
+ * Whether a SIM provider switch is on (`sim.hologram.enabled` or
+ * `sim.1nce.enabled`), without the provider secrets, for a process that never
+ * calls a provider (OCPP: the BootNotification attach). Read once a minute per
+ * process. A failed read keeps the last value, else off: with the switches
+ * read as off a boot only closes a stale attachment and creates no SIM.
+ */
+export async function isSimProviderSwitchOn(): Promise<boolean> {
+  const now = Date.now();
+  if (cachedSwitchOn != null && now - cachedSwitchOn.at < SIM_SETTINGS_CACHE_TTL_MS) {
+    return cachedSwitchOn.value;
+  }
+  try {
+    const rows = await db
+      .select({ key: settings.key, value: settings.value })
+      .from(settings)
+      .where(
+        inArray(settings.key, [SIM_SETTING_KEYS.hologramEnabled, SIM_SETTING_KEYS.oneNceEnabled]),
+      );
+    const value = rows.some((row) => row.value === true);
+    cachedSwitchOn = { value, at: now };
+    return value;
+  } catch (err: unknown) {
+    logger.warn({ err }, 'SIM provider switches read failed, using the cached value or off');
+    return cachedSwitchOn?.value ?? false;
+  }
+}
+
 /** Call after a SIM settings write so the next read sees it. */
 export function clearSimSettingsCache(): void {
   cached = undefined;
   cachedGeneral = undefined;
+  cachedSwitchOn = undefined;
 }

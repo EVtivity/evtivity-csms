@@ -1,7 +1,9 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { hasPermission } from '@evtivity/lib/permissions';
 import { API_BASE_URL } from './config';
+import { actionLogPermissions } from './action-log-permissions';
 import { loginPathFor } from './return-to';
 
 const BASE_URL = API_BASE_URL;
@@ -209,6 +211,9 @@ function sanitizeBody(body: unknown): Record<string, unknown> | undefined {
 }
 
 function logAction(method: string, path: string, body?: unknown): void {
+  // POST /v1/access-logs needs logs:write: without it the post is only a 403
+  // (security review AUTH-3). The API access log still records every call.
+  if (!hasPermission([...actionLogPermissions()], 'logs:write')) return;
   const action = deriveAction(method, path);
   if (action == null) return;
   const metadata: Record<string, unknown> = { path };

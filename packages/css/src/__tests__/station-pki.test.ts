@@ -49,6 +49,8 @@ function caExtensions(
   return [
     new x509.BasicConstraintsExtension(opts.ca ?? true, opts.pathLength, true),
     new x509.KeyUsagesExtension(
+      // Key usage flags combine with bitwise OR into a number the extension takes.
+      // eslint-disable-next-line @typescript-eslint/no-unsafe-enum-assignment
       opts.keyCertSign === false
         ? x509.KeyUsageFlags.digitalSignature
         : x509.KeyUsageFlags.keyCertSign | x509.KeyUsageFlags.cRLSign,

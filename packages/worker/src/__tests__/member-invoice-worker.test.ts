@@ -91,16 +91,16 @@ describe('createMemberInvoiceWorker', () => {
     createMemberInvoiceWorker({});
     expect(capturedQueue).toBe('member-invoices');
     mockRun.mockResolvedValue({ status: 'nothing_to_bill' });
-    await capturedProcessor?.({ name: 'member-invoice', data } as Job);
+    await capturedProcessor?.({ name: 'member-invoice', data } as unknown as Job);
     expect(mockRun).toHaveBeenCalledWith(data, { templatesDirs: ['/templates'] }, mockLog);
   });
 
   it('logs a failed run and rethrows so BullMQ retries', async () => {
     createMemberInvoiceWorker({});
     mockRun.mockRejectedValue(new Error('db down'));
-    await expect(capturedProcessor?.({ name: 'member-invoice', data } as Job)).rejects.toThrow(
-      'db down',
-    );
+    await expect(
+      capturedProcessor?.({ name: 'member-invoice', data } as unknown as Job),
+    ).rejects.toThrow('db down');
     expect(logJobFailed).toHaveBeenCalledWith(1, expect.any(Number), 'db down');
   });
 

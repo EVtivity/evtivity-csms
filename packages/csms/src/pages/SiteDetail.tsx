@@ -57,6 +57,7 @@ import { SiteElectricityRatesNotice } from '@/components/ElectricityCostNotices'
 import { LoadingLogo } from '@/components/loading-logo';
 import { FieldError, SaveError } from '@/components/ui/field-error';
 import { SettingToggleRow } from '@/components/ui/setting-toggle-row';
+import { useListPage } from '@/hooks/use-list-page';
 
 interface Site {
   id: string;
@@ -120,8 +121,13 @@ export function SiteDetail(): React.JSX.Element {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const [stationsPage, setStationsPage] = useState(1);
-  const [sessionsPage, setSessionsPage] = useState(1);
+  const {
+    page: stationsPage,
+    setPage: setStationsPage,
+    pageSize: stationsLimit,
+    pageCount,
+  } = useListPage();
+  const { page: sessionsPage, setPage: setSessionsPage, pageSize: sessionsLimit } = useListPage();
   const [sessionsStatus, setSessionsStatus] = useState('');
   const [sessionsStationId, setSessionsStationId] = useState('');
   // The Load Management tab keeps its own tab in `sub`; another site tab drops it.
@@ -166,7 +172,6 @@ export function SiteDetail(): React.JSX.Element {
   });
   const underMaintenance = maintenanceStatus?.current != null;
 
-  const stationsLimit = 10;
   const stationsListSort = useListSort(STATION_SORT_KEYS);
   // A new sort starts again at page 1.
   const stationsSort: ListSort<StationSortKey> = {
@@ -183,7 +188,7 @@ export function SiteDetail(): React.JSX.Element {
     isError: stationsError,
     refetch: refetchStations,
   } = useQuery({
-    queryKey: ['sites', id, 'stations', stationsPage, stationsListSort.params],
+    queryKey: ['sites', id, 'stations', stationsPage, stationsLimit, stationsListSort.params],
     queryFn: () =>
       api.get<{ data: Station[]; total: number }>(
         `/v1/sites/${id ?? ''}/stations?page=${String(stationsPage)}&limit=${String(stationsLimit)}${stationsSortQuery === '' ? '' : `&${stationsSortQuery}`}`,
@@ -193,9 +198,8 @@ export function SiteDetail(): React.JSX.Element {
     enabled: id != null && shownTab === 'stations',
   });
   const stations = stationsResponse?.data;
-  const stationsTotalPages = Math.max(1, Math.ceil((stationsResponse?.total ?? 0) / stationsLimit));
+  const stationsTotalPages = pageCount(stationsResponse?.total ?? 0);
 
-  const sessionsLimit = 10;
   const sessionsListSort = useListSort<SessionSortKey>(SESSION_SORT_KEYS);
   // A new sort starts again at page 1.
   const sessionsSort: ListSort<SessionSortKey> = {
@@ -223,6 +227,7 @@ export function SiteDetail(): React.JSX.Element {
       id,
       'sessions',
       sessionsPage,
+      sessionsLimit,
       sessionsStatus,
       sessionsStationId,
       sessionsListSort.params,
@@ -234,7 +239,7 @@ export function SiteDetail(): React.JSX.Element {
     enabled: id != null && shownTab === 'sessions',
   });
   const sessionsData = sessionsResponse?.data;
-  const sessionsTotalPages = Math.max(1, Math.ceil((sessionsResponse?.total ?? 0) / sessionsLimit));
+  const sessionsTotalPages = pageCount(sessionsResponse?.total ?? 0);
 
   const { data: mapsSettings } = useGoogleMapsSettings();
   const googleMapsApiKey = mapsSettings?.apiKey ?? '';

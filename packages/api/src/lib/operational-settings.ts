@@ -2,6 +2,12 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { assertTemplateAllowed } from '@evtivity/lib';
+import {
+  LIST_PAGE_SIZE_DEVICES,
+  LIST_PAGE_SIZE_MAX,
+  LIST_PAGE_SIZE_MIN,
+  LIST_PAGE_SIZE_SETTING_KEYS,
+} from '@evtivity/lib/list-page-size';
 
 // Settings the CSMS edits through the generic settings routes that the readers
 // accept in one form only: a value of another form reads as the default.
@@ -23,6 +29,14 @@ const WHOLE_NUMBER_KEYS: ReadonlyMap<string, { min: number; max: number }> = new
 >([
   [OFFLINE_COMMAND_TTL_HOURS_KEY, OFFLINE_COMMAND_TTL_HOURS_RANGE],
   [DEFAULT_MAX_POWER_W_KEY, DEFAULT_MAX_POWER_W_RANGE],
+  // Rows per page of the CSMS and portal lists, one key per device class.
+  ...LIST_PAGE_SIZE_DEVICES.map(
+    (device) =>
+      [
+        LIST_PAGE_SIZE_SETTING_KEYS[device],
+        { min: LIST_PAGE_SIZE_MIN, max: LIST_PAGE_SIZE_MAX },
+      ] as const,
+  ),
 ]);
 
 export function isOperationalSettingKey(key: string): boolean {

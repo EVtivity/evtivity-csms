@@ -233,12 +233,15 @@ async function issue(
   const notAfter = new Date(Date.now() + 365 * DAY_MS);
   const extensions: x509.Extension[] = [
     new x509.BasicConstraintsExtension(opts.ca, undefined, true),
-    new x509.KeyUsagesExtension(
-      opts.ca
-        ? x509.KeyUsageFlags.keyCertSign | x509.KeyUsageFlags.cRLSign
-        : x509.KeyUsageFlags.digitalSignature | x509.KeyUsageFlags.keyAgreement,
-      true,
-    ),
+    opts.ca
+      ? new x509.KeyUsagesExtension(
+          x509.KeyUsageFlags.keyCertSign | x509.KeyUsageFlags.cRLSign,
+          true,
+        )
+      : new x509.KeyUsagesExtension(
+          x509.KeyUsageFlags.digitalSignature | x509.KeyUsageFlags.keyAgreement,
+          true,
+        ),
     await x509.SubjectKeyIdentifierExtension.create(keys.publicKey),
   ];
   if (issuer != null) {

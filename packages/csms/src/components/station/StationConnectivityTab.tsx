@@ -13,13 +13,13 @@ import { DetachButton } from '@/components/detach-button';
 import { ResetButton } from '@/components/reset-button';
 import { VerifyButton } from '@/components/verify-button';
 import { Button, buttonVariants } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { useToast } from '@/components/ui/toast';
 import { TabPanel } from '@/components/ui/tab-panel';
 import { DisabledWithReason } from '@/components/ui/disabled-with-reason';
-import { SimProviderStatusCard } from '@/components/sim/SimProviderStatusCard';
-import { SimRefreshCard, SimRefreshRangeDialog } from '@/components/sim/SimRefreshCard';
+import { SimConnectivityCard } from '@/components/sim/SimConnectivityCard';
+import { SimProviderStatus } from '@/components/sim/SimProviderStatus';
+import { SimRefreshRangeDialog } from '@/components/sim/SimRefreshControls';
 import { SimTimelineCard } from '@/components/sim/SimTimelineCard';
 import {
   providerName,
@@ -30,12 +30,13 @@ import {
   type StationSimAttachment,
   type StationSimStatus,
 } from '@/components/sim/sim-connectivity';
-import { useSimRefresh } from '@/components/sim/use-sim-refresh';
+import { useSimRefresh, type SimRefreshController } from '@/components/sim/use-sim-refresh';
 import { api, getApiErrorCode } from '@/lib/api';
 import { useHasAllSiteAccess, useHasPermission } from '@/lib/auth';
 import { useRoleCeilingAllows } from '@/lib/permission-ceiling';
 import { getErrorMessage } from '@/lib/error-message';
 import { SimStationCard } from './SimStationCard';
+import { SimChangedNotice, StationSimHistory } from './StationSimHistory';
 
 interface StationConnectivityTabProps {
   stationId: string;
@@ -93,24 +94,21 @@ function ConnectivityContent({
 
   return (
     <div className="space-y-6">
-      {canRefresh && (
-        <SimRefreshCard
-          controller={controller}
-          title={t('stations.sim.tab')}
-          hint={
-            stationSignalEnabled
-              ? t('stations.sim.refreshHint')
-              : t('stations.sim.refreshHintProviderOnly')
-          }
-        />
-      )}
+      <SimChangedNotice history={sim.simHistory ?? []} iccid={iccid} timezone={timezone} />
 
       <SimCard
         stationId={stationId}
         iccid={iccid}
         timezone={timezone}
         sim={sim}
-        lookingUp={controller.refresh.isPending}
+        controller={controller}
+        refreshHint={
+          canRefresh
+            ? stationSignalEnabled
+              ? t('stations.sim.refreshHint')
+              : t('stations.sim.refreshHintProviderOnly')
+            : null
+        }
         onLookUpAgain={
           canRefresh
             ? () => {
@@ -119,6 +117,8 @@ function ConnectivityContent({
             : undefined
         }
       />
+
+      <StationSimHistory history={sim.simHistory ?? []} timezone={timezone} />
 
       {sim.station != null && (
         <SimStationCard stationId={stationId} timezone={timezone} station={sim.station} />
@@ -153,19 +153,26 @@ function attachmentSourceText(attachment: StationSimAttachment, t: TFunction): s
     : t(`stations.sim.confirmSource.${attachment.source}`, { name });
 }
 
+/**
+ * The one Connectivity card: the Refresh controls, the fetched time and the
+ * result on top, the provider status with its actions or the empty state below.
+ */
 function SimCard({
   stationId,
   iccid,
   timezone,
   sim,
-  lookingUp,
+  controller,
+  refreshHint,
   onLookUpAgain,
 }: {
   stationId: string;
   iccid: string | null;
   timezone: string;
   sim: StationSimStatus;
-  lookingUp: boolean;
+  controller: SimRefreshController;
+  /** What a Refresh reads; null for a viewer whose role may not refresh (no controls). */
+  refreshHint: string | null;
   /** Looks the SIM up again; left out for a viewer whose role may not refresh. */
   onLookUpAgain?: (() => void) | undefined;
 }): React.JSX.Element {
@@ -179,6 +186,23 @@ function SimCard({
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [resetOpen, setResetOpen] = useState(false);
   const [detachOpen, setDetachOpen] = useState(false);
+  const lookingUp = controller.refresh.isPending;
+  const card = (content: {
+    children: React.ReactNode;
+    actions?: React.ReactNode;
+    statusFetchedAt?: string | null;
+  }): React.JSX.Element => (
+    <SimConnectivityCard
+      title={t('stations.sim.tab')}
+      controller={controller}
+      refresh={refreshHint == null ? null : { hint: refreshHint }}
+      statusFetchedAt={content.statusFetchedAt}
+      timezone={timezone}
+      actions={content.actions}
+    >
+      {content.children}
+    </SimConnectivityCard>
+  );
 
   const reloadOnStale = (err: unknown): void => {
     const code = getApiErrorCode(err);
@@ -240,15 +264,9 @@ function SimCard({
           {t('stations.sim.findSim')}
         </Link>
       ) : null;
-    return (
-      <Card>
-        <CardHeader>
-          <CardTitle>{t('stations.sim.fromProviderTitle')}</CardTitle>
-        </CardHeader>
-        <CardContent
-          className="space-y-3 text-center"
-          data-testid={`sim-empty-${sim.reason ?? ''}`}
-        >
+    return card({
+      children: (
+        <div className="space-y-3 text-center" data-testid={`sim-empty-${sim.reason ?? ''}`}>
           {sim.reason === 'no_iccid' && (
             <>
               <p className="text-sm text-muted-foreground">{t('stations.sim.emptyNoIccid')}</p>
@@ -297,9 +315,9 @@ function SimCard({
               {findSim}
             </>
           )}
-        </CardContent>
-      </Card>
-    );
+        </div>
+      ),
+    });
   }
 
   const provider = providerName(sim.provider);
@@ -321,119 +339,122 @@ function SimCard({
     />
   );
 
-  return (
-    <SimProviderStatusCard
-      provider={sim.provider}
-      capabilities={sim.capabilities}
-      status={sim.status}
-      statusFetchedAt={sim.statusFetchedAt}
-      network={sim.network}
-      recentAlerts={sim.recentAlerts}
-      showRecentAlerts={confirmed}
-      timezone={timezone}
-      actions={
-        <>
-          {attachment != null && !confirmed && canWrite && allSites && (
-            <VerifyButton
-              access="stations:write"
-              label={t('stations.sim.confirmSim')}
-              onClick={() => {
-                setConfirmOpen(true);
-              }}
-            />
-          )}
-          {canReset &&
-            (confirmed ? (
-              resetButton(false)
-            ) : (
-              <DisabledWithReason
-                reason={t('stations.sim.resetNeedsConfirm')}
-                testId="sim-reset-disabled"
-              >
-                {resetButton(true)}
-              </DisabledWithReason>
-            ))}
-          {canWrite && attachment != null && (
-            <DetachButton
-              access="stations:write"
-              label={t('stations.sim.detachSim')}
-              onClick={() => {
-                setDetachOpen(true);
-              }}
-            />
-          )}
-        </>
-      }
-      notice={
-        <>
-          {!confirmed && (
-            <Alert variant="warning">
-              <AlertTriangle className="h-4 w-4" />
-              <AlertDescription>
-                {t('stations.sim.unconfirmedNotice', { provider })}
-              </AlertDescription>
-            </Alert>
-          )}
-          {viewSimId != null && (
-            <p>
-              <EntityLink
-                fallback={null}
-                to={`/sims/${encodeURIComponent(viewSimId)}`}
-                className="text-sm text-link hover:underline"
-              >
-                {t('stations.sim.viewSim')}
-              </EntityLink>
+  return card({
+    statusFetchedAt: sim.statusFetchedAt,
+    actions: (
+      <>
+        {attachment != null && !confirmed && canWrite && allSites && (
+          <VerifyButton
+            access="stations:write"
+            label={t('stations.sim.confirmSim')}
+            onClick={() => {
+              setConfirmOpen(true);
+            }}
+          />
+        )}
+        {canReset &&
+          (confirmed ? (
+            resetButton(false)
+          ) : (
+            <DisabledWithReason
+              reason={t('stations.sim.resetNeedsConfirm')}
+              testId="sim-reset-disabled"
+            >
+              {resetButton(true)}
+            </DisabledWithReason>
+          ))}
+        {canWrite && attachment != null && (
+          <DetachButton
+            access="stations:write"
+            label={t('stations.sim.detachSim')}
+            onClick={() => {
+              setDetachOpen(true);
+            }}
+          />
+        )}
+      </>
+    ),
+    children: (
+      <>
+        <SimProviderStatus
+          provider={sim.provider}
+          capabilities={sim.capabilities}
+          status={sim.status}
+          network={sim.network}
+          recentAlerts={sim.recentAlerts}
+          showRecentAlerts={confirmed}
+          timezone={timezone}
+          notice={
+            <>
+              {!confirmed && (
+                <Alert variant="warning">
+                  <AlertTriangle className="h-4 w-4" />
+                  <AlertDescription>
+                    {t('stations.sim.unconfirmedNotice', { provider })}
+                  </AlertDescription>
+                </Alert>
+              )}
+              {viewSimId != null && (
+                <p>
+                  <EntityLink
+                    fallback={null}
+                    to={`/sims/${encodeURIComponent(viewSimId)}`}
+                    className="text-sm text-link hover:underline"
+                  >
+                    {t('stations.sim.viewSim')}
+                  </EntityLink>
+                </p>
+              )}
+            </>
+          }
+        />
+        <ConfirmDialog
+          open={confirmOpen}
+          onOpenChange={setConfirmOpen}
+          variant="default"
+          title={t('stations.sim.confirmSim')}
+          description={t('stations.sim.confirmDescription', {
+            iccid: iccid ?? na,
+            provider,
+          })}
+          confirmLabel={t('stations.sim.confirmSim')}
+          isPending={confirm.isPending}
+          onConfirm={() => {
+            if (attachment != null) confirm.mutate(attachment.id);
+            return false;
+          }}
+        >
+          {attachment != null && (
+            <p className="text-sm text-muted-foreground" data-testid="sim-confirm-source">
+              {attachmentSourceText(attachment, t)}
             </p>
           )}
-        </>
-      }
-    >
-      <ConfirmDialog
-        open={confirmOpen}
-        onOpenChange={setConfirmOpen}
-        variant="default"
-        title={t('stations.sim.confirmSim')}
-        description={t('stations.sim.confirmDescription', {
-          iccid: iccid ?? na,
-          provider,
-        })}
-        confirmLabel={t('stations.sim.confirmSim')}
-        isPending={confirm.isPending}
-        onConfirm={() => {
-          if (attachment != null) confirm.mutate(attachment.id);
-          return false;
-        }}
-      >
-        {attachment != null && (
-          <p className="text-sm text-muted-foreground" data-testid="sim-confirm-source">
-            {attachmentSourceText(attachment, t)}
-          </p>
-        )}
-      </ConfirmDialog>
-      <ConfirmDialog
-        open={resetOpen}
-        onOpenChange={setResetOpen}
-        title={t('stations.sim.resetNetwork')}
-        description={t('stations.sim.resetDescription')}
-        confirmLabel={t('stations.sim.resetNetwork')}
-        isPending={reset.isPending}
-        onConfirm={() => {
-          reset.mutate();
-          return false;
-        }}
-      />
-      <ConfirmDialog
-        open={detachOpen}
-        onOpenChange={setDetachOpen}
-        title={t('stations.sim.detachSim')}
-        description={t('stations.sim.detachSimDescription')}
-        confirmLabel={t('stations.sim.detachSim')}
-        isPending={detach.isPending}
-        onConfirm={() => {
-          detach.mutate();
-          return false;
-        }}
-      />
-    </SimProviderStatusCard>
-  );
+        </ConfirmDialog>
+        <ConfirmDialog
+          open={resetOpen}
+          onOpenChange={setResetOpen}
+          title={t('stations.sim.resetNetwork')}
+          description={t('stations.sim.resetDescription')}
+          confirmLabel={t('stations.sim.resetNetwork')}
+          isPending={reset.isPending}
+          onConfirm={() => {
+            reset.mutate();
+            return false;
+          }}
+        />
+        <ConfirmDialog
+          open={detachOpen}
+          onOpenChange={setDetachOpen}
+          title={t('stations.sim.detachSim')}
+          description={t('stations.sim.detachSimDescription')}
+          confirmLabel={t('stations.sim.detachSim')}
+          isPending={detach.isPending}
+          onConfirm={() => {
+            detach.mutate();
+            return false;
+          }}
+        />
+      </>
+    ),
+  });
 }

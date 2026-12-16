@@ -165,10 +165,10 @@ export interface FleetVehicleOption {
 
 export const fleetDepartureKeys = {
   all: (fleetId: string) => ['fleet-departures', fleetId] as const,
-  schedules: (fleetId: string, page: number) =>
-    ['fleet-departures', fleetId, 'schedules', page] as const,
-  departures: (fleetId: string, page: number) =>
-    ['fleet-departures', fleetId, 'departures', page] as const,
+  schedules: (fleetId: string, page: number, pageSize: number) =>
+    ['fleet-departures', fleetId, 'schedules', page, pageSize] as const,
+  departures: (fleetId: string, page: number, pageSize: number) =>
+    ['fleet-departures', fleetId, 'departures', page, pageSize] as const,
 };
 
 export const siteChargingPlanKey = (siteId: string) => ['site-charging-plan', siteId] as const;

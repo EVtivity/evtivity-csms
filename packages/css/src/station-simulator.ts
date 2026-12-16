@@ -72,6 +72,22 @@ import {
   verifySignature,
 } from './lib/station-pki.js';
 import type { X509Certificate } from 'node:crypto';
+import { readMemberControllerUrl } from './member-controller-url.js';
+import {
+  DEFAULT_TRANSACTION_MESSAGE_ATTEMPTS,
+  DEFAULT_TRANSACTION_MESSAGE_RETRY_INTERVAL_S,
+  TransactionMessageRetry,
+  retrySetting,
+} from './transaction-message-retry.js';
+
+// Bookkeeping fields of a stored charging profile, never reported.
+const STORED_PROFILE_FIELDS = new Set([
+  '_evseId',
+  '_chargingLimitSource',
+  '_setAt',
+  '_invalidated',
+  '_transactionId',
+]);
 
 /**
  * A variable monitor (OCPP 2.1 N04 SetVariableMonitoring, VariableMonitoringType)
@@ -523,6 +539,21 @@ export class StationSimulator {
 
   /** True while replayOfflineQueue drains the queue (one drain at a time). */
   private replayingOfflineQueue = false;
+  // The station URL of the Local Controller this station is a member of, when it may go there.
+  private memberControllerUrl: string | null = null;
+
+  // Resends of transaction messages the CSMS did not answer while the socket stays up.
+  private readonly transactionRetry = new TransactionMessageRetry({
+    isConnected: () => this.client.isConnected,
+    settings: () => this.transactionRetrySettings(),
+    onRetry: (action, attempt, waitMs, err) => {
+      logger.warn(
+        { err, stationId: this.config.stationId, action, attempt, waitMs },
+        'Transaction message not accepted, resending',
+      );
+    },
+  });
+
   private offlineMessageQueue: Array<{
     id: string;
     action: string;
@@ -3894,7 +3925,9 @@ export class StationSimulator {
 
     let response: Record<string, unknown>;
     try {
-      response = await this.client.sendCall('TransactionEvent', payload);
+      response = await this.transactionRetry.send('TransactionEvent', () =>
+        this.client.sendCall('TransactionEvent', payload),
+      );
     } catch (err) {
       // Connection lost while the message was in flight: keep it for delivery
       // after reconnect (E11.FR.01). Every message still queued when the
@@ -4580,7 +4613,9 @@ export class StationSimulator {
       timestamp: new Date().toISOString(),
     };
     if (reservationId != null) payload['reservationId'] = reservationId;
-    return this.client.sendCall('StartTransaction', payload);
+    return this.transactionRetry.send('StartTransaction', () =>
+      this.client.sendCall('StartTransaction', payload),
+    );
   }
 
   async sendStopTransaction(
@@ -4596,7 +4631,9 @@ export class StationSimulator {
       reason,
     };
     if (idTag != null) payload['idTag'] = idTag;
-    return this.client.sendCall('StopTransaction', payload);
+    return this.transactionRetry.send('StopTransaction', () =>
+      this.client.sendCall('StopTransaction', payload),
+    );
   }
 
   async sendDiagnosticsStatusNotification(status: string): Promise<Record<string, unknown>> {
@@ -5985,19 +6022,10 @@ export class StationSimulator {
             const evse = (p['_evseId'] as number | undefined) ?? 0;
             const source = (p['_chargingLimitSource'] as string | undefined) ?? cpSource;
             const key = `${String(evse)}|${source}`;
-            const {
-              _evseId: _unused,
-              _chargingLimitSource: _unused2,
-              _setAt: _unused3,
-              _invalidated: _unused4,
-              _transactionId: _unused5,
-              ...rest
-            } = p;
-            void _unused;
-            void _unused2;
-            void _unused3;
-            void _unused4;
-            void _unused5;
+            // The stored bookkeeping fields are never reported.
+            const rest = Object.fromEntries(
+              Object.entries(p).filter(([k]) => !STORED_PROFILE_FIELDS.has(k)),
+            );
             groups.set(key, [...(groups.get(key) ?? []), rest]);
           }
           const reports = Array.from(groups.entries());
@@ -8072,7 +8100,11 @@ export class StationSimulator {
     await new Promise((resolve) => setTimeout(resolve, 500));
     if (this.destroyed) return;
 
-    // A pending password or security profile change applies on a real reconnect.
+    // A pending password, security profile or endpoint change applies on a real reconnect.
+    this.memberControllerUrl = await readMemberControllerUrl(this.sql, this.config.stationId);
+    // destroyed may change during the await (stop() while the read runs).
+    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+    if (this.destroyed) return;
     const candidates = this.rebootConnections();
     if (candidates != null) {
       this.rebootCandidates = candidates;
@@ -8209,10 +8241,14 @@ export class StationSimulator {
         },
       ];
     });
-    // Only the OCPP server (and the test servers the conformance runner allows
-    // in code): a network profile naming another origin would get the station
-    // password or certificate.
-    const serverUrls = [...simulatorServerUrls(), ...(this.config.extraAllowedServerUrls ?? [])];
+    // Only the OCPP server, the Local Controller this station is a member of (Connect Through
+    // Local Controller) and the test servers the conformance runner allows in code: a network
+    // profile naming another origin would get the station password or certificate.
+    const serverUrls = [
+      ...simulatorServerUrls(),
+      this.memberControllerUrl,
+      ...(this.config.extraAllowedServerUrls ?? []),
+    ];
     const allowed = candidates.filter((candidate) =>
       isAllowedSimulatorTarget(candidate.serverUrl, serverUrls),
     );
@@ -9841,7 +9877,7 @@ export class StationSimulator {
       return;
     }
     try {
-      await this.client.sendCall(action, payload);
+      await this.transactionRetry.send(action, () => this.client.sendCall(action, payload));
     } catch (err) {
       // isConnected is a getter that changed during the await.
       // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
@@ -10390,6 +10426,26 @@ export class StationSimulator {
   // ---------------------------------------------------------------------------
   // Config helpers
   // ---------------------------------------------------------------------------
+
+  /** E13 (2.x) and 1.6 section 4.10 retry settings from the device model. */
+  private transactionRetrySettings(): { attempts: number; intervalSeconds: number } {
+    const [attemptsKey, intervalKey] = this.is16
+      ? ['TransactionMessageAttempts', 'TransactionMessageRetryInterval']
+      : [
+          'OCPPCommCtrlr.MessageAttempts#TransactionEvent',
+          'OCPPCommCtrlr.MessageAttemptInterval#TransactionEvent',
+        ];
+    return {
+      attempts: retrySetting(
+        this.getConfigValue(attemptsKey),
+        DEFAULT_TRANSACTION_MESSAGE_ATTEMPTS,
+      ),
+      intervalSeconds: retrySetting(
+        this.getConfigValue(intervalKey),
+        DEFAULT_TRANSACTION_MESSAGE_RETRY_INTERVAL_S,
+      ),
+    };
+  }
 
   private getConfigValue(key: string): string | undefined {
     return this.configVariables.get(key)?.value;

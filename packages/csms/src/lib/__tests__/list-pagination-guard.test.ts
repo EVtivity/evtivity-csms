@@ -42,7 +42,11 @@ const FORBIDDEN: Array<{ name: string; pattern: RegExp }> = [
   { name: 'IntersectionObserver', pattern: /\bIntersectionObserver\b/ },
   { name: 'load more', pattern: /\bload[-_ ]?more\b/i },
   // Prev and Next buttons built by hand beside the shared Pagination.
-  { name: 'hand prev/next paging', pattern: /\bsetPage\(\s*\(?\w+\)?\s*=>\s*\w+\s*[-+]\s*1\s*\)/ },
+  // Any page setter (`setPage`, `setHistoryPage`), as an updater or with the page itself.
+  {
+    name: 'hand prev/next paging',
+    pattern: /\bset\w*Page\(\s*(?:\(?\w+\)?\s*=>\s*)?\w+\s*[-+]\s*1\s*\)/,
+  },
 ];
 
 function findings(sources: Record<string, string>): string[] {
@@ -61,6 +65,8 @@ describe('list paging', () => {
     const rule = FORBIDDEN.find((entry) => entry.name === 'hand prev/next paging');
     expect(rule?.pattern.test('onClick={() => { setPage((p) => p - 1); }}')).toBe(true);
     expect(rule?.pattern.test('setPage(p => p + 1)')).toBe(true);
+    expect(rule?.pattern.test('setHistoryPage(historyPage - 1)')).toBe(true);
+    expect(rule?.pattern.test('setSessionsPage((current) => current + 1)')).toBe(true);
     expect(rule?.pattern.test('<Pagination onPageChange={setPage} />')).toBe(false);
   });
 

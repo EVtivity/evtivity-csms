@@ -86,9 +86,6 @@ interface InsightList {
   total: number;
 }
 
-/** Rows per page of the insights list. */
-export const INSIGHTS_PAGE_SIZE = 20;
-
 /** Re-asks for a pending translation in case the SSE event is missed. */
 const PENDING_TEXT_REFETCH_MS = 15_000;
 const INSIGHT_STALE_TIME_MS = 30_000;
@@ -150,6 +147,7 @@ export function useInsights(
 export function useInsightPage(
   filter: Omit<InsightFilter, 'limit'>,
   page: number,
+  pageSize: number,
 ): {
   insights: AiInsightView[];
   total: number;
@@ -160,10 +158,10 @@ export function useInsightPage(
   const canRead = useHasPermission('aiInsights:read');
   const language = useInsightLanguage();
   const { data, isLoading, isError, refetch } = useQuery({
-    queryKey: [...AI_INSIGHTS_KEY, 'page', filter, page, language],
+    queryKey: [...AI_INSIGHTS_KEY, 'page', filter, page, pageSize, language],
     queryFn: () =>
       api.get<InsightList>(
-        `${listPath({ ...filter, limit: INSIGHTS_PAGE_SIZE }, language)}&page=${String(page)}`,
+        `${listPath({ ...filter, limit: pageSize }, language)}&page=${String(page)}`,
       ),
     enabled: canRead,
     staleTime: INSIGHT_STALE_TIME_MS,
@@ -351,13 +349,11 @@ export interface InsightWrongVote {
   votedAt: string;
 }
 
-/** Rows per page of the Marked Wrong card. */
-export const WRONG_VOTES_PAGE_SIZE = 10;
-
 /** The wrong votes on an insight with their notes, newest first, one page. */
 export function useInsightWrongVotes(
   insightId: string,
   page: number,
+  pageSize: number,
   enabled = true,
 ): {
   votes: InsightWrongVote[];
@@ -368,10 +364,10 @@ export function useInsightWrongVotes(
 } {
   const canRead = useHasPermission('aiInsights:read');
   const { data, isLoading, isError, refetch } = useQuery({
-    queryKey: [...AI_INSIGHTS_KEY, 'wrong-votes', insightId, page],
+    queryKey: [...AI_INSIGHTS_KEY, 'wrong-votes', insightId, page, pageSize],
     queryFn: () =>
       api.get<{ data: InsightWrongVote[]; total: number }>(
-        `/v1/ai/insights/${encodeURIComponent(insightId)}/feedback?page=${String(page)}&limit=${String(WRONG_VOTES_PAGE_SIZE)}`,
+        `/v1/ai/insights/${encodeURIComponent(insightId)}/feedback?page=${String(page)}&limit=${String(pageSize)}`,
       ),
     enabled: canRead && enabled,
     staleTime: INSIGHT_STALE_TIME_MS,

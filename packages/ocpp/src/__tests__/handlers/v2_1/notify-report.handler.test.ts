@@ -38,7 +38,7 @@ function makeCtx(payload: Record<string, unknown>): {
     payload,
     logger,
     eventBus: { publish: publishMock, subscribe: vi.fn(), drain: vi.fn(), track: vi.fn() },
-    correlator: {} as HandlerContext['correlator'],
+    correlator: {} as unknown as HandlerContext['correlator'],
     dispatcher: { sendCommand: sendCommandMock } as unknown as HandlerContext['dispatcher'],
   };
   return { ctx, publishMock, sendCommandMock };

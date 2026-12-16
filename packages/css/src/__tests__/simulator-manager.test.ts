@@ -91,11 +91,17 @@ function makeSql(state: {
   rows: Row[];
   evses: EvseRow[];
   identity?: Record<string, Partial<Row>>;
+  /** Station id to the Local Controller it is a member of (lc_url, dns_name). */
+  members?: Record<string, { lc_url: string; dns_name: string }>;
 }): postgres.Sql {
   return ((strings: TemplateStringsArray, ...values: unknown[]) => {
     const q = strings.join(' ');
     // The station filter fragment of a one-station read (empty for the full sync).
     if (!q.includes('SELECT')) return { stationFilter: values[0] as string | undefined };
+    if (q.includes('JOIN local_controllers')) {
+      const member = state.members?.[values[0] as string];
+      return Promise.resolve(member != null ? [member] : []);
+    }
     const only = (values[0] as { stationFilter?: string } | undefined)?.stationFilter;
     if (q.includes('FROM css_evses')) {
       const pks = new Set(
@@ -593,6 +599,34 @@ describe('SimulatorManager station sync', () => {
     expect(
       mocks.logWarn.mock.calls.filter(([, msg]) => String(msg).includes('not the OCPP server')),
     ).toHaveLength(1);
+  });
+
+  it('starts a member whose stored target is its Local Controller, and no other controller', async () => {
+    const SimulatorManager = await loadManagerClass();
+    mocks.isTlsReachable.mockResolvedValue(true);
+    const lcUrl = 'wss://lc01.site.example.com:8443/ocpp';
+    const sql = makeSql({
+      rows: [
+        { id: 'pk1', station_id: 'CS-MEMBER', target_url: lcUrl },
+        { id: 'pk2', station_id: 'CS-FORMER', target_url: lcUrl },
+        { id: 'pk3', station_id: 'CS-SPOOF', target_url: 'wss://lc01.other.example.com:8443/ocpp' },
+      ],
+      evses: [],
+      members: {
+        'CS-MEMBER': { lc_url: lcUrl, dns_name: 'lc01.site.example.com' },
+        'CS-SPOOF': { lc_url: lcUrl, dns_name: 'lc01.site.example.com' },
+      },
+    });
+    const factory = vi.fn(
+      (config: StationConfig) => makeSim(config) as unknown as StationSimulator,
+    );
+    const manager = new SimulatorManager(sql, undefined, factory);
+
+    await sync(manager);
+
+    // CS-FORMER left the controller; CS-SPOOF's target is another controller.
+    expect(factory.mock.calls.map(([config]) => config.stationId)).toEqual(['CS-MEMBER']);
+    expect(factory.mock.calls[0]?.[0].targetUrl).toBe(lcUrl);
   });
 
   it('boots a new station with defaults for missing identity fields and its evses', async () => {

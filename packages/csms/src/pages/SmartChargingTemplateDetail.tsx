@@ -55,6 +55,7 @@ import { DescriptionItem, DescriptionList } from '@/components/ui/description-li
 import { SectionHeading } from '@/components/ui/section-heading';
 import { FieldError, SaveError } from '@/components/ui/field-error';
 import { FormField } from '@/components/ui/form-field';
+import { useListPage } from '@/hooks/use-list-page';
 
 /** The sort keys of `GET /v1/smart-charging/templates/:id/pushes` (the API list sort definition in `lib/sorts/`). */
 const SMART_CHARGING_PUSH_SORT_KEYS = ['createdAt', 'operation', 'status'] as const;
@@ -197,7 +198,12 @@ export function SmartChargingTemplateDetail(): React.JSX.Element {
   const [duplicateOpen, setDuplicateOpen] = useState(false);
   const [pushOpen, setPushOpen] = useState(false);
   const [clearOpen, setClearOpen] = useState(false);
-  const [pushesPage, setPushesPage] = useState(1);
+  const {
+    page: pushesPage,
+    setPage: setPushesPage,
+    pageSize: pushesLimit,
+    pageCount: pushesPageCount,
+  } = useListPage();
   const listSort = useListSort(SMART_CHARGING_PUSH_SORT_KEYS);
   // A new sort starts again at page 1.
   const pushesSort = {
@@ -208,7 +214,6 @@ export function SmartChargingTemplateDetail(): React.JSX.Element {
     },
   };
   const sortQuery = new URLSearchParams(listSort.params).toString();
-  const pushesLimit = 10;
 
   const { data: template, isLoading } = useQuery({
     queryKey: ['smart-charging-templates', id],
@@ -222,7 +227,7 @@ export function SmartChargingTemplateDetail(): React.JSX.Element {
   });
 
   const { data: pushes } = useQuery({
-    queryKey: ['smart-charging-templates', id, 'pushes', pushesPage, listSort.params],
+    queryKey: ['smart-charging-templates', id, 'pushes', pushesPage, pushesLimit, listSort.params],
     queryFn: () =>
       api.get<{ data: PushRecord[]; total: number }>(
         `/v1/smart-charging/templates/${id ?? ''}/pushes?page=${String(pushesPage)}&limit=${String(pushesLimit)}${sortQuery ? `&${sortQuery}` : ''}`,
@@ -992,7 +997,7 @@ export function SmartChargingTemplateDetail(): React.JSX.Element {
               </div>
               <Pagination
                 page={pushesPage}
-                totalPages={Math.ceil((pushes?.total ?? 0) / pushesLimit)}
+                totalPages={pushesPageCount(pushes?.total ?? 0)}
                 onPageChange={setPushesPage}
               />
             </>

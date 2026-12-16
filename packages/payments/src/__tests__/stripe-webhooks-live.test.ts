@@ -61,6 +61,7 @@ function provider(
   return new StripePaymentProvider({
     client,
     publishableKey: 'pk_test_unused',
+    liveMode: false,
     webhookSecret,
     connectWebhookSecret,
   });

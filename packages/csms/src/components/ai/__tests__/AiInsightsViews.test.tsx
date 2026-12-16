@@ -445,7 +445,7 @@ describe('insights list and detail pages', () => {
     );
     const row = await screen.findByTestId('ai-insight-list-row');
     expect(apiMock.get).toHaveBeenCalledWith(
-      '/v1/ai/insights?status=open&category=connectivity&siteId=site1&limit=20&language=en&page=1',
+      '/v1/ai/insights?status=open&category=connectivity&siteId=site1&limit=10&language=en&page=1',
     );
     expect(within(row).getByText('CS-1616')).toBeTruthy();
     expect(within(row).getByText('aiInsights.status.open')).toBeTruthy();
@@ -454,7 +454,7 @@ describe('insights list and detail pages', () => {
     });
     await waitFor(() => {
       expect(apiMock.get).toHaveBeenLastCalledWith(
-        '/v1/ai/insights?status=open&kind=station_faulted&category=connectivity&siteId=site1&limit=20&language=en&page=1',
+        '/v1/ai/insights?status=open&kind=station_faulted&category=connectivity&siteId=site1&limit=10&language=en&page=1',
       );
     });
     fireEvent.click((await screen.findAllByTestId('ai-insight-list-row'))[0] as HTMLElement);
@@ -516,7 +516,7 @@ describe('insights list and detail pages', () => {
     expect(screen.getByText('CS-1616').closest('a')?.getAttribute('href')).toBe('/stations/st1');
     expect(screen.getByText('se1').closest('a')?.getAttribute('href')).toBe('/sessions/se1');
     await waitFor(() => {
-      expect(apiMock.get).toHaveBeenCalledWith('/v1/audit/ai_insight/ins1?page=1&limit=20');
+      expect(apiMock.get).toHaveBeenCalledWith('/v1/audit/ai_insight/ins1?page=1&limit=10');
     });
   });
 });
@@ -746,12 +746,12 @@ describe('insight record links (lists)', () => {
     wrap(<RecordInsightsTab filter={{ stationId: 'st1' }} />);
     await screen.findByTestId('record-insight-row-ins1');
     expect(apiMock.get).toHaveBeenCalledWith(
-      '/v1/ai/insights?stationId=st1&limit=20&language=en&page=1',
+      '/v1/ai/insights?stationId=st1&limit=10&language=en&page=1',
     );
     fireEvent.click(screen.getByText('common.next'));
     await waitFor(() => {
       expect(apiMock.get).toHaveBeenCalledWith(
-        '/v1/ai/insights?stationId=st1&limit=20&language=en&page=2',
+        '/v1/ai/insights?stationId=st1&limit=10&language=en&page=2',
       );
     });
   });
@@ -768,14 +768,14 @@ describe('insight feedback views', () => {
     );
     await screen.findByTestId('ai-insight-list-row');
     expect(apiMock.get).toHaveBeenCalledWith(
-      '/v1/ai/insights?feedback=wrong&limit=20&language=en&page=1',
+      '/v1/ai/insights?feedback=wrong&limit=10&language=en&page=1',
     );
     const select = screen.getByLabelText<HTMLSelectElement>('aiInsights.list.feedback');
     expect(select.value).toBe('wrong');
     fireEvent.change(select, { target: { value: 'helpful' } });
     await waitFor(() => {
       expect(apiMock.get).toHaveBeenLastCalledWith(
-        '/v1/ai/insights?feedback=helpful&limit=20&language=en&page=1',
+        '/v1/ai/insights?feedback=helpful&limit=10&language=en&page=1',
       );
     });
   });

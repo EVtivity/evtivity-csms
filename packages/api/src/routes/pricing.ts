@@ -308,7 +308,7 @@ const stationParams = z.object({
 // The API accepts "." as the only decimal separator; locale formats are
 // handled by the frontend.
 const nonNegativePrice = z.string().regex(/^(\d+(\.\d*)?|\.\d+)$/, {
-  message: 'Price must be a non-negative decimal number using "." as decimal separator',
+  error: 'Price must be a non-negative decimal number using "." as decimal separator',
 });
 
 // Tax rate is a decimal fraction (0.0825 = 8.25%), NOT a percent. A value > 1
@@ -317,7 +317,7 @@ const nonNegativePrice = z.string().regex(/^(\d+(\.\d*)?|\.\d+)$/, {
 // 825% tax. Cap at 1.0 (100%) which is already higher than any real tax
 // jurisdiction and well below the "obvious data-entry error" threshold.
 const taxRate = z.string().regex(/^(0*\.\d+|0+(\.\d*)?|0*1(\.0*)?)$/, {
-  message: 'Tax rate must be a decimal between 0 and 1 (e.g. 0.0825 for 8.25%)',
+  error: 'Tax rate must be a decimal between 0 and 1 (e.g. 0.0825 for 8.25%)',
 });
 
 const createGroupBody = z.object({
@@ -332,7 +332,7 @@ const maxCurrentA = z
   .min(6)
   .max(500)
   .refine((v) => hasAtMostDecimals(v, 1), {
-    message: 'Maximum current takes at most 1 decimal',
+    error: 'Maximum current takes at most 1 decimal',
   });
 
 const MAX_CURRENT_DESCRIPTION =

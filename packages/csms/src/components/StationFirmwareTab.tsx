@@ -1,7 +1,6 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Badge } from '@/components/ui/badge';
@@ -13,6 +12,7 @@ import { useListSort, type ListSort } from '@/hooks/use-list-sort';
 import { api } from '@/lib/api';
 import { formatDateTime } from '@/lib/timezone';
 import { Tooltip } from '@/components/ui/tooltip';
+import { useListPage } from '@/hooks/use-list-page';
 
 interface FirmwareUpdate {
   id: number;
@@ -57,8 +57,7 @@ export type StationFirmwareSortKey = (typeof STATION_FIRMWARE_SORT_KEYS)[number]
 
 export function StationFirmwareTab({ stationId, timezone }: Props): React.JSX.Element {
   const { t } = useTranslation();
-  const [page, setPage] = useState(1);
-  const limit = 25;
+  const { page, setPage, pageSize: limit, pageCount } = useListPage();
   const firmwareListSort = useListSort(STATION_FIRMWARE_SORT_KEYS);
   // A new sort starts again at page 1.
   const firmwareSort: ListSort<StationFirmwareSortKey> = {
@@ -71,14 +70,14 @@ export function StationFirmwareTab({ stationId, timezone }: Props): React.JSX.El
   const firmwareSortQuery = new URLSearchParams(firmwareListSort.params).toString();
 
   const { data, isLoading, isError, refetch } = useQuery({
-    queryKey: ['stations', stationId, 'firmware-history', page, firmwareListSort.params],
+    queryKey: ['stations', stationId, 'firmware-history', page, limit, firmwareListSort.params],
     queryFn: () =>
       api.get<{ data: FirmwareUpdate[]; total: number }>(
         `/v1/stations/${stationId}/firmware-history?page=${String(page)}&limit=${String(limit)}${firmwareSortQuery === '' ? '' : `&${firmwareSortQuery}`}`,
       ),
   });
 
-  const totalPages = data != null ? Math.ceil(data.total / limit) : 1;
+  const totalPages = pageCount(data?.total ?? 0);
 
   return (
     <TabPanel

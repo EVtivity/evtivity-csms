@@ -54,7 +54,7 @@ const ADYEN_DOC: WebhookRouteDoc = {
   providerId: 'adyen',
   summary: 'Handle Adyen webhook events',
   description:
-    'Receives Adyen standard webhooks (JSON). Checks the Basic auth credentials (adyen.webhookUsername, adyen.webhookPasswordEnc; 401 when missing or wrong), the HMAC signature of every notification item (adyen.hmacKeyEnc, or adyen.hmacKeyPreviousEnc during a key rotation), the merchant account and the live flag, records each event once (a replay is acknowledged and skipped) and answers the text [accepted].',
+    'Receives Adyen standard webhooks (JSON). Checks the Basic auth credentials (adyen.webhookUsername, adyen.webhookPasswordEnc; 401 WEBHOOK_SIGNATURE_MISSING when missing, 401 WEBHOOK_AUTH_INVALID when wrong), the HMAC signature of every notification item (adyen.hmacKeyEnc, or adyen.hmacKeyPreviousEnc during a key rotation), the merchant account and the live flag, records each event once (a replay is acknowledged and skipped) and answers the text [accepted].',
   operationId: 'handleAdyenWebhook',
   ack: adyenAck,
 };
@@ -92,7 +92,7 @@ function registerPaymentWebhookRoute(app: FastifyInstance, doc: WebhookRouteDoc)
           ]),
           401: errorWith('Webhook credentials missing or wrong', [
             ERROR_CODES.WEBHOOK_SIGNATURE_MISSING,
-            ERROR_CODES.WEBHOOK_SIGNATURE_INVALID,
+            ERROR_CODES.WEBHOOK_AUTH_INVALID,
           ]),
           500: errorWith('Internal server error', [
             ERROR_CODES.INTERNAL_ERROR,
@@ -136,9 +136,14 @@ function registerPaymentWebhookRoute(app: FastifyInstance, doc: WebhookRouteDoc)
               error: 'Missing webhook signature or credentials',
               code: 'WEBHOOK_SIGNATURE_MISSING',
             });
+          } else if (err.kind === 'auth') {
+            // Adyen Basic auth: the credentials are wrong, not a signature.
+            await reply
+              .status(401)
+              .send({ error: 'Invalid credentials', code: 'WEBHOOK_AUTH_INVALID' });
           } else {
             await reply
-              .status(status)
+              .status(400)
               .send({ error: 'Invalid signature', code: 'WEBHOOK_SIGNATURE_INVALID' });
           }
           return;

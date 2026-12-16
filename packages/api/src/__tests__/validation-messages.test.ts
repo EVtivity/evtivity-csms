@@ -71,7 +71,7 @@ describe('validation messages', () => {
     expect(message(z.string().min(1, 'Name is required'), '')).toBe('Name is required');
     expect(
       message(
-        z.string().refine(() => false, { message: 'Nope' }),
+        z.string().refine(() => false, { error: 'Nope' }),
         'a',
       ),
     ).toBe('Nope');

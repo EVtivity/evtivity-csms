@@ -53,11 +53,6 @@ interface PlainRangeProps extends BoundProps {
   onClear?: (() => void) | undefined;
   /** Fields: extra classes of both date inputs, such as a fixed width. */
   inputClassName?: string | undefined;
-  /**
-   * True (default): the From calendar offers no day after To and the To
-   * calendar none before From. False: both offer every day from minDate to maxDate.
-   */
-  linked?: boolean | undefined;
 }
 
 export type DateRangeControlProps = PresetRangeProps | PlainRangeProps;
@@ -72,9 +67,9 @@ const PRESETS = [
 
 /**
  * The shared date range: every pair of From and To days in the app renders
- * through it (`date-range-guard.test.ts`). Unless `linked` is false, the
- * calendar of From offers no day after To and the calendar of To no day before
- * From; a typed day still passes on, as with `DateInput`, so each screen keeps
+ * through it (`date-range-guard.test.ts`). The calendar of From offers no
+ * day after To and the calendar of To no day before From (every range, owner
+ * decision 2026-12-11); a typed day still passes on, as with `DateInput`, so each screen keeps
  * its own validation.
  */
 export function DateRangeControl(props: DateRangeControlProps): React.JSX.Element {
@@ -89,9 +84,7 @@ function bounds(
   to: string,
   minDate: string | undefined,
   maxDate: string | undefined,
-  linked: boolean,
 ): { fromMax: string | undefined; toMin: string | undefined } {
-  if (!linked) return { fromMax: maxDate, toMin: minDate };
   return {
     fromMax: to !== '' ? to : maxDate,
     toMin: from !== '' ? from : minDate,
@@ -132,8 +125,7 @@ function DateRangeRow(props: DateRangeControlProps): React.JSX.Element {
   // it the chart endpoints (energy-history, session-history, revenue-history,
   // peak-usage, utilization) saw diffDays < 1 in parseDateRange and silently
   // fell back to a 7-day window, so the picker and the rendered data disagreed.
-  const linked = props.days != null || props.linked !== false;
-  const { fromMax, toMin } = bounds(displayFrom, displayTo, props.minDate, props.maxDate, linked);
+  const { fromMax, toMin } = bounds(displayFrom, displayTo, props.minDate, props.maxDate);
   const inputClass = fullWidth ? 'min-w-0 flex-1' : 'min-w-0 flex-1 sm:w-auto sm:flex-none';
 
   return (
@@ -210,13 +202,7 @@ function DateRangeFields(props: PlainRangeProps): React.JSX.Element {
   const toId = `${baseId}-to`;
   const fromLabel = props.labels?.from ?? t('common.from');
   const toLabel = props.labels?.to ?? t('common.to');
-  const { fromMax, toMin } = bounds(
-    props.from,
-    props.to,
-    props.minDate,
-    props.maxDate,
-    props.linked !== false,
-  );
+  const { fromMax, toMin } = bounds(props.from, props.to, props.minDate, props.maxDate);
   const hasRange = props.from !== '' || props.to !== '';
   const onClear = props.onClear;
 

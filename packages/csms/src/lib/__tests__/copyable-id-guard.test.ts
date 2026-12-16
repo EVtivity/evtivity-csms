@@ -21,6 +21,7 @@ const ID_TEXT_FILES: Record<string, string> = {
   'components/settings/PaymentTerminalSettings.tsx': 'webhook URL in a settings card',
   'components/settings/BusDepotSystemsSettings.tsx': 'connection URL and subprotocol in settings',
   'components/audit/AuditEntryDialog.tsx': 'entity ID in the audit entry dialog',
+  'components/station/StationWebPaymentsCard.tsx': 'dynamic QR code URL template in its card',
 };
 
 function relative(path: string): string {

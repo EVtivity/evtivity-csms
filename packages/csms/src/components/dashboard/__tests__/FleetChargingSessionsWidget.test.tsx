@@ -66,14 +66,14 @@ describe('FleetChargingSessionsWidget', () => {
     perms.payments = true;
   });
 
-  it('lists every assigned fleet 20 a page and opens a row in the reduced session view', async () => {
+  it('lists every assigned fleet at the list page size and opens a row in the reduced session view', async () => {
     getMock.mockResolvedValue({
       data: [{ id: 'ses_1', fleetId: 'flt_1', status: 'completed' }],
       total: 1,
     });
     renderWidget(null);
     fireEvent.click(await screen.findByRole('button', { name: 'ses_1' }));
-    expect(getMock).toHaveBeenCalledWith('/v1/fleets/dashboard-sessions?page=1&limit=20');
+    expect(getMock).toHaveBeenCalledWith('/v1/fleets/dashboard-sessions?page=1&limit=10');
     await waitFor(() => {
       expect(dialogProps.at(-1)).toMatchObject({ fleetId: 'flt_1', sessionId: 'ses_1' });
     });
@@ -88,7 +88,7 @@ describe('FleetChargingSessionsWidget', () => {
     renderWidget('flt_2');
     await waitFor(() => {
       expect(getMock).toHaveBeenCalledWith(
-        '/v1/fleets/dashboard-sessions?page=1&limit=20&fleetId=flt_2',
+        '/v1/fleets/dashboard-sessions?page=1&limit=10&fleetId=flt_2',
       );
     });
     expect(tableProps.at(-1)?.visibility).toMatchObject({ cost: false });

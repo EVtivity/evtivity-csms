@@ -5,9 +5,11 @@ import {
   and,
   eq,
   inArray,
+  isNotNull,
   isNull,
   ne,
   notExists,
+  or,
   sql,
   type AnyColumn,
   type SQL,
@@ -790,6 +792,22 @@ function simWithRef(simId: string, providerRef: string) {
 }
 
 /** The begin of the open session as a time; null when missing or not a valid time. */
+/**
+ * Clears every cached lookup miss (owner decision 2026-12-15): called when a
+ * SIM provider is switched on or its credentials change, so the next Refresh
+ * asks the providers again without Look Up Again. Touches only the miss
+ * columns; a stored provider match and the fetch state stay. Returns the
+ * number of SIMs whose miss was cleared.
+ */
+export async function clearSimLookupMisses(executor: SimDb = db): Promise<number> {
+  const rows = await executor
+    .update(sims)
+    .set({ lookupMissedAt: null, lookupMissReason: null, updatedAt: new Date() })
+    .where(or(isNotNull(sims.lookupMissedAt), isNotNull(sims.lookupMissReason)))
+    .returning({ id: sims.id });
+  return rows.length;
+}
+
 export function openSessionBeganAtOf(value: string | null): Date | null {
   if (value == null || value === '') return null;
   const time = new Date(value);

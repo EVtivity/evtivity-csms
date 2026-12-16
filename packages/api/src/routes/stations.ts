@@ -47,6 +47,7 @@ import {
   stationInsightSuppressionSourcesSql,
   stationUnderActiveMaintenanceSql,
   isOperatorStation,
+  isLocalControllerEnabled,
   dataPlanSourceSql,
   effectiveDataPlanSql,
   readStationDataPlans,
@@ -213,6 +214,7 @@ import {
 } from '../services/station-security.service.js';
 import { confirmRealStation } from '../services/station-simulator.service.js';
 import { markStationLocalAuthListsChanged } from '../services/token.service.js';
+import { assertLocalControllerNotInUse } from '../lib/local-controller-in-use.js';
 import {
   retireEvse,
   restoreEvse,
@@ -578,6 +580,15 @@ const stationUnitSummarySelect = {
   )`,
 };
 
+/** Offline while its Local Controller's own connection is offline (plan 8.5); false while Local Controllers are off. */
+function offlineViaLocalControllerField(localControllersOn: boolean) {
+  return localControllersOn
+    ? sql<boolean>`(NOT ${chargingStations.isOnline} AND EXISTS (
+        SELECT 1 FROM charging_stations lc
+        WHERE lc.id = ${chargingStations.localControllerId} AND NOT lc.is_online))`
+    : sql<boolean>`false`;
+}
+
 const stationItem = z
   .object({
     id: z.string().describe('Internal station identifier (nanoid)'),
@@ -624,6 +635,11 @@ const stationItem = z
       .nullable()
       .describe('Timestamp of the last OCPP Heartbeat received from the station'),
     isOnline: z.boolean().describe('Whether the station is currently connected via WebSocket'),
+    offlineViaLocalController: z
+      .boolean()
+      .describe(
+        'The station is offline while its Local Controller is offline (always false while Local Controllers are off)',
+      ),
     isSimulator: z
       .boolean()
       .describe('Whether this station is backed by the built-in CSS simulator'),
@@ -780,6 +796,11 @@ const stationDetail = z
       .nullable()
       .describe('Timestamp of the last OCPP Heartbeat received from the station'),
     isOnline: z.boolean().describe('Whether the station is currently connected via WebSocket'),
+    offlineViaLocalController: z
+      .boolean()
+      .describe(
+        'The station is offline while its Local Controller is offline (always false while Local Controllers are off)',
+      ),
     isSimulator: z
       .boolean()
       .describe('Whether this station is backed by the built-in CSS simulator'),
@@ -788,6 +809,23 @@ const stationDetail = z
       .nullable()
       .describe(
         'Last connection to this simulator-flagged station that did not come from the simulator and could not clear the flag on its own (security profile 0, or a simulator that never sent its marker). Confirm a real station with POST /v1/stations/{id}/confirm-real-station. Null when there is none.',
+      ),
+    kind: z
+      .enum(['station', 'local_controller'])
+      .describe('station, or local_controller for the own connection of an OCPP Local Controller'),
+    localControllerId: z
+      .string()
+      .nullable()
+      .describe('The Local Controller this station connects through; null for a direct station'),
+    localControllerStationId: z
+      .string()
+      .nullable()
+      .describe('OCPP identity of that Local Controller'),
+    localControllerReportedAt: z.coerce
+      .date()
+      .nullable()
+      .describe(
+        'When this station reported a LocalController component without being registered as one; its BootNotifications are Rejected while set',
       ),
     loadPriority: z
       .number()
@@ -1453,6 +1491,9 @@ export function stationRoutes(app: FastifyInstance): void {
           onboardingStatus: chargingStations.onboardingStatus,
           lastHeartbeat: chargingStations.lastHeartbeat,
           isOnline: chargingStations.isOnline,
+          offlineViaLocalController: offlineViaLocalControllerField(
+            await isLocalControllerEnabled(),
+          ),
           isSimulator: chargingStations.isSimulator,
           loadPriority: chargingStations.loadPriority,
           securityProfile: chargingStations.securityProfile,
@@ -1549,8 +1590,17 @@ export function stationRoutes(app: FastifyInstance): void {
           onboardingStatus: chargingStations.onboardingStatus,
           lastHeartbeat: chargingStations.lastHeartbeat,
           isOnline: chargingStations.isOnline,
+          offlineViaLocalController: offlineViaLocalControllerField(
+            await isLocalControllerEnabled(),
+          ),
           isSimulator: chargingStations.isSimulator,
           simulatorConflictAt: chargingStations.simulatorConflictAt,
+          kind: chargingStations.kind,
+          localControllerId: chargingStations.localControllerId,
+          localControllerStationId: sql<
+            string | null
+          >`(SELECT lc.station_id FROM charging_stations lc WHERE lc.id = ${chargingStations.localControllerId})`,
+          localControllerReportedAt: chargingStations.localControllerReportedAt,
           loadPriority: chargingStations.loadPriority,
           securityProfile: chargingStations.securityProfile,
           pendingSecurityProfile: chargingStations.pendingSecurityProfile,
@@ -2047,6 +2097,7 @@ export function stationRoutes(app: FastifyInstance): void {
             ERROR_CODES.STATION_UNITS_IN_USE,
             ERROR_CODES.STATION_UNITS_FEATURE_OFF,
             ERROR_CODES.STATION_REPORTED_FIELD_LOCKED,
+            ERROR_CODES.LOCAL_CONTROLLER_MEMBER_INVALID,
           ]),
           502: errorWith('The station did not accept the change', [
             ERROR_CODES.STATION_SECURITY_CHANGE_REJECTED,
@@ -2095,7 +2146,6 @@ export function stationRoutes(app: FastifyInstance): void {
         await reply.status(404).send({ error: 'Site not found', code: 'SITE_NOT_FOUND' });
         return;
       }
-
       // The model and serial number a station reported at its boot are its own:
       // a change answers 409 before anything else is written, and the update's
       // transaction checks again on the locked row (a boot can report one meanwhile).
@@ -2155,6 +2205,22 @@ export function stationRoutes(app: FastifyInstance): void {
         .select()
         .from(chargingStations)
         .where(eq(chargingStations.id, id));
+
+      // A local controller and its members keep their site (plan 8.2): the
+      // membership and the controller's site would no longer match.
+      if (
+        body.siteId !== undefined &&
+        beforeStation != null &&
+        beforeStation.siteId !== body.siteId &&
+        (beforeStation.kind === 'local_controller' || beforeStation.localControllerId != null)
+      ) {
+        await reply.status(409).send({
+          error:
+            'This station belongs to a local controller; remove it from its controller before moving it to another site',
+          code: 'LOCAL_CONTROLLER_MEMBER_INVALID',
+        });
+        return;
+      }
 
       // Enable/disable goes through the station status entry point, which
       // stores the operator's choice and recomputes availability, before the
@@ -2431,16 +2497,17 @@ export function stationRoutes(app: FastifyInstance): void {
         tags: ['Stations'],
         summary: 'Delete a station (marks as removed)',
         description:
-          'Blocks the station (onboarding status blocked) instead of deleting it, keeps its history, disables a paired simulator and closes the station connection. Returns 409 STATION_HAS_ACTIVE_SESSION while a charging session is active at the station: stop it first.',
+          'Blocks the station (onboarding status blocked) instead of deleting it, keeps its history, disables a paired simulator and closes the station connection. Returns 409 STATION_HAS_ACTIVE_SESSION while a charging session is active at the station: stop it first. Returns 409 LOCAL_CONTROLLER_IN_USE for a local controller that still has members or a delegated panel.',
         operationId: 'deleteStation',
         security: [{ bearerAuth: [] }],
         params: zodSchema(stationParams),
         response: {
           200: zodSchema(stationCreated),
           404: errorWith('Station not found', [ERROR_CODES.STATION_NOT_FOUND]),
-          409: errorWith('The station has an active charging session', [
-            ERROR_CODES.STATION_HAS_ACTIVE_SESSION,
-          ]),
+          409: errorWith(
+            'The station has an active charging session, or it is a local controller with members or a delegated panel',
+            [ERROR_CODES.STATION_HAS_ACTIVE_SESSION, ERROR_CODES.LOCAL_CONTROLLER_IN_USE],
+          ),
         },
       },
     },
@@ -2460,6 +2527,11 @@ export function stationRoutes(app: FastifyInstance): void {
       if (!siteInScope(siteIds, beforeStation.siteId)) {
         await reply.status(404).send({ error: 'Station not found', code: 'STATION_NOT_FOUND' });
         return;
+      }
+      // A blocked controller would take every member offline and strand its
+      // delegated panel: the controller page's guard applies here too.
+      if (beforeStation.kind === 'local_controller') {
+        await assertLocalControllerNotInUse(id);
       }
       // Blocking closes the station's connection, and a blocked station cannot
       // reconnect, so an active session would never end: stop it first.
@@ -2682,7 +2754,7 @@ export function stationRoutes(app: FastifyInstance): void {
       )
       .min(1)
       .refine((arr) => new Set(arr.map((c) => c.connectorId)).size === arr.length, {
-        message: 'Connector IDs within an EVSE must be unique',
+        error: 'Connector IDs within an EVSE must be unique',
       }),
   });
 
@@ -7102,7 +7174,7 @@ export function stationRoutes(app: FastifyInstance): void {
     // A Delta monitor with a negative or zero value is rejected by the station
     // (N04.FR.14, N04.FR.20), and a periodic interval must be at least 1 second.
     .refine((b) => !MONITOR_POSITIVE_VALUE_TYPES.has(b.type) || b.value > 0, {
-      message: 'value must be greater than 0 for Delta and periodic monitors',
+      error: 'value must be greater than 0 for Delta and periodic monitors',
       path: ['value'],
     });
 

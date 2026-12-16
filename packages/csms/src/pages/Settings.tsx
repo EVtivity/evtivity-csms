@@ -18,6 +18,7 @@ import { useAuth, hasPermissionCheck, useHasAllSiteAccess, useIsFleetUser } from
 import { CompanySettings } from '@/components/settings/CompanySettings';
 import { SmartChargingDefaultsSettings } from '@/components/settings/SmartChargingDefaultsSettings';
 import { PdfBrandingSettings } from '@/components/settings/PdfBrandingSettings';
+import { ListPageSizeSettings } from '@/components/settings/ListPageSizeSettings';
 import { UpdateCheckSettings } from '@/components/settings/UpdateCheckSettings';
 import { MarketingSettings } from '@/components/settings/MarketingSettings';
 import { LegalDocumentsSettings } from '@/components/settings/LegalDocumentsSettings';
@@ -355,6 +356,10 @@ export function Settings(): React.JSX.Element {
 
         {tabVisible('system') && (
           <TabsContent value="system" className="space-y-6">
+            <ListPageSizeSettings
+              settings={settings}
+              canWrite={hasPermissionCheck(permissions, 'settings.system:write')}
+            />
             <UpdateCheckSettings
               settings={settings}
               canWrite={hasPermissionCheck(permissions, 'settings.system:write')}

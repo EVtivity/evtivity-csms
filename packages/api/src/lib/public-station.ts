@@ -1,7 +1,7 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { and, eq, not, or, sql } from 'drizzle-orm';
+import { and, eq, or, sql } from 'drizzle-orm';
 import type { SQL } from 'drizzle-orm';
 import { chargingStations, isOperatorStation, sites } from '@evtivity/database';
 
@@ -48,7 +48,11 @@ export function publicStationListed(): SQL {
 export function qrCheckableStation(): SQL {
   return or(
     publicStationServed(),
-    and(eq(chargingStations.onboardingStatus, 'accepted'), not(isOperatorStation())),
+    // Conformance stations only: a local controller is no station a QR code names.
+    and(
+      eq(chargingStations.onboardingStatus, 'accepted'),
+      eq(chargingStations.isConformance, true),
+    ),
   ) as SQL;
 }
 

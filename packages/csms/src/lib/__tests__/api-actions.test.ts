@@ -54,6 +54,7 @@ describe('getApiErrorFieldDetails', () => {
 
 describe('api refresh and action logging', () => {
   let api: typeof import('../api').api;
+  let setPermissions: typeof import('../action-log-permissions').setActionLogPermissionSource;
   let fetchMock: Mock<(url: string, init?: RequestInit) => Promise<Response>>;
 
   beforeEach(async () => {
@@ -67,6 +68,8 @@ describe('api refresh and action logging', () => {
     });
     document.cookie = 'csms_csrf=; expires=Thu, 01 Jan 1970 00:00:00 GMT';
     api = (await import('../api')).api;
+    setPermissions = (await import('../action-log-permissions')).setActionLogPermissionSource;
+    setPermissions(() => ['logs:write']);
   });
 
   afterEach(() => {
@@ -231,6 +234,23 @@ describe('api refresh and action logging', () => {
     await Promise.resolve();
 
     expect(fetchMock).toHaveBeenCalledTimes(4);
+  });
+
+  it('posts no action log for a user without logs:write (AUTH-3)', async () => {
+    fetchMock.mockResolvedValue(res(200));
+    for (const permissions of [[], ['logs:read', 'sites:write']]) {
+      fetchMock.mockClear();
+      setPermissions(() => permissions);
+      await api.post('/v1/sites', { name: 'x' });
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(calledUrls()).toEqual([expect.stringMatching(/\/v1\/sites$/)]);
+    }
+    // With logs:write the same write is logged.
+    fetchMock.mockClear();
+    setPermissions(() => ['logs:write']);
+    await api.post('/v1/sites', { name: 'x' });
+    expect((await accessLogBody()).action).toBe('site.create');
   });
 
   it('does not log a failed mutation', async () => {

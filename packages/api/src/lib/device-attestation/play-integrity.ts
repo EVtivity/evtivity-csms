@@ -1,7 +1,7 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { GoogleAuth } from 'google-auth-library';
+import { JWT } from 'google-auth-library';
 import { createLogger, tryParseJson } from '@evtivity/lib';
 
 const logger = createLogger('device-attestation');
@@ -52,12 +52,18 @@ export async function verifyPlayIntegrity(
     );
     return { ok: false };
   }
+  // Only a service account key is taken: a JWT client signs with its email and key, so no
+  // other credential type in the stored JSON (an external account, say) is ever loaded.
+  const { client_email: email, private_key: key } = credentials as Record<string, unknown>;
+  if (typeof email !== 'string' || email === '' || typeof key !== 'string' || key === '') {
+    logger.error(
+      { key: 'mobile.attestation.android.serviceAccountEnc' },
+      'Play Integrity service account has no client_email or private_key, refusing the request',
+    );
+    return { ok: false };
+  }
   try {
-    const auth = new GoogleAuth({
-      credentials: credentials as Record<string, unknown>,
-      scopes: [SCOPE],
-    });
-    const client = await auth.getClient();
+    const client = new JWT({ email, key, scopes: [SCOPE] });
     const url = `https://playintegrity.googleapis.com/v1/${encodeURIComponent(
       cfg.packageName,
     )}:decodeIntegrityToken`;

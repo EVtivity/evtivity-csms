@@ -32,6 +32,11 @@ export interface PortalFeatures {
   roamingEnabled?: boolean;
   /** Fleets is on (fleet.enabled). False: the portal shows no fleet name, billing address or fleet notice. */
   fleetEnabled?: boolean;
+  /**
+   * Rows per page of every paged list by viewport (desktop from 1280 px,
+   * tablet from 768 px, mobile below), read through `usePageSize`.
+   */
+  listPageSize?: { desktop?: number; tablet?: number; mobile?: number };
 }
 
 /** The portal feature flags, one cached request shared by every reader. */

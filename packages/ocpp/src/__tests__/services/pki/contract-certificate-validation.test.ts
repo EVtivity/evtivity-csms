@@ -2,7 +2,13 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest';
-import { buildResponse, issueCert, requestDataFor, type TestCert } from './ocsp-fixtures.js';
+import {
+  buildResponse,
+  issueCert,
+  KEY_USAGE_DIGITAL_SIGNATURE,
+  requestDataFor,
+  type TestCert,
+} from './ocsp-fixtures.js';
 
 let caRows: { certificate: string; certificateType: string }[] = [];
 
@@ -60,8 +66,6 @@ const logger = {
 } as unknown as Parameters<typeof validateContractCertificate>[1];
 
 const OCSP_URL = 'https://ocsp.example.com/';
-// X.509 KeyUsageFlags.digitalSignature (@peculiar/x509).
-const DIGITAL_SIGNATURE = 1;
 let moRoot: TestCert;
 let moSub1: TestCert;
 let moSub2: TestCert;
@@ -283,7 +287,7 @@ describe('contract chain CA rules', () => {
     const sub2 = await issueCert('CN=MO Sub2 No Sign', moSub1, {
       ca: true,
       ocspUrl: OCSP_URL,
-      keyUsage: DIGITAL_SIGNATURE,
+      keyUsage: KEY_USAGE_DIGITAL_SIGNATURE,
     });
     const leaf = await issueCert('CN=USEVTC123456781', sub2, { ocspUrl: OCSP_URL });
     const pem = [leaf.pem, sub2.pem, moSub1.pem].join('\n');

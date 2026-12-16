@@ -12,8 +12,6 @@ const { select, queryRevenueTotal } = vi.hoisted(() => ({
 
 vi.mock('@evtivity/database', () => ({
   db: { select },
-  chargingSessions: { electricityCostCents: {}, currency: {}, stationId: {}, startedAt: {} },
-  inOperatorStation: vi.fn(() => ({})),
   paymentRecords: {},
   operatorStationIdSql: vi.fn(() => ({})),
 }));
@@ -40,6 +38,7 @@ const REVENUE = {
   costMissingCount: 1,
   costMissingGrossCents: 1_200,
   costMissingNetCents: 1_000,
+  sessionElectricityCostCents: 6_000,
 };
 
 beforeEach(() => {
@@ -49,11 +48,7 @@ beforeEach(() => {
 
 describe('sessionRevenueFigures', () => {
   it('builds the totals of the period', () => {
-    const figures = sessionRevenueFigures({
-      revenue: REVENUE,
-      electricityCostCents: 6_000,
-      currency: 'EUR',
-    });
+    const figures = sessionRevenueFigures({ revenue: REVENUE, currency: 'EUR' });
     expect(figures).toEqual({
       currency: 'EUR',
       revenueCents: 30_000,
@@ -62,7 +57,7 @@ describe('sessionRevenueFigures', () => {
       netRevenueCents: 25_000,
       taxCents: 5_000,
       electricityCostCents: 6_000,
-      // Net revenue less the revenue without a cost, less the electricity cost.
+      // Net revenue less the revenue without a cost, less the cost of the same items.
       profitCents: 18_000,
       costMissingSessionCount: 1,
       costMissingRevenueCents: 1_200,
@@ -70,21 +65,19 @@ describe('sessionRevenueFigures', () => {
   });
 
   it('answers 0 per session without billed sessions', () => {
-    const figures = sessionRevenueFigures({
-      revenue: EMPTY_REVENUE,
-      electricityCostCents: 0,
-      currency: 'USD',
-    });
+    const figures = sessionRevenueFigures({ revenue: EMPTY_REVENUE, currency: 'USD' });
     expect(figures.revenuePerSessionCents).toBe(0);
     expect(figures.profitCents).toBe(0);
   });
 });
 
 describe('financeSessionRevenue', () => {
-  it('reads the revenue items of the period only and the cost of its sessions', async () => {
-    queryRevenueTotal.mockResolvedValue(REVENUE);
-    const where = vi.fn().mockResolvedValue([{ electricityCostCents: 6_000 }]);
-    select.mockReturnValue({ from: () => ({ where }) });
+  it('reads the revenue items of the period only, and their cost from the same items', async () => {
+    queryRevenueTotal.mockResolvedValue({
+      ...REVENUE,
+      // The cost of unpaid account sessions is not the cost of a revenue item.
+      billedOnAccountElectricityCostCents: 4_000,
+    });
     const since = new Date('2026-11-01T00:00:00.000Z');
     const until = new Date('2026-12-01T00:00:00.000Z');
     const figures = await financeSessionRevenue({ since, until, currency: 'EUR' });
@@ -98,19 +91,32 @@ describe('financeSessionRevenue', () => {
     expect(input.occurredSince).toBe(since);
     // The end of the period bounds the items: one condition beside the indexed start.
     expect(input.where).toHaveLength(1);
-    expect(where).toHaveBeenCalledTimes(1);
+    // No separate cost query by session start (PP-1): the cost moves with the revenue.
+    expect(select).not.toHaveBeenCalled();
     expect(figures.electricityCostCents).toBe(6_000);
     expect(figures.profitCents).toBe(18_000);
   });
 
-  it('counts no electricity cost when no session started in the period', async () => {
+  it('counts no electricity cost without revenue items', async () => {
     queryRevenueTotal.mockResolvedValue(EMPTY_REVENUE);
-    select.mockReturnValue({ from: () => ({ where: vi.fn().mockResolvedValue([]) }) });
     const figures = await financeSessionRevenue({
       since: new Date('2026-11-01T00:00:00.000Z'),
       until: new Date('2026-11-02T00:00:00.000Z'),
       currency: 'EUR',
     });
     expect(figures.electricityCostCents).toBe(0);
+  });
+});
+
+describe('itemProfitCents', () => {
+  it('subtracts the cost of the session items, not of unpaid account sessions', async () => {
+    const { itemProfitCents } = await import('../session-revenue.js');
+    expect(
+      itemProfitCents({
+        ...REVENUE,
+        sessionElectricityCostCents: 6_000,
+        billedOnAccountElectricityCostCents: 4_000,
+      }),
+    ).toBe(25_000 - 1_000 - 6_000);
   });
 });

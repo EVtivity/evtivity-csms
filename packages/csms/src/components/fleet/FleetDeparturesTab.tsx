@@ -58,6 +58,7 @@ import {
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
 import { useListSort, type ListSort } from '@/hooks/use-list-sort';
 import { FormField } from '@/components/ui/form-field';
+import { useListPage } from '@/hooks/use-list-page';
 
 /**
  * The sort keys of `GET /v1/fleets/:id/departure-schedules` (`departureScheduleListSort` in
@@ -66,7 +67,6 @@ import { FormField } from '@/components/ui/form-field';
 const SCHEDULE_SORT_KEYS = ['departureTime', 'priority', 'depot'] as const;
 type ScheduleSortKey = (typeof SCHEDULE_SORT_KEYS)[number];
 
-const PAGE_SIZE = 10;
 const NOT_PLANNED = '-';
 const DAY_MS = 86_400_000;
 /** Cancelled and completed departures list from 30 days back to 7 days ahead. */
@@ -78,9 +78,10 @@ function departureListPath(
   fleetId: string,
   status: DepartureStatus,
   page: number,
+  pageSize: number,
   nowMs: number,
 ): string {
-  const base = `/v1/fleets/${fleetId}/departures?status=${status}&page=${String(page)}&limit=${String(PAGE_SIZE)}`;
+  const base = `/v1/fleets/${fleetId}/departures?status=${status}&page=${String(page)}&limit=${String(pageSize)}`;
   if (status === 'scheduled') return base;
   const from = new Date(nowMs - PAST_DAYS * DAY_MS).toISOString();
   const to = new Date(nowMs + AHEAD_DAYS * DAY_MS).toISOString();
@@ -99,13 +100,13 @@ export function FleetDeparturesTab({ fleetId }: FleetDeparturesTabProps): React.
   const { flags } = useFeatureFlags();
   const planning = flags.fleetChargingEnabled;
 
-  const [departurePage, setDeparturePage] = useState(1);
+  const { page: departurePage, setPage: setDeparturePage, pageSize, pageCount } = useListPage();
   // The window of a past status starts when the status is picked, so the query key holds still.
   const [listFilter, setListFilter] = useState<{ status: DepartureStatus; nowMs: number }>({
     status: 'scheduled',
     nowMs: 0,
   });
-  const [schedulePage, setSchedulePage] = useState(1);
+  const { page: schedulePage, setPage: setSchedulePage } = useListPage();
   const [scheduleDialog, setScheduleDialog] = useState<{
     schedule: DepartureSchedule | null;
   } | null>(null);
@@ -118,13 +119,13 @@ export function FleetDeparturesTab({ fleetId }: FleetDeparturesTabProps): React.
 
   const departures = useQuery({
     queryKey: [
-      ...fleetDepartureKeys.departures(fleetId, departurePage),
+      ...fleetDepartureKeys.departures(fleetId, departurePage, pageSize),
       listFilter.status,
       listFilter.nowMs,
     ],
     queryFn: () =>
       api.get<{ data: Departure[]; total: number }>(
-        departureListPath(fleetId, listFilter.status, departurePage, listFilter.nowMs),
+        departureListPath(fleetId, listFilter.status, departurePage, pageSize, listFilter.nowMs),
       ),
   });
   const urlScheduleSort = useListSort(SCHEDULE_SORT_KEYS);
@@ -138,10 +139,13 @@ export function FleetDeparturesTab({ fleetId }: FleetDeparturesTabProps): React.
   };
   const scheduleSortQuery = new URLSearchParams(urlScheduleSort.params).toString();
   const schedules = useQuery({
-    queryKey: [...fleetDepartureKeys.schedules(fleetId, schedulePage), urlScheduleSort.params],
+    queryKey: [
+      ...fleetDepartureKeys.schedules(fleetId, schedulePage, pageSize),
+      urlScheduleSort.params,
+    ],
     queryFn: () =>
       api.get<{ data: DepartureSchedule[]; total: number }>(
-        `/v1/fleets/${fleetId}/departure-schedules?page=${String(schedulePage)}&limit=${String(PAGE_SIZE)}${
+        `/v1/fleets/${fleetId}/departure-schedules?page=${String(schedulePage)}&limit=${String(pageSize)}${
           scheduleSortQuery === '' ? '' : `&${scheduleSortQuery}`
         }`,
       ),
@@ -182,8 +186,8 @@ export function FleetDeparturesTab({ fleetId }: FleetDeparturesTabProps): React.
 
   const departureRows = departures.data?.data ?? [];
   const scheduleRows = schedules.data?.data ?? [];
-  const departurePages = Math.max(1, Math.ceil((departures.data?.total ?? 0) / PAGE_SIZE));
-  const schedulePages = Math.max(1, Math.ceil((schedules.data?.total ?? 0) / PAGE_SIZE));
+  const departurePages = pageCount(departures.data?.total ?? 0);
+  const schedulePages = pageCount(schedules.data?.total ?? 0);
 
   return (
     <>

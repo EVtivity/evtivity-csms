@@ -34,6 +34,28 @@ const HELPER =
 
 /** Files that only touch stations by id, or define the helpers. */
 const BY_ID_ONLY = new Set([
+  // Local controllers and their members, by the controller id (kind checked).
+  'api/src/services/local-controller.service.ts',
+  // Zone membership of one station, by its OCPP id (a conformance station is never a member).
+  'api/src/lib/controller-zone-member.ts',
+  // The station of one local list send, by its OCPP id.
+  'api/src/lib/local-list-sync.ts',
+  // The members and delegated panel of one controller, by the controller id.
+  'api/src/lib/local-controller-in-use.ts',
+  // The kind of the one station an AI tool targets, by its id or OCPP id.
+  'api/src/services/ai/tools/local-controller-target.ts',
+  // The controllers of a site's delegated panels, joined by the panel's controller id.
+  'services/src/local-controller-zone.ts',
+  // The member stations of one firmware campaign publication, by the campaign rows' station ids.
+  'database/src/lib/firmware-campaign-dispatch.ts',
+  'services/src/local-controller-sync.ts',
+  'worker/src/handlers/local-controller-certificate-alerts.ts',
+  // The controller of a queued LCCertificate request, by the request's station id.
+  'ocpp/src/services/pki/lc-auto-sign.ts',
+  // The station an operator alert names, by its id.
+  'services/src/local-controller-alerts.ts',
+  // Memberships of a station by id, or of the stations on circuits a tree change unassigns.
+  'database/src/lib/local-controller-placement.ts',
   // Audit rows name stations and sessions by the ids they hold.
   'api/src/lib/audit-entity-names.ts',
   'api/src/lib/charging-profile-id.ts',

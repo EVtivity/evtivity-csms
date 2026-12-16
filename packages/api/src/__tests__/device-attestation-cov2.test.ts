@@ -34,12 +34,12 @@ const googleMocks = vi.hoisted(() => ({
 }));
 
 vi.mock('google-auth-library', () => ({
-  GoogleAuth: class {
+  JWT: class {
     constructor(opts: unknown) {
       googleMocks.ctorArgs.push(opts);
     }
-    getClient() {
-      return Promise.resolve({ request: googleMocks.request });
+    request(opts: unknown) {
+      return googleMocks.request(opts);
     }
   },
 }));
@@ -366,9 +366,24 @@ describe('verifyPlayIntegrity decode results', () => {
       data: { integrity_token: 'tok-1' },
     });
     expect(googleMocks.ctorArgs.at(-1)).toEqual({
-      credentials: { client_email: 'sa@example.com', private_key: 'k' },
+      email: 'sa@example.com',
+      key: 'k',
       scopes: ['https://www.googleapis.com/auth/playintegrity'],
     });
+  });
+
+  it.each([
+    ['no client_email', { private_key: 'k' }],
+    ['no private_key', { client_email: 'sa@example.com' }],
+    ['an external account', { type: 'external_account', audience: 'x' }],
+  ])('refuses a service account JSON with %s', async (_label, json) => {
+    const calls = googleMocks.request.mock.calls.length;
+    const res = await verifyPlayIntegrity('t', 'n-1', {
+      ...PI_CFG,
+      serviceAccountJson: JSON.stringify(json),
+    });
+    expect(res).toEqual({ ok: false });
+    expect(googleMocks.request.mock.calls.length).toBe(calls);
   });
 
   it('rejects a response without a payload', async () => {

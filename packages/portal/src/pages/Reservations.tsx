@@ -23,6 +23,7 @@ import { cancellationFeeApplies, cancellationFeeWarning } from '@/lib/reservatio
 import type { ReservationFee } from '@/lib/reservation-fee';
 import { useDriverTimezone } from '@/lib/timezone';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/content-state';
+import { useListPage } from '@/hooks/use-list-page';
 
 interface Reservation {
   id: string;
@@ -40,8 +41,6 @@ interface ReservationsResponse {
   data: Reservation[];
   total: number;
 }
-
-const RESERVATIONS_PAGE_SIZE = 10;
 
 function statusVariant(
   status: string,
@@ -73,18 +72,18 @@ export function Reservations(): React.JSX.Element {
   // can render the station/time in the body without a re-lookup.
   const [pendingCancel, setPendingCancel] = useState<Reservation | null>(null);
   const [tab, setTab] = useState<'upcoming' | 'past'>('upcoming');
-  const [page, setPage] = useState(1);
+  const { page, setPage, pageSize, pageCount } = useListPage();
 
   // The server splits Upcoming (scheduled, active) from Past and pages each.
   const { data, isLoading, isError, refetch } = useQuery({
-    queryKey: ['portal-reservations', tab, page],
+    queryKey: ['portal-reservations', tab, page, pageSize],
     queryFn: () =>
       api.get<ReservationsResponse>(
-        `/v1/portal/reservations?period=${tab}&page=${String(page)}&limit=${String(RESERVATIONS_PAGE_SIZE)}`,
+        `/v1/portal/reservations?period=${tab}&page=${String(page)}&limit=${String(pageSize)}`,
       ),
     placeholderData: keepPreviousData,
   });
-  const totalPages = Math.max(1, Math.ceil((data?.total ?? 0) / RESERVATIONS_PAGE_SIZE));
+  const totalPages = pageCount(data?.total ?? 0);
 
   // A cancel that empties the last page steps back to the page before it.
   useEffect(() => {

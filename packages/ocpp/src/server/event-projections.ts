@@ -57,6 +57,7 @@ import {
   recordPhaseToUseRefused,
   requestLoadManagementRecompute,
   getSimGeneralSettings,
+  isSimProviderSwitchOn,
   markSitePlanStale,
 } from '@evtivity/database';
 import { recordSessionPhases, recordAllocationEntryReply } from '@evtivity/database';
@@ -66,6 +67,10 @@ import { getSecuritySeverity } from '@evtivity/lib/security-severity';
 import { paymentContext } from '../lib/payments.js';
 import { reportedCharacteristics, upsertStationConfiguration } from './station-configurations.js';
 import { CACHE_MAX_SIZE } from './projection-support/ttl-cache.js';
+import {
+  applyFirmwarePublicationStatus,
+  publishFirmwareCommandOutcome,
+} from './firmware-publication.js';
 import { createProjectionLookups } from './projection-support/lookups.js';
 import { createProjectionNotifier } from './projection-support/notify.js';
 import type { ProjectionDeps } from './projection-support/context.js';
@@ -128,7 +133,14 @@ import { enqueueMaintenanceFanout } from '@evtivity/services/maintenance.service
 import { enqueueStationRefresh } from '@evtivity/services/station-message.service';
 import { sendOcppCommandAndWait } from '@evtivity/services/ocpp-command';
 import { markStationLimitChecksOutOfDate } from '@evtivity/services/station-limit-check-marks';
-import { closeStationAttachmentOnIccidChange } from '@evtivity/services/sim-inventory.service';
+import {
+  attachStationSimOnBoot,
+  closeStationAttachmentOnIccidChange,
+} from '@evtivity/services/sim-inventory.service';
+import {
+  LOCAL_CONTROLLER_UNREGISTERED_EVENT,
+  notifyLocalControllerOperators,
+} from '@evtivity/services/local-controller-alerts';
 import {
   recordLowSignalMonitorFailure,
   recordLowSignalMonitorReport,
@@ -146,7 +158,7 @@ import {
   loadManagementProfileId,
   profileRateUnit,
 } from '@evtivity/load-rules/load-management-profiles';
-import { dispatchOcppNotification } from './notification-dispatcher.js';
+import { ALL_TEMPLATES_DIRS, dispatchOcppNotification } from './notification-dispatcher.js';
 import {
   projectReservationStatusUpdate,
   projectReserveNowResult,
@@ -164,6 +176,12 @@ import {
   recordInventoryReportAnswer,
   recordInventoryReportPart,
 } from './inventory-report.js';
+import { LocalControllerOfflineGrouping } from './local-controller-offline.js';
+import {
+  flagUnregisteredLocalController,
+  reportsLocalController,
+  syncLocalControllerAfterBoot,
+} from './local-controller.js';
 import {
   DEFAULT_LOCATION,
   DEFAULT_MEASURAND,
@@ -218,6 +236,8 @@ function mapOcppConnectorType(value: string): string {
 export interface ProjectionOptions {
   registry?: ConnectionRegistry;
   instanceId?: string;
+  /** How long a member's offline notice waits for its controller's own disconnect (tests shorten it). */
+  localControllerOfflineWindowMs?: number;
 }
 
 export function registerProjections(
@@ -238,6 +258,12 @@ export function registerProjections(
       sendOcppCommandAndWait(stationOcppId, action, payload, version, { ...sendOptions, pubsub }),
   });
   const notify = createProjectionNotifier({ sql, eventBus, pubsub, logger });
+  const localControllerOffline = new LocalControllerOfflineGrouping({
+    sql,
+    logger,
+    templatesDirs: ALL_TEMPLATES_DIRS,
+    windowMs: options?.localControllerOfflineWindowMs,
+  });
   const deps: ProjectionDeps = {
     sql,
     eventBus,
@@ -516,6 +542,10 @@ export function registerProjections(
       const ocppProtocol = (event.payload as { ocppProtocol?: string }).ocppProtocol ?? null;
       const remoteAddress = (event.payload as { remoteAddress?: string }).remoteAddress ?? null;
       const endpointUrl = (event.payload as { endpointUrl?: string | null }).endpointUrl ?? null;
+      const viaLocalControllerId =
+        (event.payload as { viaLocalControllerId?: string }).viaLocalControllerId ?? null;
+      const connectedMetadata =
+        viaLocalControllerId == null ? null : { viaLocalController: viaLocalControllerId };
 
       await sql`
         UPDATE charging_stations
@@ -528,8 +558,9 @@ export function registerProjections(
       const connLog = await attempt.once(
         'connection-log',
         () => sql`
-          INSERT INTO connection_logs (station_id, event, protocol, remote_address)
-          SELECT ${stationUuid}, 'connected', ${ocppProtocol}, ${remoteAddress}
+          INSERT INTO connection_logs (station_id, event, protocol, remote_address, metadata)
+          SELECT ${stationUuid}, 'connected', ${ocppProtocol}, ${remoteAddress},
+            ${connectedMetadata == null ? null : sql.json(connectedMetadata)}
           WHERE EXISTS (SELECT 1 FROM charging_stations WHERE id = ${stationUuid})
         `,
       );
@@ -562,6 +593,8 @@ export function registerProjections(
       }
       // Back online: the station may be free again with no connector change.
       await checkStationWatches(stationUuid);
+      // A Local Controller back after its offline alert: one recovery alert.
+      await localControllerOffline.controllerConnected(event, stationUuid);
       // A departure-aware site plans with the station again (never throws).
       if (siteId != null) {
         await markSitePlanStale(siteId, 'station_online', logger, { departureAwareOnly: true });
@@ -770,6 +803,8 @@ export function registerProjections(
       // a server shutdown: the station did not fail and reconnects within
       // seconds, so every deploy would cancel holds.
       if (serverShutdown) return;
+      // A Local Controller's own connection: one grouped alert for it and its members.
+      await localControllerOffline.controllerDisconnected(event, stationUuid);
       // A departure-aware site plans without the station's power (never throws).
       if (siteId != null) {
         await markSitePlanStale(siteId, 'station_offline', logger, { departureAwareOnly: true });
@@ -896,15 +931,29 @@ export function registerProjections(
     // so another SIM (a trailing F does not count) closes it. This close runs
     // also while the SIM switches are off, the one exception to "no change
     // while off": it creates no SIM data and calls no provider, it only keeps
-    // the stored attachments true to the station.
+    // the stored attachments true to the station. While a provider switch is
+    // on the reported SIM is then attached as on a Refresh (E10): reported,
+    // unconfirmed, never displacing; no provider call.
     if (iccid != null && iccidChanged(current?.iccid as string | null | undefined, iccid)) {
+      let closed = true;
       try {
         await closeStationAttachmentOnIccidChange(stationUuid, iccid, logger);
       } catch (err: unknown) {
+        closed = false;
         logger.error(
           { err, stationId: event.aggregateId },
           'SIM attachment not closed after an ICCID change; detach it on the SIM page',
         );
+      }
+      if (closed && (await isSimProviderSwitchOn())) {
+        try {
+          await attachStationSimOnBoot(stationUuid, imsi, logger);
+        } catch (err: unknown) {
+          logger.error(
+            { err, stationId: event.aggregateId },
+            'Reported SIM not attached after an ICCID change; a Refresh attaches it',
+          );
+        }
       }
     }
 
@@ -1038,6 +1087,29 @@ export function registerProjections(
       );
     }
     await recomputeLoadManagement(event.aggregateId, 'station_boot');
+  });
+
+  // A Local Controller's own boot: read its variables and send its member
+  // list (plan 8.1, 8.2). Not awaited: the controller answers after it got its
+  // BootNotification reply, and the commands wait up to their timeout.
+  safeSubscribe('ocpp.BootNotification', async (event: DomainEvent) => {
+    const stationUuid = await lookups.resolveStationUuid(event.aggregateId);
+    if (stationUuid == null) return;
+    const [row] = await sql`SELECT kind FROM charging_stations WHERE id = ${stationUuid}`;
+    if (row?.['kind'] !== 'local_controller') return;
+    void syncLocalControllerAfterBoot(
+      sql,
+      (stationOcppId, action, payload) =>
+        sendOcppCommandAndWait(stationOcppId, action, payload, undefined, {
+          pubsub,
+          noQueue: true,
+        }),
+      stationUuid,
+      event.aggregateId,
+      logger,
+    ).catch((err: unknown) => {
+      logger.warn({ err, stationId: event.aggregateId }, 'Local Controller sync after boot failed');
+    });
   });
 
   // Retried on a lost connection: the UPDATE and the registry refresh are idempotent.
@@ -2205,6 +2277,42 @@ export function registerProjections(
     }
   }
 
+  const firmwarePublication = {
+    sql,
+    pubsub,
+    logger,
+    notifyCampaign: notifyFirmwareCampaignChange,
+  };
+
+  // A Local Controller's progress publishing campaign firmware for its members.
+  safeSubscribe('ocpp.PublishFirmwareStatusNotification', async (event: DomainEvent) => {
+    const requestId = event.payload.requestId;
+    if (typeof requestId !== 'number') return;
+    const controllerStationId = await lookups.resolveStationUuid(event.aggregateId);
+    if (controllerStationId == null) return;
+    await applyFirmwarePublicationStatus(firmwarePublication, {
+      controllerStationId,
+      requestId,
+      status: String(event.payload.status),
+      location: event.payload.location,
+    });
+  });
+
+  safeSubscribe('command.PublishFirmware', async (event: DomainEvent) => {
+    const request = event.payload.request as { requestId?: unknown } | undefined;
+    if (typeof request?.requestId !== 'number') return;
+    const outcome = publishFirmwareCommandOutcome(event.payload);
+    if (outcome == null) return;
+    const controllerStationId = await lookups.resolveStationUuid(event.aggregateId);
+    if (controllerStationId == null) return;
+    await applyFirmwarePublicationStatus(firmwarePublication, {
+      controllerStationId,
+      requestId: request.requestId,
+      status: outcome,
+      location: null,
+    });
+  });
+
   safeSubscribe('ocpp.FirmwareStatusNotification', async (event: DomainEvent) => {
     const stationUuid = await lookups.resolveStationUuid(event.aggregateId);
     if (stationUuid == null) return;
@@ -2658,6 +2766,18 @@ export function registerProjections(
     await notify.notifyChange('certificate.signed', stationUuid, siteId);
   });
 
+  safeSubscribe('localController.CertificateRequested', async (event: DomainEvent) => {
+    const csrId = event.payload.csrId;
+    if (typeof csrId !== 'number') return;
+    const { autoSignLcCertificate } = await import('../services/pki/lc-auto-sign.js');
+    const outcome = await autoSignLcCertificate(sql, pubsub, csrId);
+    if (outcome !== 'signed') return;
+    const stationUuid = await lookups.getStationUuid(event);
+    if (stationUuid == null) return;
+    const siteId = await lookups.resolveSiteId(stationUuid);
+    await notify.notifyChange('certificate.signed', stationUuid, siteId);
+  });
+
   safeSubscribe('pnc.CertificateSignedResult', async (event: DomainEvent) => {
     const stationUuid = await lookups.getStationUuid(event);
     if (stationUuid == null) return;
@@ -2710,6 +2830,15 @@ export function registerProjections(
       async (event: DomainEvent, attempt: ProjectionAttempt) => {
         // A status taken from a NotifyEvent already notifies as ocpp.NotifyEvent.
         if (event.payload.source === 'NotifyEvent') return;
+        if (eventType === 'station.Disconnected') {
+          // A member that went offline with its Local Controller is part of the controller's alert.
+          await localControllerOffline.stationDisconnected(
+            event,
+            () => lookups.resolveStationUuid(event.aggregateId),
+            (deferred) => dispatchOcppNotification(sql, event, deferred ? undefined : attempt),
+          );
+          return;
+        }
         await dispatchOcppNotification(sql, event, attempt);
       },
       { retryOnConnectionError: true },
@@ -2922,6 +3051,28 @@ export function registerProjections(
     // report, also when it carries no data.
     await recordInventoryReportPart(sql, stationUuid, payload.requestId, payload.tbc);
     if (reportData == null || reportData.length === 0) return;
+
+    // A station that is not a registered Local Controller reporting a
+    // LocalController component (plan 8.1): flagged, so its next
+    // BootNotification is Rejected, and shown to the operator.
+    if (reportsLocalController(reportData)) {
+      const flagged = await flagUnregisteredLocalController(sql, stationUuid);
+      if (flagged) {
+        logger.warn(
+          { stationId: event.aggregateId },
+          'A station that is not a registered Local Controller reported a LocalController component; its boots are rejected',
+        );
+        const siteId = await lookups.resolveSiteId(stationUuid);
+        await notify.notifyChange('station.status', stationUuid, siteId);
+        await notifyLocalControllerOperators(
+          LOCAL_CONTROLLER_UNREGISTERED_EVENT,
+          stationUuid,
+          {},
+          logger,
+          ALL_TEMPLATES_DIRS,
+        );
+      }
+    }
 
     for (const entry of reportData) {
       const component = entry.component as Record<string, unknown> | undefined;

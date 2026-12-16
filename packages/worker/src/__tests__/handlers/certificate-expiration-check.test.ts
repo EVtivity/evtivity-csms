@@ -17,6 +17,11 @@ vi.mock('@evtivity/database', () => ({
 }));
 
 const mockPublish = vi.fn().mockResolvedValue(undefined);
+// The LCCertificate alerts have their own test (local-controller-certificate-alerts.test.ts).
+vi.mock('../../handlers/local-controller-certificate-alerts.js', () => ({
+  lcCertificateExpiryAlerts: vi.fn().mockResolvedValue(0),
+}));
+
 vi.mock('@evtivity/lib/pubsub-instance', () => ({
   getPubSub: () => ({ publish: mockPublish }),
 }));
@@ -89,7 +94,10 @@ describe('certificateExpirationCheckHandler', () => {
     // Each station query limits itself to the TLS certificate while PnC is off.
     for (const i of [1, 2, 3]) {
       expect(texts[i]).toContain('? OR');
-      expect(texts[i]).toMatch(/certificate_type = 'ChargingStationCertificate'/);
+      // The station TLS certificate, and the Local Controller server certificate on the expiry pass.
+      expect(texts[i]).toMatch(
+        /certificate_type (?:= 'ChargingStationCertificate'|IN \('ChargingStationCertificate', 'LCCertificate'\))/,
+      );
       expect(mockClient.mock.calls[i]).toContain(false);
     }
     expect(mockWriteAudit).toHaveBeenCalledTimes(1);

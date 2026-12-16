@@ -49,6 +49,10 @@ vi.mock('@/components/StationConfigurationsTab', () => ({
   StationConfigurationsTab: () => <p data-testid="configurations-tab" />,
 }));
 vi.mock('@/components/ai/inbox/RecordProposals', () => ({ RecordProposals: () => null }));
+vi.mock('@/components/local-controllers/StationLocalController', () => ({
+  StationLocalControllerAction: () => <span data-testid="lc-action" />,
+  StationLocalControllerNotice: () => <span data-testid="lc-notice" />,
+}));
 
 // The tabs measure themselves; jsdom has no ResizeObserver.
 vi.stubGlobal(
@@ -188,6 +192,25 @@ describe('station Connectivity tab (SIM features)', () => {
     features = { simEnabled: true, simStationSignalEnabled: true };
     renderPage(STATION, '?tab=connectivity');
     expect((await screen.findByTestId('connectivity-tab')).textContent).toBe('signal-on');
+  });
+});
+
+describe('station Local Controller actions', () => {
+  it('hides the controller action and notice while Local Controllers are off', async () => {
+    renderPage();
+    await screen.findByTestId('detail-page-actions');
+    await waitFor(() => {
+      expect(apiMock.get).toHaveBeenCalledWith('/v1/portal/features');
+    });
+    expect(screen.queryByTestId('lc-action')).toBeNull();
+    expect(screen.queryByTestId('lc-notice')).toBeNull();
+  });
+
+  it('shows them while Local Controllers are on', async () => {
+    features = { localControllerEnabled: true };
+    renderPage();
+    expect(await screen.findByTestId('lc-action')).toBeTruthy();
+    expect(screen.getByTestId('lc-notice')).toBeTruthy();
   });
 });
 

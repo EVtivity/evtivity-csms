@@ -10,6 +10,7 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { TabPanel } from '@/components/ui/tab-panel';
 import { EmptyState } from '@/components/ui/content-state';
+import { Pagination } from '@/components/ui/pagination';
 import { Select } from '@/components/ui/select';
 import {
   Dialog,
@@ -33,6 +34,7 @@ import { useCanSendOcppCommand } from '@/lib/ocpp-command-access';
 import { Textarea } from '@/components/ui/textarea';
 import { StatusMessage } from '@/components/saved-message';
 import { FormField } from '@/components/ui/form-field';
+import { useListPage } from '@/hooks/use-list-page';
 
 interface StationCertificate {
   id: number;
@@ -64,16 +66,17 @@ export function StationCertificates({ stationId }: StationCertificatesProps): Re
   const [installCertType, setInstallCertType] = useState('V2GRootCertificate');
   const [installPem, setInstallPem] = useState('');
 
+  const { page, setPage, pageSize, pageCount } = useListPage();
   const {
     data: certs,
     isLoading,
     isError,
     refetch,
   } = useQuery({
-    queryKey: ['stations', stationId, 'certificates'],
+    queryKey: ['stations', stationId, 'certificates', page, pageSize],
     queryFn: () =>
       api.get<{ data: StationCertificate[]; total: number }>(
-        `/v1/stations/${stationId}/certificates?limit=50`,
+        `/v1/stations/${stationId}/certificates?page=${String(page)}&limit=${String(pageSize)}`,
       ),
   });
 
@@ -164,6 +167,7 @@ export function StationCertificates({ stationId }: StationCertificatesProps): Re
             </TableBody>
           </Table>
         )}
+        <Pagination page={page} totalPages={pageCount(certs?.total ?? 0)} onPageChange={setPage} />
       </TabPanel>
 
       {canManage && (
@@ -181,10 +185,18 @@ export function StationCertificates({ stationId }: StationCertificatesProps): Re
                     setInstallCertType(e.target.value);
                   }}
                 >
-                  <option value="V2GRootCertificate">V2G Root Certificate</option>
-                  <option value="MORootCertificate">MO Root Certificate</option>
-                  <option value="CSMSRootCertificate">CSMS Root Certificate</option>
-                  <option value="ManufacturerRootCertificate">Manufacturer Root Certificate</option>
+                  <option value="V2GRootCertificate">
+                    {t('pnc.certificateTypes.V2GRootCertificate')}
+                  </option>
+                  <option value="MORootCertificate">
+                    {t('pnc.certificateTypes.MORootCertificate')}
+                  </option>
+                  <option value="CSMSRootCertificate">
+                    {t('pnc.certificateTypes.CSMSRootCertificate')}
+                  </option>
+                  <option value="ManufacturerRootCertificate">
+                    {t('pnc.certificateTypes.ManufacturerRootCertificate')}
+                  </option>
                 </Select>
               </FormField>
               <FormField id="install-pem" label="PEM">

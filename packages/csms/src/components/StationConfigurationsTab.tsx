@@ -44,6 +44,7 @@ import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
 import { CancelButton } from '@/components/cancel-button';
 import { FormField } from '@/components/ui/form-field';
 import { useHasPermission } from '@/lib/auth';
+import { useListPage } from '@/hooks/use-list-page';
 
 interface StationVariable {
   id: number;
@@ -98,9 +99,8 @@ export function StationConfigurationsTab({
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const { toast } = useToast();
-  const [page, setPage] = useState(1);
+  const { page, setPage, pageSize: limit, pageCount } = useListPage();
   const [search, setSearch] = useState('');
-  const limit = 25;
   const variablesListSort = useListSort(STATION_VARIABLE_SORT_KEYS);
   // A new sort starts again at page 1.
   const variablesSort: ListSort<StationVariableSortKey> = {
@@ -221,7 +221,15 @@ export function StationConfigurationsTab({
   }
 
   const { data, isLoading, isError, refetch } = useQuery({
-    queryKey: ['stations', stationId, 'configurations', page, search, variablesListSort.params],
+    queryKey: [
+      'stations',
+      stationId,
+      'configurations',
+      page,
+      limit,
+      search,
+      variablesListSort.params,
+    ],
     queryFn: () => {
       const params = new URLSearchParams({ page: String(page), limit: String(limit) });
       if (search !== '') params.set('search', search);
@@ -232,7 +240,7 @@ export function StationConfigurationsTab({
     },
   });
 
-  const totalPages = data != null ? Math.ceil(data.total / limit) : 1;
+  const totalPages = pageCount(data?.total ?? 0);
   const refreshLabel = isRefreshing
     ? t('stations.refreshing')
     : t('stations.refreshConfigurations');

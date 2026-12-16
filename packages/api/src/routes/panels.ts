@@ -58,12 +58,12 @@ const createPanelBody = z.object({
     .number()
     .int()
     .refine((v) => (PANEL_VOLTAGES as readonly number[]).includes(v), {
-      message: `Voltage must be one of: ${PANEL_VOLTAGES.join(', ')}`,
+      error: `Voltage must be one of: ${PANEL_VOLTAGES.join(', ')}`,
     }),
   phases: z
     .number()
     .int()
-    .refine((v) => [1, 3].includes(v), { message: 'Phases must be 1 or 3' }),
+    .refine((v) => [1, 3].includes(v), { error: 'Phases must be 1 or 3' }),
   safetyMarginKw: z.number().min(0).max(10000).optional().default(0),
   oversubscriptionRatio: z.number().min(1.0).max(3.0).optional().default(1.0),
   phaseConnections: z
@@ -90,13 +90,13 @@ const updatePanelBody = z.object({
     .number()
     .int()
     .refine((v) => (PANEL_VOLTAGES as readonly number[]).includes(v), {
-      message: `Voltage must be one of: ${PANEL_VOLTAGES.join(', ')}`,
+      error: `Voltage must be one of: ${PANEL_VOLTAGES.join(', ')}`,
     })
     .optional(),
   phases: z
     .number()
     .int()
-    .refine((v) => [1, 3].includes(v), { message: 'Phases must be 1 or 3' })
+    .refine((v) => [1, 3].includes(v), { error: 'Phases must be 1 or 3' })
     .optional(),
   safetyMarginKw: z.number().min(0).max(10000).optional(),
   oversubscriptionRatio: z.number().min(1.0).max(3.0).optional(),
@@ -657,6 +657,9 @@ export function panelRoutes(app: FastifyInstance): void {
         response: {
           200: itemResponse(z.object({ success: z.literal(true) }).loose()),
           404: errorWith('Panel not found', [ERROR_CODES.PANEL_NOT_FOUND]),
+          409: errorWith('The panel is delegated or holds a member under a delegated panel', [
+            ERROR_CODES.LOCAL_CONTROLLER_CIRCUIT_INVALID,
+          ]),
         },
       },
     },

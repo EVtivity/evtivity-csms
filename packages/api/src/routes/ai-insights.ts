@@ -433,7 +433,7 @@ const feedbackBody = z
       ),
   })
   .refine((b) => !b.helpful || b.reason == null || b.reason.trim() === '', {
-    message: 'A reason is only taken with a wrong vote',
+    error: 'A reason is only taken with a wrong vote',
     path: ['reason'],
   });
 

@@ -1,7 +1,7 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { ThinkingLevel } from '@google/genai';
+import { createPartFromFunctionResponse, ThinkingLevel } from '@google/genai';
 import type { Content, GenerateContentParameters, Part } from '@google/genai';
 import { stripForeignProviderState } from '../../core/messages.js';
 import type {
@@ -72,13 +72,11 @@ async function partToGemini(
       };
     case 'tool_result':
       // Wrapped, never parsed: the result is untrusted text.
-      return {
-        functionResponse: {
-          id: part.toolCallId,
-          name: part.name,
-          response: part.isError ? { error: part.content } : { result: toolResultText(part) },
-        },
-      };
+      return createPartFromFunctionResponse(
+        part.toolCallId,
+        part.name,
+        part.isError ? { error: part.content } : { result: toolResultText(part) },
+      );
   }
 }
 

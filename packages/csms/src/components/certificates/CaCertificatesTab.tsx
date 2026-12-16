@@ -284,10 +284,18 @@ export function CaCertificatesTab(): React.JSX.Element {
                   setUploadCertType(e.target.value);
                 }}
               >
-                <option value="V2GRootCertificate">V2G Root Certificate</option>
-                <option value="MORootCertificate">MO Root Certificate</option>
-                <option value="CSMSRootCertificate">CSMS Root Certificate</option>
-                <option value="ManufacturerRootCertificate">Manufacturer Root Certificate</option>
+                <option value="V2GRootCertificate">
+                  {t('pnc.certificateTypes.V2GRootCertificate')}
+                </option>
+                <option value="MORootCertificate">
+                  {t('pnc.certificateTypes.MORootCertificate')}
+                </option>
+                <option value="CSMSRootCertificate">
+                  {t('pnc.certificateTypes.CSMSRootCertificate')}
+                </option>
+                <option value="ManufacturerRootCertificate">
+                  {t('pnc.certificateTypes.ManufacturerRootCertificate')}
+                </option>
               </Select>
             </FormField>
             <FormField id="upload-pem" label="PEM">

@@ -21,6 +21,7 @@ import { EditIconButton } from '@/components/edit-icon-button';
 import { RemoveIconButton } from '@/components/remove-icon-button';
 import { LoadingState } from '@/components/ui/content-state';
 import { SaveError } from '@/components/ui/field-error';
+import { useListPage } from '@/hooks/use-list-page';
 
 export interface AiConversationItem {
   id: string;
@@ -34,9 +35,6 @@ export interface AiConversationItem {
 }
 
 export const AI_CONVERSATIONS_KEY = ['ai-conversations'] as const;
-
-/** Conversations per page of the list. */
-export const AI_CONVERSATIONS_PAGE_SIZE = 20;
 
 interface ConversationListProps {
   activeId: string | null;
@@ -59,16 +57,16 @@ export function ConversationList({
   const queryClient = useQueryClient();
   const timezone = useUserTimezone();
   const [search, setSearchState] = useState('');
-  const [page, setPage] = useState(1);
+  const { page, setPage, pageSize, pageCount } = useListPage();
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState('');
   const [deleting, setDeleting] = useState<AiConversationItem | null>(null);
 
   const list = useQuery({
-    queryKey: [...AI_CONVERSATIONS_KEY, search, page],
+    queryKey: [...AI_CONVERSATIONS_KEY, search, page, pageSize],
     queryFn: () =>
       api.get<{ data: AiConversationItem[]; total: number }>(
-        `/v1/assistant/conversations?page=${String(page)}&limit=${String(AI_CONVERSATIONS_PAGE_SIZE)}${search !== '' ? `&search=${encodeURIComponent(search)}` : ''}`,
+        `/v1/assistant/conversations?page=${String(page)}&limit=${String(pageSize)}${search !== '' ? `&search=${encodeURIComponent(search)}` : ''}`,
       ),
     staleTime: 30_000,
     placeholderData: keepPreviousData,
@@ -79,7 +77,7 @@ export function ConversationList({
     setPage(1);
   }
 
-  const totalPages = Math.max(1, Math.ceil((list.data?.total ?? 0) / AI_CONVERSATIONS_PAGE_SIZE));
+  const totalPages = pageCount(list.data?.total ?? 0);
   // A delete that empties the last page steps back to the page before it.
   useEffect(() => {
     if (page > totalPages) setPage(totalPages);

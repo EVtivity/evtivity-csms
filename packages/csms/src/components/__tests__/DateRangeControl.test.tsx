@@ -177,10 +177,10 @@ describe('DateRangeControl', () => {
       expect(screen.getByTestId('date-range-control').className).toContain('sm:w-auto');
     });
 
-    it('offers every day from minDate to maxDate in both calendars when not linked', () => {
+    it('links the two calendars in the fields layout too', () => {
       const { container } = render(
         <DateRangeControl
-          linked={false}
+          layout="fields"
           from="2026-06-01"
           to="2026-06-10"
           minDate="2026-05-01"
@@ -189,10 +189,11 @@ describe('DateRangeControl', () => {
           onToChange={() => {}}
         />,
       );
-      for (const input of getDateInputs(container)) {
-        expect(input.getAttribute('data-min')).toBe('2026-05-01');
-        expect(input.getAttribute('data-max')).toBe('2026-06-30');
-      }
+      const [start, end] = getDateInputs(container);
+      expect(start?.getAttribute('data-min')).toBe('2026-05-01');
+      expect(start?.getAttribute('data-max')).toBe('2026-06-10');
+      expect(end?.getAttribute('data-min')).toBe('2026-06-01');
+      expect(end?.getAttribute('data-max')).toBe('2026-06-30');
     });
 
     it('accepts open ends', () => {

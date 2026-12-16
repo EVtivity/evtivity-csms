@@ -290,6 +290,8 @@ describe('clock-aligned meter values', () => {
     });
     await h.sim.plugIn(1);
     await h.sim.startCharging(1, 'TAG-1');
+    // No E13 resend, so the failure surfaces at once.
+    h.sim.setConfigValue('OCPPCommCtrlr.MessageAttempts#TransactionEvent', '1');
     h.sim.setConfigValue('AlignedDataCtrlr.Measurands', 'Energy.Active.Import.Register');
     failTx = true;
     await h.sim.sendClockAlignedMeterValues();
@@ -361,6 +363,8 @@ describe('Reset ImmediateAndResume (B13)', () => {
     h.sim.setConfigValue('TxCtrlr.ResumptionTimeout', '60');
     await h.sim.plugIn(1);
     await h.sim.startCharging(1, 'TAG-1');
+    // No E13 resend, so the failure surfaces at once.
+    h.sim.setConfigValue('OCPPCommCtrlr.MessageAttempts#TransactionEvent', '1');
     fail = true;
     await h.invoke('Reset', { type: 'ImmediateAndResume' });
     await vi.advanceTimersByTimeAsync(10);

@@ -68,14 +68,14 @@ const phasesField = z
   .number()
   .int()
   .refine((v) => (TRANSFORMER_PHASES as readonly number[]).includes(v), {
-    message: 'Phases must be 1 or 3',
+    error: 'Phases must be 1 or 3',
   })
   .describe('Number of phases (1 or 3)');
 const secondaryVoltageField = z
   .number()
   .int()
   .refine((v) => (PANEL_VOLTAGES as readonly number[]).includes(v), {
-    message: `Voltage must be one of: ${PANEL_VOLTAGES.join(', ')}`,
+    error: `Voltage must be one of: ${PANEL_VOLTAGES.join(', ')}`,
   })
   .nullable()
   .describe(

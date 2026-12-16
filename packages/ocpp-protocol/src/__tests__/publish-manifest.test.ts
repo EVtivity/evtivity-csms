@@ -32,6 +32,24 @@ describe('shared package manifests', () => {
     expect(publishManifestViolations(path.join(ROOT, 'packages', pkg), ROOT_VERSION)).toEqual([]);
   });
 
+  // OO-4: the published JavaScript carries no source comments (internal decision
+  // notes), while the declarations keep their JSDoc through a second, declaration
+  // only pass of the staging script.
+  it.each(PACKAGES)(
+    '%s publishes JavaScript without comments and declarations with JSDoc',
+    (pkg) => {
+      const config = JSON.parse(
+        readFileSync(path.join(ROOT, 'packages', pkg, 'tsconfig.publish.json'), 'utf8'),
+      ) as { compilerOptions: Record<string, unknown> };
+      expect(config.compilerOptions['removeComments']).toBe(true);
+      expect(config.compilerOptions['declaration']).toBe(false);
+      const stage = readFileSync(path.join(ROOT, 'scripts', 'stage-shared-packages.mjs'), 'utf8');
+      expect(stage).toMatch(
+        /'--declaration',\s*'--emitDeclarationOnly',\s*'--removeComments',\s*'false'/,
+      );
+    },
+  );
+
   // The Local Controller validates with the same Ajv the CSMS runs: the published
   // package names the exact versions of the CSMS lockfile, never a range.
   it('pins ajv and ajv-formats to the versions of the CSMS lockfile', () => {

@@ -42,6 +42,7 @@ import { ErrorState, EmptyState } from '@/components/ui/content-state';
 import { SaveError } from '@/components/ui/field-error';
 import { FormField } from '@/components/ui/form-field';
 import { useHasPermission } from '@/lib/auth';
+import { useClientPage } from '@/hooks/use-client-page';
 
 interface Schedule {
   id: number;
@@ -77,8 +78,6 @@ export function SchedulesTab(): React.JSX.Element {
   const canWriteReports = useHasPermission('reports:write');
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingSchedule, setEditingSchedule] = useState<Schedule | null>(null);
-  const [schedulePage, setSchedulePage] = useState(1);
-  const SCHEDULE_PAGE_SIZE = 10;
   const [deleteId, setDeleteId] = useState<number | null>(null);
 
   // Form state
@@ -115,6 +114,12 @@ export function SchedulesTab(): React.JSX.Element {
   });
 
   const schedules = schedulesResponse?.data;
+  const {
+    pageItems: schedulesOnPage,
+    page: schedulePage,
+    totalPages: scheduleTotalPages,
+    setPage: setSchedulePage,
+  } = useClientPage(schedules ?? []);
 
   const createMutation = useMutation({
     mutationFn: (body: Record<string, unknown>) => api.post('/v1/report-schedules', body),
@@ -312,103 +317,101 @@ export function SchedulesTab(): React.JSX.Element {
         )}
 
         <div className="space-y-4">
-          {schedules
-            ?.slice((schedulePage - 1) * SCHEDULE_PAGE_SIZE, schedulePage * SCHEDULE_PAGE_SIZE)
-            .map((schedule) => (
-              <Card key={schedule.id}>
-                <CardHeader>
-                  <div className="flex flex-col md:flex-row md:items-center justify-between gap-2 md:gap-4">
-                    <div className="flex items-center gap-2">
-                      <CardTitle className="text-lg">{schedule.name}</CardTitle>
-                      <Badge variant={schedule.isEnabled ? 'default' : 'secondary'}>
-                        {schedule.isEnabled ? t('reports.enabled') : t('reports.disabled')}
-                      </Badge>
-                    </div>
-                    {canWriteReports && (
-                      <div className="flex flex-wrap gap-2 *:grow sm:*:grow-0">
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() => {
-                            toggleMutation.mutate({
-                              id: schedule.id,
-                              isEnabled: !schedule.isEnabled,
-                            });
-                          }}
-                        >
-                          {schedule.isEnabled ? t('reports.disabled') : t('reports.enabled')}
-                        </Button>
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() => {
-                            runNowMutation.mutate(schedule.id);
-                          }}
-                          disabled={runningId === schedule.id}
-                          className="relative min-w-24"
-                        >
-                          <ButtonPendingLabel pending={runningId === schedule.id}>
-                            {t('reports.runNow')}
-                          </ButtonPendingLabel>
-                        </Button>
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() => {
-                            openEdit(schedule);
-                          }}
-                        >
-                          {t('reports.editSchedule')}
-                        </Button>
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() => {
-                            setDeleteId(schedule.id);
-                          }}
-                        >
-                          {t('reports.deleteSchedule')}
-                        </Button>
-                      </div>
-                    )}
+          {schedulesOnPage.map((schedule) => (
+            <Card key={schedule.id}>
+              <CardHeader>
+                <div className="flex flex-col md:flex-row md:items-center justify-between gap-2 md:gap-4">
+                  <div className="flex items-center gap-2">
+                    <CardTitle className="text-lg">{schedule.name}</CardTitle>
+                    <Badge variant={schedule.isEnabled ? 'default' : 'secondary'}>
+                      {schedule.isEnabled ? t('reports.enabled') : t('reports.disabled')}
+                    </Badge>
                   </div>
-                </CardHeader>
-                <CardContent>
-                  <div className="grid grid-cols-2 gap-4 text-sm md:grid-cols-4">
-                    <div>
-                      <span className="text-muted-foreground">{t('reports.reportType')}</span>
-                      <p>{t(`reports.types.${schedule.reportType}`, schedule.reportType)}</p>
+                  {canWriteReports && (
+                    <div className="flex flex-wrap gap-2 *:grow sm:*:grow-0">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => {
+                          toggleMutation.mutate({
+                            id: schedule.id,
+                            isEnabled: !schedule.isEnabled,
+                          });
+                        }}
+                      >
+                        {schedule.isEnabled ? t('reports.disabled') : t('reports.enabled')}
+                      </Button>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => {
+                          runNowMutation.mutate(schedule.id);
+                        }}
+                        disabled={runningId === schedule.id}
+                        className="relative min-w-24"
+                      >
+                        <ButtonPendingLabel pending={runningId === schedule.id}>
+                          {t('reports.runNow')}
+                        </ButtonPendingLabel>
+                      </Button>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => {
+                          openEdit(schedule);
+                        }}
+                      >
+                        {t('reports.editSchedule')}
+                      </Button>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => {
+                          setDeleteId(schedule.id);
+                        }}
+                      >
+                        {t('reports.deleteSchedule')}
+                      </Button>
                     </div>
-                    <div>
-                      <span className="text-muted-foreground">{t('reports.format')}</span>
-                      <p className="uppercase">{schedule.format}</p>
-                    </div>
-                    <div>
-                      <span className="text-muted-foreground">{t('reports.frequency')}</span>
-                      <p>{t(`reports.frequencies.${schedule.frequency}`, schedule.frequency)}</p>
-                    </div>
-                    <div>
-                      <span className="text-muted-foreground">{t('reports.reportPeriod')}</span>
-                      <p>{t(`reports.periods.${schedule.reportPeriod}`)}</p>
-                    </div>
-                    <div>
-                      <span className="text-muted-foreground">{t('reports.recipientEmails')}</span>
-                      <p>{schedule.recipientEmails.join(', ')}</p>
-                    </div>
-                    <div>
-                      <span className="text-muted-foreground">{t('reports.created')}</span>
-                      <p>{formatDateTime(schedule.createdAt, timezone)}</p>
-                    </div>
+                  )}
+                </div>
+              </CardHeader>
+              <CardContent>
+                <div className="grid grid-cols-2 gap-4 text-sm md:grid-cols-4">
+                  <div>
+                    <span className="text-muted-foreground">{t('reports.reportType')}</span>
+                    <p>{t(`reports.types.${schedule.reportType}`, schedule.reportType)}</p>
                   </div>
-                </CardContent>
-              </Card>
-            ))}
+                  <div>
+                    <span className="text-muted-foreground">{t('reports.format')}</span>
+                    <p className="uppercase">{schedule.format}</p>
+                  </div>
+                  <div>
+                    <span className="text-muted-foreground">{t('reports.frequency')}</span>
+                    <p>{t(`reports.frequencies.${schedule.frequency}`, schedule.frequency)}</p>
+                  </div>
+                  <div>
+                    <span className="text-muted-foreground">{t('reports.reportPeriod')}</span>
+                    <p>{t(`reports.periods.${schedule.reportPeriod}`)}</p>
+                  </div>
+                  <div>
+                    <span className="text-muted-foreground">{t('reports.recipientEmails')}</span>
+                    <p>{schedule.recipientEmails.join(', ')}</p>
+                  </div>
+                  <div>
+                    <span className="text-muted-foreground">{t('reports.created')}</span>
+                    <p>{formatDateTime(schedule.createdAt, timezone)}</p>
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
+          ))}
         </div>
 
-        {schedules != null && schedules.length > SCHEDULE_PAGE_SIZE && (
+        {scheduleTotalPages > 1 && (
           <Pagination
             page={schedulePage}
-            totalPages={Math.ceil(schedules.length / SCHEDULE_PAGE_SIZE)}
+            totalPages={scheduleTotalPages}
             onPageChange={setSchedulePage}
           />
         )}
@@ -541,7 +544,6 @@ export function SchedulesTab(): React.JSX.Element {
                 <FormField id="field-reports-date-range" label={t('reports.dateRange')} as="group">
                   <DateRangeControl
                     fullWidth
-                    linked={false}
                     from={dateFrom}
                     to={dateTo}
                     onFromChange={setDateFrom}

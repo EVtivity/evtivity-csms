@@ -21,6 +21,11 @@ const { results, replies, awaitPubSubReply, publishOcppCommand, writeAudit, getU
     };
   });
 
+// No station here is a member of a Local Controller zone (controller-zone-member.test.ts covers it).
+vi.mock('../lib/controller-zone-member.js', () => ({
+  isControllerZoneMemberIdentity: vi.fn(() => Promise.resolve(false)),
+  controllerZoneMessage: () => 'controller zone',
+}));
 vi.mock('@evtivity/lib', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   awaitPubSubReply,

@@ -34,6 +34,8 @@ export interface DetailNode {
   type?: 'panel' | 'circuit' | 'transformer';
   id: string;
   name: string;
+  /** Panels: the OCPP id of the local controller that shares the power below it. */
+  localController?: string | null;
   breakerRatingAmps: number;
   voltageV: number;
   phases: number;

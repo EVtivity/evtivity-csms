@@ -1,7 +1,6 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
@@ -19,6 +18,7 @@ import {
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/content-state';
 import { api } from '@/lib/api';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
+import { useListPage } from '@/hooks/use-list-page';
 
 export type FleetCardChange =
   | 'added'
@@ -56,8 +56,6 @@ export interface FleetCardHistoryEntry {
     viaApiKey: boolean;
   };
 }
-
-const PAGE_SIZE = 10;
 
 function memberText(member: HistoryMember | null, t: TFunction): string {
   if (member == null) return t('fleets.cards.history.someMember');
@@ -108,18 +106,18 @@ export function FleetCardHistoryDialog({
 }: FleetCardHistoryDialogProps): React.JSX.Element {
   const { t } = useTranslation();
   const timezone = useUserTimezone();
-  const [page, setPage] = useState(1);
-  const query = new URLSearchParams({ page: String(page), limit: String(PAGE_SIZE) });
+  const { page, setPage, pageSize, pageCount } = useListPage();
+  const query = new URLSearchParams({ page: String(page), limit: String(pageSize) });
 
   const { data, isLoading, isError, refetch } = useQuery({
-    queryKey: ['fleets', fleetId, 'cards', card.id, 'history', page],
+    queryKey: ['fleets', fleetId, 'cards', card.id, 'history', page, pageSize],
     queryFn: () =>
       api.get<{ data: FleetCardHistoryEntry[]; total: number }>(
         `/v1/fleets/${fleetId}/cards/${card.id}/history?${query.toString()}`,
       ),
   });
   const rows = data?.data ?? [];
-  const totalPages = Math.max(1, Math.ceil((data?.total ?? 0) / PAGE_SIZE));
+  const totalPages = pageCount(data?.total ?? 0);
 
   return (
     <Dialog

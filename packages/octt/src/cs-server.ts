@@ -6,7 +6,7 @@ import type { IncomingMessage } from 'node:http';
 import { createServer, type Server } from 'node:http';
 import { createServer as createHttpsServer, type Server as HttpsServer } from 'node:https';
 import { createServer as createNetServer, type Server as NetServer, type Socket } from 'node:net';
-import type { SecureContextOptions, SecureVersion, TLSSocket } from 'node:tls';
+import { TLSSocket, type SecureContextOptions, type SecureVersion } from 'node:tls';
 import { randomUUID, type X509Certificate } from 'node:crypto';
 import { tryParseJson } from '@evtivity/lib';
 import type { OcppVersion } from './types.js';
@@ -346,7 +346,8 @@ export class OcppTestServer {
   }
 
   private tlsInfo(req: IncomingMessage): TlsHandshakeInfo {
-    const socket = req.socket as TLSSocket;
+    const socket = req.socket;
+    if (!(socket instanceof TLSSocket)) throw new Error('TLS handshake info needs a TLS socket');
     const peer = socket.getPeerX509Certificate();
     return {
       protocol: socket.getProtocol(),

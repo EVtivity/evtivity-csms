@@ -133,6 +133,7 @@ const EVENT_FAMILY_PERMISSION: Readonly<Record<string, string>> = {
   authorize: 'tokens:read',
   invoice: 'invoices:read',
   station: 'stations:read',
+  localController: 'stations:read',
   ocpp: 'stations:read',
   command: 'stations:read',
   config: 'stations:read',

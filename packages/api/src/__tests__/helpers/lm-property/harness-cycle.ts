@@ -1,7 +1,7 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { stationRates } from '@evtivity/services/load-management-send';
+import { stationRates } from '@evtivity/load-rules/load-management-allocate';
 import { storedLimitsOf, allocateSite } from '@evtivity/services/load-management-site-allocation';
 import { parseAppliedAllocations } from '@evtivity/load-rules/load-limit-records';
 import { runSiteLoadManagement } from '@evtivity/services/load-management.service';

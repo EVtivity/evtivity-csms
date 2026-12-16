@@ -204,6 +204,27 @@ describe('1NCE field picking', () => {
     expect(event?.networkName).toBeNull();
   });
 
+  it('reads a cell id of 0 as absent and takes the E-UTRAN cell beside it (live 2026-12-15)', () => {
+    const live = pickEvent({
+      ...SPEC_EVENT,
+      detail: {
+        name: 'AT&T',
+        pdp_context: {
+          pdp_context_id: '1700000001',
+          ci: 0,
+          rat_type: 6,
+          gtp_v2_uli: { cgi: {}, eci: 123456789, rai: {}, sai: {}, tac: 1000 },
+        },
+      },
+    });
+    expect(live).toMatchObject({ cellId: '123456789', pdpContextId: '1700000001', ratType: 6 });
+    const placeholder = pickEvent({
+      ...SPEC_EVENT,
+      detail: { pdp_context: { pdp_context_id: '1', ci: 0, gtp_v2_uli: { cgi: {} } } },
+    });
+    expect(placeholder?.cellId).toBeNull();
+  });
+
   it('drops an event without an id or a time, and a field over the limit', () => {
     expect(pickEvent({ ...SPEC_EVENT, id: 'x' })).toBeNull();
     expect(pickEvent({ ...SPEC_EVENT, timestamp: 'yesterday' })).toBeNull();

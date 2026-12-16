@@ -107,6 +107,8 @@ export class HologramClient {
         method: req.method,
         headers,
         ...(req.body === undefined ? {} : { body: JSON.stringify(req.body) }),
+        // A redirect is refused, as for 1NCE (security review OO-I2).
+        redirect: 'error',
         signal: AbortSignal.timeout(this.timeoutMs),
       });
     } catch (err: unknown) {

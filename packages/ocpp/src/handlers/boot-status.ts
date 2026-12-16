@@ -6,6 +6,7 @@ import {
   db,
   chargingStations,
   getRegistrationPolicy,
+  isLocalControllerEnabled,
   stationAuditLog,
   writeAudit,
 } from '@evtivity/database';
@@ -19,6 +20,8 @@ export type BootRegistrationStatus = 'Accepted' | 'Pending' | 'Rejected';
  * onboarding status (OCPP 2.1 B01-B03, 1.6 section 4.2):
  *
  * - blocked: Rejected.
+ * - a station row that reported a LocalController component without being
+ *   registered as one: Rejected.
  * - pending, registration policy approval-required: Pending until an operator
  *   approves the station.
  * - pending, registration policy open: the station is accepted on this boot,
@@ -38,9 +41,29 @@ export async function resolveBootStatus(
   if (ctx.stationDbId == null) return 'Accepted';
   try {
     const [station] = await db
-      .select({ onboardingStatus: chargingStations.onboardingStatus })
+      .select({
+        onboardingStatus: chargingStations.onboardingStatus,
+        kind: chargingStations.kind,
+        localControllerReportedAt: chargingStations.localControllerReportedAt,
+      })
       .from(chargingStations)
       .where(eq(chargingStations.id, ctx.stationDbId));
+
+    // An identity not registered as a Local Controller that reported a
+    // LocalController component is never turned into one by itself (plan
+    // 8.1): Rejected until an operator registers it as a controller. With
+    // Local Controllers off it is an ordinary station.
+    if (
+      station?.kind === 'station' &&
+      station.localControllerReportedAt != null &&
+      (await isLocalControllerEnabled())
+    ) {
+      ctx.logger.warn(
+        { stationId: ctx.stationId },
+        `BootNotification rejected: unregistered Local Controller (${versionLabel})`,
+      );
+      return 'Rejected';
+    }
 
     if (station?.onboardingStatus === 'blocked') {
       ctx.logger.info(

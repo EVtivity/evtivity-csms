@@ -163,7 +163,7 @@ const ocpiTariffIdField = z
   .trim()
   .min(1)
   .max(36)
-  .refine((v) => OCPI_OBJECT_ID_PATTERN.test(v), { message: OCPI_OBJECT_ID_MESSAGE })
+  .refine((v) => OCPI_OBJECT_ID_PATTERN.test(v), { error: OCPI_OBJECT_ID_MESSAGE })
   .describe(
     'OCPI tariff id (Tariff.id, CiString(36)): 1 to 36 letters, digits, hyphens, periods, underscores or tildes, unique per partner',
   );

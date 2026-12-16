@@ -16,14 +16,18 @@ vi.mock('argon2', async (importActual) => {
   };
 });
 
-const { mockWriteAudit, mockGetRegistrationPolicy } = vi.hoisted(() => ({
-  mockWriteAudit: vi.fn(),
-  mockGetRegistrationPolicy: vi.fn(),
-}));
+const { mockWriteAudit, mockGetRegistrationPolicy, mockIsLocalControllerEnabled } = vi.hoisted(
+  () => ({
+    mockWriteAudit: vi.fn(),
+    mockGetRegistrationPolicy: vi.fn(),
+    mockIsLocalControllerEnabled: vi.fn(),
+  }),
+);
 vi.mock('@evtivity/database', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@evtivity/database')>()),
   writeAudit: mockWriteAudit,
   getRegistrationPolicy: mockGetRegistrationPolicy,
+  isLocalControllerEnabled: mockIsLocalControllerEnabled,
 }));
 
 import { hash, verify } from 'argon2';
@@ -280,6 +284,34 @@ describe('authenticateConnection', () => {
     expect(result.authenticated).toBe(false);
     expect(result.stationDbId).toBe('db-id-blocked');
     expect(result.error).toBe('Station is blocked');
+  });
+
+  it("refuses a Local Controller's own connection while Local Controllers are off (AUTH-I3)", async () => {
+    const row = {
+      id: 'db-id-lc',
+      security_profile: 0,
+      basic_auth_password_hash: null,
+      onboarding_status: 'accepted',
+      kind: 'local_controller',
+    };
+    mockIsLocalControllerEnabled.mockResolvedValueOnce(false);
+    const off = await authenticateConnection(
+      createMockRequest('/LC-1'),
+      logger,
+      createMockSql([row]),
+    );
+    expect(off.authenticated).toBe(false);
+    expect(off.failure).toBe('local_controller_disabled');
+    expect(rejectionFor(off).status).toBe(403);
+
+    mockIsLocalControllerEnabled.mockResolvedValueOnce(true);
+    const on = await authenticateConnection(
+      createMockRequest('/LC-1'),
+      logger,
+      createMockSql([row]),
+    );
+    expect(on.authenticated).toBe(true);
+    expect(on.localController).toBe(true);
   });
 
   it('accepts pending station', async () => {

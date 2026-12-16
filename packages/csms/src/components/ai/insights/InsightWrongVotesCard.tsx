@@ -1,14 +1,14 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Pagination } from '@/components/ui/pagination';
 import { Skeleton } from '@/components/ui/skeleton';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
-import { useInsightWrongVotes, WRONG_VOTES_PAGE_SIZE } from './insight-api';
+import { useInsightWrongVotes } from './insight-api';
 import { ErrorState } from '@/components/ui/content-state';
+import { useListPage } from '@/hooks/use-list-page';
 
 /**
  * Marked Wrong on the insight page (owner decision 2026-10-14): the wrong
@@ -26,14 +26,15 @@ export function InsightWrongVotesCard({
 }): React.JSX.Element | null {
   const { t } = useTranslation();
   const timezone = useUserTimezone();
-  const [page, setPage] = useState(1);
+  const { page, setPage, pageSize, pageCount } = useListPage();
   const { votes, total, isLoading, isError, refetch } = useInsightWrongVotes(
     insightId,
     page,
+    pageSize,
     wrongCount > 0,
   );
   if (wrongCount === 0) return null;
-  const totalPages = Math.max(1, Math.ceil(total / WRONG_VOTES_PAGE_SIZE));
+  const totalPages = pageCount(total);
   return (
     <Card data-testid="ai-insight-wrong-votes">
       <CardHeader>

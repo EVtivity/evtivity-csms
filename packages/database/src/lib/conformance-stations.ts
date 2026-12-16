@@ -1,7 +1,7 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { eq, sql, type SQL } from 'drizzle-orm';
+import { and, eq, sql, type SQL } from 'drizzle-orm';
 import type { AnyPgColumn } from 'drizzle-orm/pg-core';
 import { OCTT_TEST_DRIVER_EMAIL } from '@evtivity/lib';
 import { enqueueDriverAvatarPurge } from '@evtivity/lib/avatar-cleanup';
@@ -10,13 +10,17 @@ import { chargingStations } from '../schema/index.js';
 import { raiseStationSimHistoryFloor } from './sim-inventory.js';
 
 /**
- * Conformance test stations (OCTT). The conformance runners create a
- * temporary station per test and mark it `charging_stations.is_conformance`.
- * While they exist, operators never see or count them: every station list,
- * count, aggregate, export, publication and target outside the conformance
- * pages applies one of the predicates below, and the rows of those stations
- * (sessions, meter values, events) are left out of aggregates the same way.
- * Lookups of one station by id need no filter.
+ * Operator stations. Two kinds of charging_stations rows are never operator
+ * stations:
+ * - Conformance test stations (OCTT). The conformance runners create a
+ *   temporary station per test and mark it `charging_stations.is_conformance`.
+ * - Local Controllers (`kind = 'local_controller'`): the controller's own
+ *   connection, listed on the local controller pages only.
+ * Operators never see or count them as stations: every station list, count,
+ * aggregate, export, publication and target outside the conformance and local
+ * controller pages applies one of the predicates below, and the rows of those
+ * stations (sessions, meter values, events) are left out of aggregates the
+ * same way. Lookups of one station by id need no filter.
  */
 
 /** Station id prefix of every conformance station. */
@@ -31,32 +35,34 @@ export const CONFORMANCE_CS_STATION_ID_PREFIX = 'OCTT-CS-';
 
 /** SQL text: station row `alias` (a charging_stations alias) is an operator station. */
 export function operatorStationSql(alias: string): string {
-  return `${alias}.is_conformance = false`;
+  return `(${alias}.is_conformance = false AND ${alias}.kind = 'station')`;
 }
 
 /**
  * SQL text: `column` (a reference to a charging_stations.id value, such as
- * `cs.station_id` of a session) is not a conformance station. Null-safe: a
- * null column passes.
+ * `cs.station_id` of a session) is not a conformance station or Local
+ * Controller. Null-safe: a null column passes.
  */
 export function operatorStationIdSql(column: string): string {
-  return `NOT EXISTS (SELECT 1 FROM charging_stations conf_st WHERE conf_st.id = ${column} AND conf_st.is_conformance)`;
+  return `NOT EXISTS (SELECT 1 FROM charging_stations conf_st WHERE conf_st.id = ${column} AND (conf_st.is_conformance OR conf_st.kind <> 'station'))`;
 }
 
 /**
  * Drizzle: the station row is an operator station. Pass the table or alias
  * the query selects from (default `chargingStations`).
  */
-export function isOperatorStation(table: { isConformance: AnyPgColumn } = chargingStations): SQL {
-  return eq(table.isConformance, false);
+export function isOperatorStation(
+  table: { isConformance: AnyPgColumn; kind: AnyPgColumn } = chargingStations,
+): SQL {
+  return and(eq(table.isConformance, false), eq(table.kind, 'station')) as SQL;
 }
 
 /**
  * Drizzle: `column` (holds a charging_stations.id) is not a conformance
- * station. Null-safe.
+ * station or Local Controller. Null-safe.
  */
 export function inOperatorStation(column: AnyPgColumn | SQL): SQL {
-  return sql`NOT EXISTS (SELECT 1 FROM charging_stations conf_st WHERE conf_st.id = ${column} AND conf_st.is_conformance)`;
+  return sql`NOT EXISTS (SELECT 1 FROM charging_stations conf_st WHERE conf_st.id = ${column} AND (conf_st.is_conformance OR conf_st.kind <> 'station'))`;
 }
 
 // Deleting conformance data. The conformance runners and the worker sweep

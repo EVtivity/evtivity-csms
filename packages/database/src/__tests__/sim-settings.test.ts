@@ -13,6 +13,7 @@ import {
   clearSimSettingsCache,
   getSimGeneralSettings,
   getSimProviderSettings,
+  isSimProviderSwitchOn,
   parseSimSettings,
 } from '../lib/sim-settings.js';
 
@@ -132,5 +133,28 @@ describe('getSimGeneralSettings', () => {
     const settings = await getSimGeneralSettings();
     expect(settings.stationSignalEnabled).toBe(false);
     expect(settings.signalAlertBelowDbm).toBeNull();
+  });
+});
+
+describe('isSimProviderSwitchOn', () => {
+  it('is on when either provider switch is true, cached a minute and cleared', async () => {
+    mockWhere.mockResolvedValue([
+      { key: 'sim.hologram.enabled', value: false },
+      { key: 'sim.1nce.enabled', value: true },
+    ]);
+    expect(await isSimProviderSwitchOn()).toBe(true);
+    mockWhere.mockResolvedValue([{ key: 'sim.hologram.enabled', value: false }]);
+    expect(await isSimProviderSwitchOn()).toBe(true);
+    clearSimSettingsCache();
+    expect(await isSimProviderSwitchOn()).toBe(false);
+    mockWhere.mockResolvedValue([{ key: 'sim.hologram.enabled', value: 'true' }]);
+    clearSimSettingsCache();
+    expect(await isSimProviderSwitchOn()).toBe(false);
+    expect(mockWhere).toHaveBeenCalledTimes(3);
+  });
+
+  it('reads as off when the first read fails', async () => {
+    mockWhere.mockRejectedValue(new Error('database down'));
+    expect(await isSimProviderSwitchOn()).toBe(false);
   });
 });

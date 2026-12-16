@@ -1,7 +1,7 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { useEffect, useState } from 'react';
+import { useEffect } from 'react';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { api } from '@/lib/api';
@@ -14,6 +14,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import { useListPage } from '@/hooks/use-list-page';
 
 interface Notification {
   id: number;
@@ -27,9 +28,6 @@ interface NotificationsResponse {
   data: Notification[];
   total: number;
 }
-
-/** Notifications per page of the drawer. */
-export const NOTIFICATIONS_PAGE_SIZE = 20;
 
 function relativeTime(dateStr: string, locale: string): string {
   const diffSeconds = Math.floor((Date.now() - new Date(dateStr).getTime()) / 1000);
@@ -51,7 +49,7 @@ interface NotificationDrawerProps {
 export function NotificationDrawer({ open, onClose }: NotificationDrawerProps): React.JSX.Element {
   const { t, i18n } = useTranslation();
   const queryClient = useQueryClient();
-  const [page, setPage] = useState(1);
+  const { page, setPage, pageSize, pageCount } = useListPage();
 
   // A reopened drawer starts on the newest notifications.
   useEffect(() => {
@@ -59,16 +57,16 @@ export function NotificationDrawer({ open, onClose }: NotificationDrawerProps): 
   }, [open]);
 
   const { data, isLoading, isError, refetch } = useQuery({
-    queryKey: ['portal-notifications', page],
+    queryKey: ['portal-notifications', page, pageSize],
     queryFn: () =>
       api.get<NotificationsResponse>(
-        `/v1/portal/notifications?page=${String(page)}&limit=${String(NOTIFICATIONS_PAGE_SIZE)}`,
+        `/v1/portal/notifications?page=${String(page)}&limit=${String(pageSize)}`,
       ),
     enabled: open,
     placeholderData: keepPreviousData,
   });
 
-  const totalPages = Math.max(1, Math.ceil((data?.total ?? 0) / NOTIFICATIONS_PAGE_SIZE));
+  const totalPages = pageCount(data?.total ?? 0);
   // The list shrank past the current page: step back to the last page.
   useEffect(() => {
     if (page > totalPages) setPage(totalPages);

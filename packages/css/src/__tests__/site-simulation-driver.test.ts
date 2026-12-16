@@ -78,6 +78,25 @@ const actions = (p: { publish: ReturnType<typeof vi.fn> }): string[] =>
   p.publish.mock.calls.map((c) => (JSON.parse(String(c[1])) as { action: string }).action);
 
 describe('SiteSimulationDriver', () => {
+  it('counts only operator stations as real stations, so a Local Controller keeps the run live', async () => {
+    const queries: string[] = [];
+    const sql = ((strings: TemplateStringsArray, ...values: unknown[]) => {
+      queries.push(strings.join('?'));
+      return (
+        fakeSql({ provider: 'simulated' }) as unknown as (
+          s: TemplateStringsArray,
+          ...v: unknown[]
+        ) => Promise<unknown>
+      )(strings, ...values);
+    }) as unknown as postgres.Sql;
+    await new SiteSimulationDriver(sql, pubsub(), () => 0).refresh();
+    const runQuery = queries.find((q) => q.includes('FROM site_simulation_runs')) ?? '';
+    // The same rule as the start route's operator station check (kind station, not conformance).
+    expect(runQuery).toMatch(
+      /cs\.is_simulator = false\s+AND cs\.is_conformance = false AND cs\.kind = 'station'/,
+    );
+  });
+
   it('drives the run site while payments are test only', async () => {
     const p = pubsub();
     const driver = new SiteSimulationDriver(fakeSql({ provider: 'simulated' }), p, () => 0);

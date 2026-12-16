@@ -225,16 +225,16 @@ describe('AllocationChart', () => {
       get.mock.calls.map(([url]) => String(url)).filter((u) => u.includes('/allocations/sessions'));
     renderChart();
     expect(await screen.findByRole('button', { name: 'common.next' })).toBeTruthy();
-    expect(sessionUrls().at(-1)).toContain('page=1&limit=20');
+    expect(sessionUrls().at(-1)).toContain('page=1&limit=10');
     fireEvent.click(screen.getByRole('button', { name: 'common.next' }));
     await waitFor(() => {
-      expect(sessionUrls().at(-1)).toContain('page=2&limit=20');
+      expect(sessionUrls().at(-1)).toContain('page=2&limit=10');
     });
     fireEvent.change(screen.getByLabelText('loadManagement.chart.range'), {
       target: { value: '6h' },
     });
     await waitFor(() => {
-      expect(sessionUrls().at(-1)).toContain('page=1&limit=20');
+      expect(sessionUrls().at(-1)).toContain('page=1&limit=10');
     });
   });
 

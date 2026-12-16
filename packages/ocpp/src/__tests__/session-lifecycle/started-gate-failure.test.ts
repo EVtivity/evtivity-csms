@@ -17,8 +17,7 @@ function route(text: string): unknown[] {
 }
 
 function createSqlMock() {
-  const sqlFn = (strings: TemplateStringsArray, ...values: unknown[]): Promise<unknown[]> => {
-    void values;
+  const sqlFn = (strings: TemplateStringsArray, ..._values: unknown[]): Promise<unknown[]> => {
     const text = strings.join('?');
     sqlCalls.push(text);
     return Promise.resolve(route(text));

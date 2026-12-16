@@ -139,6 +139,7 @@
   "status": {
     "online": "Online",
     "offline": "Offline",
+    "offlineViaLocalController": "Offline (via local controller)",
     "available": "Available",
     "unavailable": "Unavailable",
     "faulted": "Faulted",
@@ -217,7 +218,8 @@
     "aiInsights": "AI Insights",
     "paymentTerminals": "Payment Terminals",
     "invoices": "Invoices",
-    "payments": "Payments"
+    "payments": "Payments",
+    "localControllers": "Local Controllers"
   },
   "roaming": {
     "subtitle": "Configure OCPI roaming partners, location publishing, sessions, CDRs, and tariff mappings.",
@@ -1710,7 +1712,6 @@
           "other": "Station: the signal read failed."
         }
       },
-      "fromProviderTitle": "From the Provider",
       "emptyNoIccid": "This station has no ICCID. Enter the ICCID of its SIM card on the Details tab, or wait until the station reports it.",
       "goToDetails": "Open the Details Tab",
       "emptyNoProvider": "No SIM provider is on.",
@@ -1793,7 +1794,9 @@
         "deviceModelChanged": "Device Model Changed",
         "firstDevice": "First Device",
         "signalLow": "Low Signal",
-        "signalRestored": "Signal Restored"
+        "signalRestored": "Signal Restored",
+        "simAttached": "SIM Attached",
+        "simDetached": "SIM Detached"
       },
       "disconnectReason": {
         "serverShutdown": "The CSMS restarted",
@@ -1807,7 +1810,6 @@
         "pending": "Cause Pending",
         "unknown": "Cause Unknown"
       },
-      "sessionEnded": "ended {{time}}",
       "cellIdValue": "cell {{cell}}",
       "sourceSim": "SIM",
       "sourceOcpp": "OCPP",
@@ -1869,6 +1871,23 @@
         "attachedElsewhere": "ICCID saved. Its SIM is attached to another station, so it was not attached to this station.",
         "simInactive": "ICCID saved. Its SIM is inactive, so it was not attached to this station. Reactivate it on its SIM page.",
         "attachConflict": "ICCID saved. Other changes to SIM attachments ran at the same time, so the SIM was not attached. Click Refresh on the Connectivity tab to attach it."
+      },
+      "changed": {
+        "title": "SIM Changed",
+        "text": "The station reported SIM {{to}} in place of SIM {{from}} on {{time}}.",
+        "unconfirmed": "Nothing is fetched from the provider for the new SIM until a user with access to every site confirms it."
+      },
+      "history": {
+        "title": "SIM History",
+        "empty": "No SIM has been attached to this station.",
+        "unconfirmed": "Unconfirmed",
+        "columns": {
+          "sim": "SIM",
+          "from": "From",
+          "to": "To",
+          "reason": "Reason",
+          "source": "Source"
+        }
       }
     },
     "simCoverage": {
@@ -1972,7 +1991,6 @@
       "deleteAttachedReason": "Detach the SIM before deleting it.",
       "inactiveReason": "This SIM is inactive. Reactivate it first.",
       "noRecentAlerts": "No SIM alerts are stored for this SIM.",
-      "refreshTitle": "Provider Data",
       "refreshHint": "A Refresh reads the SIM provider only and sends nothing to a station. Opening this page fetches nothing.",
       "noProvider": "No SIM provider is known for this SIM yet. A Refresh looks it up.",
       "providerNotFound": "No enabled SIM provider knows this SIM.",
@@ -4795,12 +4813,31 @@
     "sessionsAtOnceHelp": "Applies to every RFID card that has no value of its own. A value set on a card replaces it for that card. A prepaid card always runs one session at a time. Enter a whole number from 1 to {{max}}.",
     "sessionsAtOnceInvalid": "Enter a whole number from 1 to {{max}}.",
     "sessionsAtOnceSaveFailed": "Failed to save. Please try again.",
+    "listPageSize": {
+      "title": "List Page Size",
+      "description": "How many rows each paged list shows per page in the CSMS and the driver portal. The size follows the width of the screen.",
+      "desktop": "Desktop",
+      "desktopHelp": "Screens 1280 pixels wide and wider. A whole number from 5 to 100.",
+      "tablet": "Tablet",
+      "tabletHelp": "Screens from 768 to 1279 pixels wide. A whole number from 5 to 100.",
+      "mobile": "Mobile",
+      "mobileHelp": "Screens narrower than 768 pixels. A whole number from 5 to 100.",
+      "invalid": "Enter a whole number from {{min}} to {{max}}.",
+      "saveFailed": "The list page size was not saved."
+    },
     "updateCheck": {
       "title": "Update Check",
       "description": "Tell admins when a newer EVtivity CSMS release is out.",
       "enabled": "Check for New Releases",
       "enabledDesc": "The server reads the latest release number from evtivity.com once a day, and admins see a notice on the dashboard when a newer release is out. Only the server's IP address reaches evtivity.com. Browsers never contact it. While this setting is off, nothing is sent.",
       "offEffect": "The server stops reading the latest release from evtivity.com, and admins no longer see a notice when a newer release is out."
+    },
+    "localController": {
+      "title": "Local Controllers",
+      "description": "Site gateways that relay stations to the CSMS and keep sharing power while the connection is down.",
+      "enabled": "Enable Local Controllers",
+      "enabledDesc": "Shows the Local Controllers page in the menu and lets stations connect through a registered local controller. While this setting is off, the CSMS does no local controller work and treats a station that reports itself as a controller as an ordinary station.",
+      "offEffect": "The Local Controllers page leaves the menu, its actions are refused, and the CSMS stops controller member lists, certificates and alerts."
     },
     "station": {
       "title": "Station",
@@ -4844,6 +4881,32 @@
       "defaultMaxPower": "Default EV Maximum Power (W)",
       "defaultMaxPowerHelp": "The EV power limit a profile assumes when the EV reports none. The maximum power of the connector still applies.",
       "defaultMaxPowerRange": "Enter a whole number of watts from {{min}} to {{max}}."
+    },
+    "localControllerCa": {
+      "title": "Local Controller CA",
+      "description": "The CA the CSMS uses to sign local controller server certificates automatically. Stations must trust its certificate. Without it, you sign each request on the controller page.",
+      "configured": "Configured",
+      "notConfigured": "Not Configured",
+      "generate": "Generate CA",
+      "upload": "Upload CA",
+      "generateDescription": "Creates a new ECDSA P-256 CA valid for 10 years. Its private key stays encrypted in the CSMS and is never shown.",
+      "uploadDescription": "Stores your own CA certificate and its private key. The certificate must be a CA that may sign certificates and stay valid for at least 90 more days. The key is stored encrypted and never shown.",
+      "replaceWarning": "This replaces the stored CA. Install the new CA certificate on your stations, then replace each controller certificate. Certificates the old CA signed stay valid until they expire.",
+      "subject": "Subject",
+      "source": "Source",
+      "sourceGenerated": "Generated by the CSMS",
+      "sourceUploaded": "Uploaded",
+      "validTo": "Valid Until",
+      "certificate": "CA Certificate",
+      "certificatePem": "CA Certificate (PEM)",
+      "privateKeyPem": "Private Key (PEM)",
+      "privateKeyHelp": "An unencrypted PEM key: ECDSA P-256, P-384, P-521 or RSA of at least 2048 bits.",
+      "proofHint": "Confirm it is you to change the CA.",
+      "trustHint": "Stations must trust this CA to accept a controller certificate: install it as the CSMS root certificate with Install CA on Members on the controller page, or on the station.",
+      "saved": "Local Controller CA saved.",
+      "dnsSuffix": "Controller Domain Suffix",
+      "dnsSuffixHelp": "The CSMS signs only controller names under this domain, for example lc.example.com for lc01.lc.example.com. Enter it without a leading dot. A generated CA is limited to it, so stations reject certificates for other names.",
+      "noDnsSuffix": "Not set: set up the CA again to sign automatically"
     }
   },
   "pnc": {
@@ -4883,7 +4946,13 @@
     "pending": "Pending",
     "submitted": "Submitted",
     "signed": "Signed",
-    "rejected": "Rejected"
+    "rejected": "Rejected",
+    "certificateTypes": {
+      "V2GRootCertificate": "V2G Root Certificate",
+      "MORootCertificate": "MO Root Certificate",
+      "CSMSRootCertificate": "CSMS Root Certificate",
+      "ManufacturerRootCertificate": "Manufacturer Root Certificate"
+    }
   },
   "notifications": {
     "title": "Notifications",
@@ -4953,6 +5022,7 @@
     "sessionAlertEvents": "Session Alerts",
     "paymentTerminalAlertEvents": "Payment Terminal Alerts",
     "loadManagementAlertEvents": "Load Management Alerts",
+    "localControllerAlertEvents": "Local Controller Alerts",
     "siteHostEvents": "Site Hosts",
     "mfaEvents": "Multi-Factor Auth",
     "tokenEvents": "Tokens",
@@ -4990,6 +5060,10 @@
       "session.EndRequestFailed": "Session End Failed",
       "paymentTerminal.Offline": "Payment Terminal Offline",
       "loadManagement.StationHeldCharging": "Charging Station Not Load Managed",
+      "localController.CertificateExpiring": "Local Controller Certificate Expiring",
+      "localController.Unregistered": "Unregistered Local Controller",
+      "localController.Offline": "Local Controller Offline",
+      "localController.Online": "Local Controller Back Online",
       "site.PayoutOnboarding": "Site Payout Onboarding",
       "driver.PasswordChanged": "Password Changed",
       "driver.MfaDisabled": "Two-Factor Authentication Disabled",
@@ -5255,7 +5329,6 @@
     "DOWNTIME_NOT_FOUND": "Excluded downtime record not found",
     "DRIVER_AI_NOTICE_OUTDATED": "The AI notice has changed. Read it and choose again",
     "DRIVER_ALREADY_IN_FLEET": "Driver is already in this fleet",
-    "DRIVER_CREATE_FAILED": "Failed to create driver",
     "DRIVER_NOT_FOUND": "Driver not found",
     "DRIVER_ERASED": "The driver was erased",
     "DRIVER_HAS_ACTIVE_SESSION": "The driver has an active charging session",
@@ -5515,6 +5588,7 @@
     "VEHICLE_NOT_FOUND": "Vehicle not found",
     "VENDOR_NOT_FOUND": "Vendor not found",
     "WEAK_PASSWORD": "Password does not meet complexity requirements",
+    "WEBHOOK_AUTH_INVALID": "Invalid credentials",
     "WEBHOOK_NOT_CONFIGURED": "Webhook not configured",
     "WEBHOOK_SIGNATURE_INVALID": "Invalid signature",
     "WEBHOOK_SIGNATURE_MISSING": "Missing webhook signature or credentials",
@@ -5694,7 +5768,18 @@
     "PAYMENT_ALLOCATION_EXISTS": "The payment is already allocated to this invoice",
     "PROVIDER_PAYMENT_LOCKED": "A payment captured by a payment provider cannot be allocated, released, reversed or refunded by hand",
     "PAYMENT_ALLOCATION_ALREADY_RELEASED": "The allocation was already released",
-    "RECEIVED_PAYMENT_NOT_FOUND": "Received payment not found"
+    "RECEIVED_PAYMENT_NOT_FOUND": "Received payment not found",
+    "LOCAL_CONTROLLER_NOT_FOUND": "Local controller not found",
+    "LOCAL_CONTROLLER_DNS_NAME_TAKEN": "Another local controller uses this DNS name",
+    "LOCAL_CONTROLLER_IN_USE": "Remove the members and the delegated panel of this local controller first",
+    "LOCAL_CONTROLLER_MEMBER_INVALID": "This station cannot join the local controller",
+    "LOCAL_CONTROLLER_CIRCUIT_INVALID": "The station cannot be placed there: it conflicts with a panel delegated to a local controller",
+    "LOCAL_CONTROLLER_DELEGATION_INVALID": "The panel cannot be delegated to this local controller",
+    "LOCAL_CONTROLLER_DISABLED": "Local controllers are turned off in Settings",
+    "LOCAL_CONTROLLER_STRATEGY_UNSUPPORTED": "Local controllers support Equal Share and station priority only",
+    "LOCAL_CONTROLLER_VERSION_UNSUPPORTED": "Update the local controller to a compatible version",
+    "LOCAL_CONTROLLER_CA_NOT_CONFIGURED": "Set up the Local Controller CA in Settings first",
+    "LOCAL_LIST_PUSH_IN_PROGRESS": "Another push to this station is in progress. Try again in a moment."
   },
   "logs": {
     "title": "Logs",
@@ -6224,7 +6309,31 @@
     "invalidRetryInterval": "Enter a whole number of seconds from 1 to {{max}}",
     "installInPast": "Enter a time in the future",
     "stationDecides": "Station decides",
-    "afterDownload": "After the download"
+    "afterDownload": "After the download",
+    "serveFromLocalController": "Serve From Local Controller",
+    "serveFromLocalControllerHelp": "Check this to let each local controller download the firmware once and serve it to its member stations over its own TLS address. Stations that are not members of a local controller download from the firmware URL as before.",
+    "firmwareChecksum": "Firmware MD5 Checksum",
+    "firmwareChecksumHelp": "The MD5 of the whole firmware file, 32 hexadecimal characters. Each local controller checks the downloaded file against it before it serves the file.",
+    "invalidChecksum": "Enter the MD5 checksum as 32 hexadecimal characters.",
+    "servedFromLocalControllers": "Yes, MD5 {{checksum}}",
+    "publicationsTitle": "Local Controllers",
+    "publicationsDescription": "Each local controller downloads the firmware once and serves it to its member stations. Its members get the update once it is published, and fail when it cannot publish the file.",
+    "publicationController": "Local Controller",
+    "publicationLocation": "Download Address",
+    "publicationStatuses": {
+      "Pending": "Pending",
+      "DownloadScheduled": "Download Scheduled",
+      "Downloading": "Downloading",
+      "Downloaded": "Downloaded",
+      "DownloadPaused": "Download Paused",
+      "ChecksumVerified": "Checksum Verified",
+      "Published": "Published",
+      "DownloadFailed": "Download Failed",
+      "InvalidChecksum": "Invalid Checksum",
+      "PublishFailed": "Publish Failed",
+      "Rejected": "Rejected",
+      "CommandFailed": "Not Sent"
+    }
   },
   "smartCharging": {
     "title": "Smart Charging",
@@ -6799,6 +6908,8 @@
     "autoSaved": "Auto saved",
     "limitUnitHint": "How load management picks the unit: it sends A when the station reports current limits, and also to a station with an AC EVSE that reports no units, which gets W only after it refused an A limit. A station that reports units without current gets W, as does a station with no known AC EVSE that reports nothing. A station that already accepted an A limit keeps A. An A limit bounds each phase's current; a W limit bounds only the total power.",
     "kindTransformer": "Transformer",
+    "localControllerZone": "Local Controller",
+    "managedByLocalController": "Managed by local controller {{name}}",
     "kindPanel": "Panel",
     "kindCircuit": "Circuit",
     "kindUnit": "Unit",
@@ -7233,13 +7344,13 @@
     "eventMessageTtlSeconds": "Event message TTL (seconds)",
     "eventMessageTtlSecondsDesc": "How long event-driven one-shot messages (payment failure, authorization required) stay on the station screen before auto-clearing. Used as the OCPP 2.x endDateTime and as an in-process fallback clear for OCPP 1.6.",
     "brandLine": "Brand Line",
-    "brandLineDesc": "Optional text used by the brandLine variable. Empty falls back to Company Name.",
+    "brandLineDesc": "Optional text used by the brandLine variable. Empty shows nothing, and the line is left out.",
     "displayLanguage": "Display Language",
     "displayLanguageDesc": "Default language of the station screens: picks the template language and formats prices, numbers, and the tax rate. A site can set its own on its Details tab.",
     "templateLanguage": "Template Language",
     "templateLanguageDesc": "Each state has a template per language. Stations show the templates in the display language.",
     "varCompanyName": "Company name from settings",
-    "varBrandLine": "Brand line from settings, or the company name when empty",
+    "varBrandLine": "Brand line from settings. Empty shows nothing",
     "varStationOcppId": "Station OCPP ID",
     "varSupportPhone": "Support phone from settings",
     "varPricingDisplay": "Pricing summary in the display language. Prices are net or gross per the price display setting in Settings > Company.",
@@ -9931,6 +10042,206 @@
       "refundReference": "Refund Reference",
       "refundOver": "At most {{amount}}.",
       "refundSuccess": "Refund recorded"
+    }
+  },
+  "localControllers": {
+    "title": "Local Controllers",
+    "subtitle": "Site gateways that relay your stations and keep a site running while the CSMS is unreachable.",
+    "create": "Register Local Controller",
+    "search": "Search",
+    "searchPlaceholder": "Search by identity, DNS name or site",
+    "noControllers": "No local controllers registered.",
+    "online": "Online",
+    "offline": "Offline",
+    "versionUnsupported": "Unsupported Version",
+    "filters": {
+      "site": "Site",
+      "allSites": "All Sites"
+    },
+    "columns": {
+      "identity": "Identity",
+      "site": "Site",
+      "dnsName": "DNS Name",
+      "status": "Status",
+      "version": "Version",
+      "members": "Members"
+    },
+    "fields": {
+      "identity": "OCPP Identity",
+      "site": "Site",
+      "dnsName": "DNS Name",
+      "securityProfile": "Security Profile",
+      "password": "Password",
+      "version": "Version",
+      "lastMessage": "Last Message",
+      "stationUrl": "Station URL",
+      "functions": "Functions",
+      "connection": "Own Connection"
+    },
+    "new": {
+      "title": "Register Local Controller",
+      "controllerTitle": "Local Controller",
+      "identityHelp": "The identity the controller uses on its own connection to the CSMS.",
+      "identityInvalid": "Use 1 to 128 letters, digits and * - _ = : + | @ .",
+      "dnsHelp": "The unique name stations reach the controller at. Its server certificate is signed for this name only.",
+      "dnsInvalid": "Enter a host name such as lc01.site.example. Wildcards and IP addresses are not allowed.",
+      "selectSite": "Select a site",
+      "profile2": "Profile 2: TLS with a password",
+      "profile3": "Profile 3: TLS with a client certificate",
+      "passwordHelp": "The commissioning password in the controller's bootstrap file, 16 to 40 characters.",
+      "passwordInvalid": "Use 16 to 40 letters, digits and * - _ = : + | @ .",
+      "profile3Help": "Install the controller's client certificate on its station page before it connects.",
+      "submit": "Register Local Controller"
+    },
+    "detail": {
+      "notFound": "Local controller not found.",
+      "tabs": {
+        "members": "Members",
+        "loadManagement": "Load Management"
+      },
+      "delete": "Delete Local Controller",
+      "deleteTitle": "Delete Local Controller",
+      "deleteDescription": "The controller and its connection record are deleted. Remove its members and its delegated panel first.",
+      "updateVersion": "Update the local controller to a version in {{range}}. Until then no panel can be delegated to it.",
+      "openConnection": "Open its connection, logs and commands"
+    },
+    "memberList": {
+      "title": "Member List",
+      "description": "The controller admits only the stations on this list. The CSMS sends it after every membership change and when the controller boots.",
+      "send": "Send Again",
+      "current": "Current",
+      "notCurrent": "Not Current",
+      "acceptedAt": "Last accepted {{time}}",
+      "accepted": "The controller accepted the member list.",
+      "rejected": "The controller refused the member list.",
+      "unreachable": "The controller could not be reached. It gets the list when it connects."
+    },
+    "certificate": {
+      "title": "Server Certificate",
+      "description": "The certificate stations check when they connect to the controller. The controller requests it and you sign it with the CA your stations trust, valid for at most 90 days.",
+      "expires": "Expires",
+      "none": "No certificate signed yet",
+      "customization": "Certificate Requests Supported",
+      "pendingRequest": "Request waiting for signature, received {{time}}",
+      "sign": "Sign Certificate",
+      "signTitle": "Sign Server Certificate",
+      "signDescription": "Paste the PEM chain signed by the CA your stations trust, leaf first. It must name only {{dns}} and be valid for at most 90 days.",
+      "chain": "Certificate Chain (PEM)",
+      "signed": "Certificate sent to the controller.",
+      "daysLeft_one": "{{count}} day left",
+      "daysLeft_other": "{{count}} days left",
+      "descriptionAutomatic": "The certificate stations check when they connect to the controller. The controller requests it and the CSMS signs it at once with the Local Controller CA, valid for 90 days.",
+      "signWithCaDescription": "Sign the waiting request with the Local Controller CA. The certificate names only {{dns}} and is valid for 90 days.",
+      "replace": {
+        "action": "Replace Certificate",
+        "title": "Replace Server Certificate",
+        "description": "Asks the controller to request a new server certificate now. The new request is checked and signed like any other; the current certificate stays in use until the new one is installed.",
+        "accepted": "The controller will request a new certificate.",
+        "rejected": "The controller refused to request a new certificate.",
+        "unreachable": "The controller is not connected."
+      },
+      "installCa": {
+        "action": "Install CA on Members",
+        "title": "Install the Local Controller CA",
+        "description": "Sends the Local Controller CA certificate to every connected member station as its CSMS root certificate, so the stations trust the controller server certificate. Offline members are skipped.",
+        "result": "CA certificate installed on {{accepted}} members, refused by {{rejected}}, not reached: {{unreachable}}."
+      },
+      "heldAfterRename": "The DNS name or the Local Controller CA changed: the next certificate request waits for you to sign it once with Sign Certificate, then signing is automatic again."
+    },
+    "members": {
+      "description": "Stations that connect through this controller. A station leaves from its own page.",
+      "station": "Station",
+      "selectStation": "Select a station",
+      "noEligible": "No station of this site can join",
+      "add": "Add Member",
+      "none": "No member stations yet.",
+      "columns": {
+        "station": "Station",
+        "status": "Status",
+        "protocol": "OCPP Version",
+        "securityProfile": "Security Profile"
+      }
+    },
+    "delegation": {
+      "description": "The panel whose stations the controller manages. The CSMS then sends the controller one budget for that panel.",
+      "panel": "Delegated Panel",
+      "help": "Every station under the panel must be a member, and the site must use Equal Share or station priority.",
+      "none": "No delegated panel"
+    },
+    "station": {
+      "join": "Connect Through Local Controller",
+      "joinTitle": "Connect Through Local Controller",
+      "joinDescription": "The station joins the controller. A connected OCPP 2.x station gets the controller address and restarts when idle. Enter the address by hand on an OCPP 1.6 or offline station.",
+      "leave": "Connect Directly",
+      "leaveTitle": "Connect Directly to the CSMS",
+      "leaveDescription": "The station leaves its controller. A connected OCPP 2.x station gets the CSMS address and restarts when idle. Enter the address by hand on an OCPP 1.6 or offline station.",
+      "controller": "Local Controller",
+      "selectController": "Select a local controller",
+      "noController": "No local controller at this site",
+      "interface": "Network Interface",
+      "selectInterface": "Select an interface",
+      "sent": "The station got the new address and connects there when idle.",
+      "manual": "Enter this address on the station: {{url}}",
+      "passwordChangeRequired": "The station password could not be changed (the station is offline or refused it). The controller relayed the old password: change it under Security on the station page.",
+      "memberOf": "This station connects through local controller",
+      "unregisteredTitle": "Unregistered Local Controller",
+      "unregisteredDescription": "This station reported itself as a local controller. Its boots are refused until it is registered as a local controller. Delete this station and register the controller under Local Controllers. If it is an ordinary station, clear the flag.",
+      "clearFlag": "Clear Flag",
+      "clearFlagTitle": "Clear Local Controller Flag",
+      "clearFlagDescription": "The station boots as an ordinary station again, and its later reports never flag it again. The change is audited.",
+      "flagCleared": "Local Controller flag cleared"
+    },
+    "functions": {
+      "title": "Functions",
+      "description": "What the controller does for its members. The CSMS sets them with SetVariables when they differ from what the controller reports.",
+      "edit": "Edit Functions",
+      "editTitle": "Edit Functions",
+      "editDescription": "Choose what the controller does. Proxy only relays messages and cannot be combined with another function. An offline controller gets the change at its next boot.",
+      "configured": "Set by the CSMS",
+      "reported": "Reported by the Controller",
+      "differs": "The controller reports other functions than the CSMS set. It gets them again at its next boot, or save them again.",
+      "invalid": "Choose at least one function. Proxy cannot be combined with another function.",
+      "accepted": "The controller accepted the functions",
+      "rejected": "The controller refused the functions",
+      "unreachable": "The controller did not answer",
+      "offline": "Saved. The controller gets them at its next boot.",
+      "names": {
+        "AuthorizationCache": "Authorization Cache",
+        "LocalAuthorizationList": "Local Authorization List",
+        "LocalLoadBalancing": "Local Load Balancing",
+        "Proxy": "Proxy"
+      }
+    },
+    "held": {
+      "title_one": "{{count}} transaction message held at the controller",
+      "title_other": "{{count}} transaction messages held at the controller",
+      "description": "The CSMS refused these transaction messages after three attempts. The controller keeps them and sends nothing more until you retry. Check the station logs, then retry.",
+      "entry_one": "{{station}}: {{count}} message since {{time}}",
+      "entry_other": "{{station}}: {{count}} messages since {{time}}",
+      "notMember": "(no longer a member)",
+      "retry": "Retry Held Messages",
+      "retryTitle": "Retry Held Messages",
+      "retryDescription": "The controller sends the held transaction messages to the CSMS again.",
+      "accepted_one": "The controller sends {{count}} message again",
+      "accepted_other": "The controller sends {{count}} messages again",
+      "rejected": "The controller refused the retry",
+      "unreachable": "The controller did not answer"
+    },
+    "update": {
+      "title": "Controller Software",
+      "description": "The software the local controller runs. An update installs a controller image named by its digest; the controller waits until no member charges unless you choose otherwise, and goes back to the previous image when the new one does not pass its health check within 10 minutes.",
+      "action": "Update Controller",
+      "currentVersion": "Current Version",
+      "dialogTitle": "Update Controller",
+      "dialogDescription": "The controller installs only an image from its configured repository, named by its digest, and refuses any other location. Progress shows on the Firmware Updates tab of the controller's station page.",
+      "imageReference": "Controller Image",
+      "imageReferenceHelp": "The controller image named by its digest, such as ghcr.io/evtivity/evtivity-local-controller@sha256: followed by 64 hexadecimal characters.",
+      "installWhileCharging": "Install Even While Sessions Run",
+      "installWhileChargingHelp": "Check this to install at once even while member stations charge. The controller restart closes their connections for a short time; their sessions continue under their own limits. Leave it unchecked to install once no member charges.",
+      "invalidImage": "Enter the image as <repository>@sha256: followed by 64 lowercase hexadecimal characters.",
+      "accepted": "The controller accepted the update.",
+      "rejected": "The controller refused the update.",
+      "unreachable": "The controller is not connected."
     }
   }
 }

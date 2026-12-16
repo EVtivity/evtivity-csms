@@ -124,6 +124,43 @@ export interface SimStoredStatus {
 }
 
 /** `GET /v1/stations/:id/sim`: what the last Refresh stored. */
+/** One SIM attachment of the station, open or closed. */
+export interface StationSimHistoryItem {
+  id: number;
+  /** The SIM, for its page; null when the reader may not open it. */
+  simId: string | null;
+  iccid: string;
+  source: string;
+  attachedAt: string;
+  detachedAt: string | null;
+  detachReason: string | null;
+  confirmed: boolean;
+}
+
+/** An ICCID shown with its first 6 and last 4 digits only. */
+export function maskIccid(iccid: string): string {
+  return iccid.length > 10 ? `${iccid.slice(0, 6)}…${iccid.slice(-4)}` : iccid;
+}
+
+/**
+ * The station's last SIM change: the newest closed attachment when the station
+ * reported another SIM (`iccid_changed`), with the attachment that followed it
+ * (null when none followed yet). Null when the newest change was another kind.
+ */
+export function lastSimChange(
+  history: readonly StationSimHistoryItem[],
+): { from: StationSimHistoryItem; to: StationSimHistoryItem | null } | null {
+  const closed = history
+    .filter((item) => item.detachedAt != null)
+    .sort((a, b) => Date.parse(b.detachedAt ?? '') - Date.parse(a.detachedAt ?? ''))[0];
+  if (closed?.detachReason !== 'iccid_changed') return null;
+  const closedAt = Date.parse(closed.detachedAt ?? '');
+  const next = history
+    .filter((item) => item.id !== closed.id && Date.parse(item.attachedAt) >= closedAt)
+    .sort((a, b) => Date.parse(a.attachedAt) - Date.parse(b.attachedAt))[0];
+  return { from: closed, to: next ?? null };
+}
+
 export interface StationSimStatus {
   provider: string | null;
   reason: SimStatusReason | null;
@@ -138,6 +175,8 @@ export interface StationSimStatus {
   } | null;
   /** The station's open SIM attachment, null without one. */
   attachment: StationSimAttachment | null;
+  /** The station's SIM attachments, newest first (absent from older replies). */
+  simHistory?: StationSimHistoryItem[];
   lastFetchedAt: string | null;
   /** The five newest stored SIM alerts (absent from older replies). */
   recentAlerts?: Array<{ kind: string; receivedAt: string }>;
@@ -589,4 +628,39 @@ export function timelineRows(
     for (const run of pending) rows.push({ type: 'gap', from: run.from, to: run.to });
   }
   return rows;
+}
+
+export interface TimelineDayGroup {
+  key: string;
+  /** The time of the group's first item, for its day heading; null for a Not Fetched row. */
+  at: string | null;
+  rows: TimelineRowData[];
+}
+
+/**
+ * The timeline rows grouped by their day in the time zone, in order: items of
+ * the same day share a group, and each Not Fetched row is a group of its own
+ * without a heading (its text names its days).
+ */
+export function timelineDayGroups(rows: TimelineRowData[], timezone: string): TimelineDayGroup[] {
+  const groups: TimelineDayGroup[] = [];
+  let current: TimelineDayGroup | null = null;
+  let currentDay: string | null = null;
+  for (const row of rows) {
+    if (row.type === 'gap') {
+      groups.push({ key: `gap-${row.from}-${row.to}`, at: null, rows: [row] });
+      current = null;
+      currentDay = null;
+      continue;
+    }
+    const day = zonedDate(new Date(row.item.at), timezone);
+    if (current != null && currentDay === day) {
+      current.rows.push(row);
+      continue;
+    }
+    current = { key: `day-${day}-${String(groups.length)}`, at: row.item.at, rows: [row] };
+    currentDay = day;
+    groups.push(current);
+  }
+  return groups;
 }

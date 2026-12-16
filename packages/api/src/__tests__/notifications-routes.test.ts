@@ -263,6 +263,7 @@ describe('Notification routes', () => {
     expect(body).toContain('driver.Welcome');
     expect(body).toContain('session.EndRequestFailed');
     expect(body).toContain('paymentTerminal.Offline');
+    expect(body).toContain('localController.Offline');
     expect(body).toContain('security.PaymentTerminalSettingsChanged');
     expect(body).toContain('fleet.DepartureAtRisk');
     expect(body).toContain('fleet.DepartureMissed');
@@ -704,6 +705,7 @@ describe('Notification routes', () => {
   it.each([
     'session.EndRequestFailed',
     'paymentTerminal.Offline',
+    'localController.Offline',
     'fleet.DepartureAtRisk',
     'operator.ForgotPassword',
     'station.Connected',

@@ -34,21 +34,21 @@ export const STATION_MESSAGE_DEFAULTS: Record<
   en: {
     available:
       '{{brandLine}}\n{{pricingDisplay}}\n{{#if taxRatePercent}}{{#if pricesIncludeTax}}incl.{{else}}excl.{{/if}} {{taxRatePercent}}% tax\n{{/if}}Plug in to start',
-    occupied: '{{brandLine}}\nTap card or open app\nto start charging',
+    occupied: '{{brandLine}}\nTap card or open app to start charging',
     reserved:
-      '{{brandLine}}\nReserved\n{{#if driverFirstName}}for {{driverFirstName}}{{/if}}\nuntil {{reservationExpiresAt}}',
+      '{{brandLine}}\nReserved{{#if driverFirstName}} for {{driverFirstName}}{{/if}} until {{reservationExpiresAt}}',
     charging:
       '{{brandLine}}\nCharging\n{{energyKwh}} kWh{{#if powerKw}} / {{powerKw}} kW{{/if}}\n{{costFormatted}}\n{{elapsedFormatted}}',
     suspended:
       '{{brandLine}}\nCharging paused\n{{#if idleFeeRate}}Idle fee {{idleFeeRate}} after grace{{/if}}',
     discharging: '{{brandLine}}\nDischarging to grid\n{{energyKwh}} kWh sent\n{{costFormatted}}',
-    faulted: '{{brandLine}}\nStation fault\nContact support\n{{supportPhone}}',
+    faulted: '{{brandLine}}\nStation fault\nContact support {{supportPhone}}',
     unavailable: '{{brandLine}}\nTemporarily unavailable',
     payment_failed:
       'Payment declined.\nUpdate your card in the app and try again.\n{{#if supportPhone}}Support: {{supportPhone}}{{/if}}',
-    payment_required: 'Add a payment method\nin the app to start charging.\n{{companyName}}',
-    guest_unauthorized: 'Guest payment not authorized.\nScan the QR code\nto restart checkout.',
-    unauthorized: 'Tap your RFID card\nor scan the QR code\nto authorize charging.',
+    payment_required: 'Add a payment method in the app to start charging.\n{{companyName}}',
+    guest_unauthorized: 'Guest payment not authorized.\nScan the QR code to restart checkout.',
+    unauthorized: 'Tap your RFID card or scan the QR code to authorize charging.',
     prepaid_exhausted:
       'Prepaid credit used up.\nCharging stopped.\n{{#if supportPhone}}Support: {{supportPhone}}{{/if}}',
     account_credit_limit:
@@ -56,11 +56,10 @@ export const STATION_MESSAGE_DEFAULTS: Record<
     card_monthly_limit:
       'Monthly limit of this card reached.\nCharging stopped.\n{{#if supportPhone}}Support: {{supportPhone}}{{/if}}',
     card_charge_scope:
-      'Card not allowed\nat this station.\n{{#if supportPhone}}Support: {{supportPhone}}{{/if}}',
+      'Card not allowed at this station.\n{{#if supportPhone}}Support: {{supportPhone}}{{/if}}',
     usage_limit:
       'Charging limit reached.\nCharging stopped.\n{{#if supportPhone}}Support: {{supportPhone}}{{/if}}',
-    terminal_card:
-      'Pay by card\nPresent your card\non the payment reader\nHold: {{terminalAmount}}',
+    terminal_card: 'Pay by card\nPresent your card on the payment reader\nHold: {{terminalAmount}}',
     terminal_result:
       '{{#if paymentApproved}}Payment approved.\n{{#if plugInAnyConnector}}Plug in at any connector.{{else}}Charging starts now.{{/if}}{{else}}Payment not approved.\nNo charge was made.{{/if}}',
     terminal_receipt: 'Paid {{terminalAmount}}\nReceipt: {{receiptUrl}}',
@@ -68,22 +67,22 @@ export const STATION_MESSAGE_DEFAULTS: Record<
   de: {
     available:
       '{{brandLine}}\n{{pricingDisplay}}\n{{#if taxRatePercent}}{{#if pricesIncludeTax}}inkl.{{else}}zzgl.{{/if}} {{taxRatePercent}} % MwSt.\n{{/if}}Zum Starten einstecken',
-    occupied: '{{brandLine}}\nKarte vorhalten oder\nApp öffnen zum Laden',
+    occupied: '{{brandLine}}\nKarte vorhalten oder App öffnen zum Laden',
     reserved:
-      '{{brandLine}}\nReserviert\n{{#if driverFirstName}}für {{driverFirstName}}{{/if}}\nbis {{reservationExpiresAt}}',
+      '{{brandLine}}\nReserviert{{#if driverFirstName}} für {{driverFirstName}}{{/if}} bis {{reservationExpiresAt}}',
     charging:
       '{{brandLine}}\nLädt\n{{energyKwh}} kWh{{#if powerKw}} / {{powerKw}} kW{{/if}}\n{{costFormatted}}\n{{elapsedFormatted}}',
     suspended:
       '{{brandLine}}\nLaden pausiert\n{{#if idleFeeRate}}Standgebühr {{idleFeeRate}} nach Karenzzeit{{/if}}',
     discharging:
       '{{brandLine}}\nRückspeisung ins Netz\n{{energyKwh}} kWh abgegeben\n{{costFormatted}}',
-    faulted: '{{brandLine}}\nStörung\nSupport kontaktieren\n{{supportPhone}}',
+    faulted: '{{brandLine}}\nStörung\nSupport kontaktieren {{supportPhone}}',
     unavailable: '{{brandLine}}\nVorübergehend nicht verfügbar',
     payment_failed:
       'Zahlung abgelehnt.\nKarte in der App aktualisieren und erneut versuchen.\n{{#if supportPhone}}Support: {{supportPhone}}{{/if}}',
-    payment_required: 'Zahlungsmittel in der App\nhinzufügen, um zu laden.\n{{companyName}}',
-    guest_unauthorized: 'Gastzahlung nicht autorisiert.\nQR-Code scannen,\num neu zu starten.',
-    unauthorized: 'RFID-Karte vorhalten\noder QR-Code scannen,\num das Laden freizugeben.',
+    payment_required: 'Zahlungsmittel in der App hinzufügen, um zu laden.\n{{companyName}}',
+    guest_unauthorized: 'Gastzahlung nicht autorisiert.\nQR-Code scannen, um neu zu starten.',
+    unauthorized: 'RFID-Karte vorhalten oder QR-Code scannen, um das Laden freizugeben.',
     prepaid_exhausted:
       'Prepaid-Guthaben aufgebraucht.\nLaden beendet.\n{{#if supportPhone}}Support: {{supportPhone}}{{/if}}',
     account_credit_limit:
@@ -91,7 +90,7 @@ export const STATION_MESSAGE_DEFAULTS: Record<
     card_monthly_limit:
       'Monatslimit dieser Karte erreicht.\nLaden beendet.\n{{#if supportPhone}}Support: {{supportPhone}}{{/if}}',
     card_charge_scope:
-      'Karte an dieser Station\nnicht zugelassen.\n{{#if supportPhone}}Support: {{supportPhone}}{{/if}}',
+      'Karte an dieser Station nicht zugelassen.\n{{#if supportPhone}}Support: {{supportPhone}}{{/if}}',
     usage_limit:
       'Ladelimit erreicht.\nLaden beendet.\n{{#if supportPhone}}Support: {{supportPhone}}{{/if}}',
     terminal_card:
@@ -103,23 +102,23 @@ export const STATION_MESSAGE_DEFAULTS: Record<
   es: {
     available:
       '{{brandLine}}\n{{pricingDisplay}}\n{{#if taxRatePercent}}{{#if pricesIncludeTax}}Impuestos incluidos{{else}}Impuestos no incluidos{{/if}} ({{taxRatePercent}} %)\n{{/if}}Conecte para iniciar',
-    occupied: '{{brandLine}}\nAcerque su tarjeta o\nabra la app para cargar',
+    occupied: '{{brandLine}}\nAcerque su tarjeta o abra la app para cargar',
     reserved:
-      '{{brandLine}}\nReservado\n{{#if driverFirstName}}para {{driverFirstName}}{{/if}}\nhasta {{reservationExpiresAt}}',
+      '{{brandLine}}\nReservado{{#if driverFirstName}} para {{driverFirstName}}{{/if}} hasta {{reservationExpiresAt}}',
     charging:
       '{{brandLine}}\nCargando\n{{energyKwh}} kWh{{#if powerKw}} / {{powerKw}} kW{{/if}}\n{{costFormatted}}\n{{elapsedFormatted}}',
     suspended:
       '{{brandLine}}\nCarga en pausa\n{{#if idleFeeRate}}Tarifa por inactividad {{idleFeeRate}} tras el periodo de gracia{{/if}}',
     discharging:
       '{{brandLine}}\nDescargando a la red\n{{energyKwh}} kWh enviados\n{{costFormatted}}',
-    faulted: '{{brandLine}}\nFallo en la estación\nContacte con soporte\n{{supportPhone}}',
+    faulted: '{{brandLine}}\nFallo en la estación\nContacte con soporte {{supportPhone}}',
     unavailable: '{{brandLine}}\nNo disponible temporalmente',
     payment_failed:
       'Pago rechazado.\nActualice su tarjeta en la app e inténtelo de nuevo.\n{{#if supportPhone}}Soporte: {{supportPhone}}{{/if}}',
-    payment_required: 'Añada un método de pago\nen la app para cargar.\n{{companyName}}',
+    payment_required: 'Añada un método de pago en la app para cargar.\n{{companyName}}',
     guest_unauthorized:
-      'Pago de invitado no autorizado.\nEscanee el código QR\npara reiniciar el pago.',
-    unauthorized: 'Acerque su tarjeta RFID\no escanee el código QR\npara autorizar la carga.',
+      'Pago de invitado no autorizado.\nEscanee el código QR para reiniciar el pago.',
+    unauthorized: 'Acerque su tarjeta RFID o escanee el código QR para autorizar la carga.',
     prepaid_exhausted:
       'Saldo prepago agotado.\nCarga detenida.\n{{#if supportPhone}}Soporte: {{supportPhone}}{{/if}}',
     account_credit_limit:
@@ -127,7 +126,7 @@ export const STATION_MESSAGE_DEFAULTS: Record<
     card_monthly_limit:
       'Límite mensual de esta tarjeta alcanzado.\nCarga detenida.\n{{#if supportPhone}}Soporte: {{supportPhone}}{{/if}}',
     card_charge_scope:
-      'Tarjeta no permitida\nen esta estación.\n{{#if supportPhone}}Soporte: {{supportPhone}}{{/if}}',
+      'Tarjeta no permitida en esta estación.\n{{#if supportPhone}}Soporte: {{supportPhone}}{{/if}}',
     usage_limit:
       'Límite de carga alcanzado.\nCarga detenida.\n{{#if supportPhone}}Soporte: {{supportPhone}}{{/if}}',
     terminal_card: 'Pago con tarjeta\nAcerque la tarjeta al lector\nRetención: {{terminalAmount}}',
@@ -138,21 +137,21 @@ export const STATION_MESSAGE_DEFAULTS: Record<
   zh: {
     available:
       '{{brandLine}}\n{{pricingDisplay}}\n{{#if taxRatePercent}}{{#if pricesIncludeTax}}含税{{else}}不含税{{/if}}（税率 {{taxRatePercent}}%）\n{{/if}}插枪即可开始充电',
-    occupied: '{{brandLine}}\n请刷卡或打开应用\n开始充电',
+    occupied: '{{brandLine}}\n请刷卡或打开应用开始充电',
     reserved:
-      '{{brandLine}}\n已预约\n{{#if driverFirstName}}预约人：{{driverFirstName}}{{/if}}\n保留至 {{reservationExpiresAt}}',
+      '{{brandLine}}\n已预约{{#if driverFirstName}}（预约人：{{driverFirstName}}）{{/if}}，保留至 {{reservationExpiresAt}}',
     charging:
       '{{brandLine}}\n充电中\n{{energyKwh}} kWh{{#if powerKw}} / {{powerKw}} kW{{/if}}\n{{costFormatted}}\n{{elapsedFormatted}}',
     suspended:
       '{{brandLine}}\n充电已暂停\n{{#if idleFeeRate}}宽限期后收取占位费 {{idleFeeRate}}{{/if}}',
     discharging: '{{brandLine}}\n正在向电网放电\n已放电 {{energyKwh}} kWh\n{{costFormatted}}',
-    faulted: '{{brandLine}}\n充电桩故障\n请联系客服\n{{supportPhone}}',
+    faulted: '{{brandLine}}\n充电桩故障\n请联系客服 {{supportPhone}}',
     unavailable: '{{brandLine}}\n暂时无法使用',
     payment_failed:
       '支付被拒绝。\n请在应用中更新银行卡后重试。\n{{#if supportPhone}}客服：{{supportPhone}}{{/if}}',
-    payment_required: '请在应用中添加\n支付方式后充电。\n{{companyName}}',
-    guest_unauthorized: '访客支付未获授权。\n请扫描二维码\n重新结账。',
-    unauthorized: '请刷 RFID 卡\n或扫描二维码\n授权充电。',
+    payment_required: '请在应用中添加支付方式后充电。\n{{companyName}}',
+    guest_unauthorized: '访客支付未获授权。\n请扫描二维码重新结账。',
+    unauthorized: '请刷 RFID 卡或扫描二维码授权充电。',
     prepaid_exhausted:
       '预付余额已用完。\n充电已停止。\n{{#if supportPhone}}客服：{{supportPhone}}{{/if}}',
     account_credit_limit:
@@ -171,21 +170,21 @@ export const STATION_MESSAGE_DEFAULTS: Record<
   'zh-TW': {
     available:
       '{{brandLine}}\n{{pricingDisplay}}\n{{#if taxRatePercent}}{{#if pricesIncludeTax}}含稅{{else}}未稅{{/if}}（稅率 {{taxRatePercent}}%）\n{{/if}}插槍即可開始充電',
-    occupied: '{{brandLine}}\n請感應卡片或開啟 App\n開始充電',
+    occupied: '{{brandLine}}\n請感應卡片或開啟 App 開始充電',
     reserved:
-      '{{brandLine}}\n已預約\n{{#if driverFirstName}}預約人：{{driverFirstName}}{{/if}}\n保留至 {{reservationExpiresAt}}',
+      '{{brandLine}}\n已預約{{#if driverFirstName}}（預約人：{{driverFirstName}}）{{/if}}，保留至 {{reservationExpiresAt}}',
     charging:
       '{{brandLine}}\n充電中\n{{energyKwh}} kWh{{#if powerKw}} / {{powerKw}} kW{{/if}}\n{{costFormatted}}\n{{elapsedFormatted}}',
     suspended:
       '{{brandLine}}\n充電已暫停\n{{#if idleFeeRate}}寬限期後收取佔位費 {{idleFeeRate}}{{/if}}',
     discharging: '{{brandLine}}\n正在向電網放電\n已放電 {{energyKwh}} kWh\n{{costFormatted}}',
-    faulted: '{{brandLine}}\n充電樁故障\n請聯絡客服\n{{supportPhone}}',
+    faulted: '{{brandLine}}\n充電樁故障\n請聯絡客服 {{supportPhone}}',
     unavailable: '{{brandLine}}\n暫時無法使用',
     payment_failed:
       '付款遭拒。\n請在 App 中更新信用卡後重試。\n{{#if supportPhone}}客服：{{supportPhone}}{{/if}}',
-    payment_required: '請在 App 中新增\n付款方式後充電。\n{{companyName}}',
-    guest_unauthorized: '訪客付款未獲授權。\n請掃描 QR 碼\n重新結帳。',
-    unauthorized: '請感應 RFID 卡\n或掃描 QR 碼\n授權充電。',
+    payment_required: '請在 App 中新增付款方式後充電。\n{{companyName}}',
+    guest_unauthorized: '訪客付款未獲授權。\n請掃描 QR 碼重新結帳。',
+    unauthorized: '請感應 RFID 卡或掃描 QR 碼授權充電。',
     prepaid_exhausted:
       '預付餘額已用完。\n充電已停止。\n{{#if supportPhone}}客服：{{supportPhone}}{{/if}}',
     account_credit_limit:

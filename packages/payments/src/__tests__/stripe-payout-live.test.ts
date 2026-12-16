@@ -38,6 +38,7 @@ describe.skipIf(!enabled)('Stripe payout onboarding against Stripe test mode', (
     provider = new StripePaymentProvider({
       client,
       publishableKey: 'pk_test_unused',
+      liveMode: false,
       webhookSecret: null,
       connectWebhookSecret: null,
     });

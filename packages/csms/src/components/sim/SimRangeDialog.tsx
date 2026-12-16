@@ -134,7 +134,6 @@ function SimRangeForm({
           <DateRangeControl
             layout="fields"
             id="sim-range"
-            linked={false}
             labels={{ from: t('common.startDate'), to: t('common.endDate') }}
             from={fromDate}
             to={toDate}

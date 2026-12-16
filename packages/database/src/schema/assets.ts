@@ -18,12 +18,17 @@ import {
   uniqueIndex,
   check,
   foreignKey,
+  type AnyPgColumn,
 } from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm';
 import { LOAD_ALLOCATION_STRATEGIES } from '@evtivity/load-rules/load-allocation';
 import type { SiteLayoutSettings } from '@evtivity/lib/site-layout';
 import { createId } from '../lib/id.js';
 import { users } from './identity.js';
+
+/** What a charging_stations row is: a charging station or a Local Controller. */
+export const STATION_KINDS = ['station', 'local_controller'] as const;
+export type StationKind = (typeof STATION_KINDS)[number];
 
 export const chargingStationStatusEnum = pgEnum('charging_station_status', [
   'available',
@@ -246,10 +251,44 @@ export const chargingStations = pgTable(
     // The operator's data plan choice for this station; null uses the SIM or
     // site rule (resolveDataPlan). Written only by setStationDataPlan.
     dataPlan: stationDataPlanEnum('data_plan'),
+    // 'station': a charging station. 'local_controller': an OCPP Local
+    // Controller's own connection (it has a local_controllers row); every
+    // station list, count, metric and target leaves it out through the
+    // operator station helpers (lib/conformance-stations.ts). Set only at
+    // registration (local-controller.service.ts).
+    kind: varchar('kind', { length: 24 }).$type<StationKind>().notNull().default('station'),
+    // The Local Controller this station connects through (a member), null for
+    // a direct station. Written only by local-controller.service.ts.
+    localControllerId: text('local_controller_id').references(
+      (): AnyPgColumn => chargingStations.id,
+    ),
+    // A station that is not a registered Local Controller reported a
+    // LocalController component: its BootNotifications are Rejected while set
+    // (local controllers are registered first, never onboarded by themselves).
+    localControllerReportedAt: timestamp('local_controller_reported_at', { withTimezone: true }),
+    // An operator cleared the flag: the station is an ordinary station and is
+    // never flagged again by its reports (CSMS review L3).
+    localControllerFlagClearedAt: timestamp('local_controller_flag_cleared_at', {
+      withTimezone: true,
+    }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
+    index('idx_charging_stations_local_controller')
+      .on(table.localControllerId)
+      .where(sql`local_controller_id IS NOT NULL`),
+    check('charging_stations_kind_check', sql`${table.kind} IN ('station', 'local_controller')`),
+    // A Local Controller has a site (its site_id is the controller's site).
+    check(
+      'charging_stations_local_controller_site_check',
+      sql`${table.kind} <> 'local_controller' OR ${table.siteId} IS NOT NULL`,
+    ),
+    // A Local Controller is never a member of another one.
+    check(
+      'charging_stations_local_controller_member_check',
+      sql`${table.localControllerId} IS NULL OR ${table.kind} = 'station'`,
+    ),
     index('idx_charging_stations_availability').on(table.availability),
     index('idx_charging_stations_onboarding_status').on(table.onboardingStatus),
     index('idx_charging_stations_is_online').on(table.isOnline),

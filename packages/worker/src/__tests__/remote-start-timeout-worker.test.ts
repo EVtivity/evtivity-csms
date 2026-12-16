@@ -166,7 +166,10 @@ describe('createRemoteStartTimeoutWorker', () => {
     expect(bull.opts['concurrency']).toBe(5);
     mockHandle.mockResolvedValueOnce(undefined);
 
-    await bull.processor?.({ ...job, data: { kind: 'session', sessionId: 'ses_1' } } as Job);
+    await bull.processor?.({
+      ...job,
+      data: { kind: 'session', sessionId: 'ses_1' },
+    } as unknown as Job);
 
     expect(mockHandle).toHaveBeenCalledWith(
       { kind: 'session', sessionId: 'ses_1' },
@@ -183,12 +186,12 @@ describe('createRemoteStartTimeoutWorker', () => {
     mockFailed.mockRejectedValueOnce(new Error('log table down'));
 
     await expect(
-      bull.processor?.({ ...job, data: { kind: 'session', sessionId: 'ses_1' } } as Job),
+      bull.processor?.({ ...job, data: { kind: 'session', sessionId: 'ses_1' } } as unknown as Job),
     ).rejects.toThrow('provider timeout');
     expect(mockFailed).toHaveBeenCalledWith(11, expect.any(Number), 'provider timeout');
     expect(mockLog.warn).toHaveBeenCalled();
 
-    bull.onFailed?.(job as Job, new Error('provider timeout'));
+    bull.onFailed?.(job as unknown as Job, new Error('provider timeout'));
     bull.onFailed?.(undefined, new Error('ignored'));
     expect(mockLog.error).toHaveBeenCalledTimes(1);
   });

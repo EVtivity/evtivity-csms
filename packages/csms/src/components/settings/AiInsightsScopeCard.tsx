@@ -20,6 +20,7 @@ import { SavedMessage } from '@/components/saved-message';
 import { getErrorMessage } from '@/lib/error-message';
 import { ErrorState, EmptyState } from '@/components/ui/content-state';
 import { SaveError } from '@/components/ui/field-error';
+import { useClientPage } from '@/hooks/use-client-page';
 
 export interface ScopeSite {
   id: string;
@@ -42,8 +43,6 @@ interface ScopeStation {
 }
 
 export const AI_INSIGHT_SCOPE_KEY = ['settings', 'ai-insights-scope'] as const;
-
-const SITES_PER_PAGE = 20;
 
 /**
  * The stations of one site, loaded when its row opens. A station's switch
@@ -144,7 +143,6 @@ export function AiInsightsScopeCard({
   const [siteDraft, setSiteDraft] = useState<Map<string, boolean>>(new Map());
   const [stationDraft, setStationDraft] = useState<Map<string, boolean>>(new Map());
   const [search, setSearch] = useState('');
-  const [page, setPage] = useState(1);
   const siteListRef = useRef<HTMLDivElement>(null);
   const storedMode = data?.mode;
   useEffect(() => {
@@ -177,8 +175,8 @@ export function AiInsightsScopeCard({
     const q = search.trim().toLowerCase();
     return q === '' ? all : all.filter((s) => s.name.toLowerCase().includes(q));
   }, [data, search]);
-  const pageCount = Math.max(1, Math.ceil(sites.length / SITES_PER_PAGE));
-  const shown = sites.slice((page - 1) * SITES_PER_PAGE, page * SITES_PER_PAGE);
+  // A new search starts at page 1.
+  const { pageItems: shown, page, totalPages: pageCount, setPage } = useClientPage(sites, search);
 
   const disabled = !canWrite || opsOff;
   const dirty =
@@ -259,7 +257,6 @@ export function AiInsightsScopeCard({
                   value={search}
                   onDebouncedChange={(value) => {
                     setSearch(value);
-                    setPage(1);
                   }}
                   placeholder={t('settings.aiInsightsScope.search')}
                   resultCount={sites.length}

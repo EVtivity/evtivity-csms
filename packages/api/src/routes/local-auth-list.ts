@@ -27,6 +27,7 @@ import {
   isFleetEnabled,
   cardsOutsideScopeAtStation,
   client,
+  isLocalControllerEnabled,
 } from '@evtivity/database';
 import { isUnbillableFleetCard } from '@evtivity/lib/fleet-card';
 import {
@@ -46,6 +47,12 @@ import { paginatedResponse, itemResponse, errorWith } from '../lib/response-sche
 import { ERROR_CODES } from '../lib/error-codes.generated.js';
 import { sendOcppCommandAndWait } from '@evtivity/services/ocpp-command';
 import { ocppVersionMismatchReason } from '../lib/ocpp-version-mismatch.js';
+import { claimLocalListPush, releaseLocalListPush } from '../lib/local-list-sync.js';
+import {
+  localListSnapshot,
+  planLocalListUpdate,
+  reportedListVersion,
+} from '../lib/local-list-update.js';
 import { getUserSiteIds } from '../lib/site-access.js';
 import { siteInScope } from '../lib/site-scope.js';
 import { localAuthEntryListSort } from '../lib/sorts/local-auth-entry-list-sort.js';
@@ -115,6 +122,10 @@ const pushResponse = z
     status: z.string().describe('OCPP push result status (typically Accepted)'),
     entriesCount: z.number().describe('Number of entries pushed to the station'),
     version: z.number().describe('New version number recorded after the push'),
+    updateType: z
+      .enum(['Full', 'Differential'])
+      .describe('Differential when the station still held the list it last accepted, else Full'),
+    sentCount: z.number().describe('Entries sent (changes and removals for a Differential)'),
   })
   .loose();
 
@@ -151,10 +162,19 @@ async function getStation(stationId: string) {
       siteId: chargingStations.siteId,
       isOnline: chargingStations.isOnline,
       ocppProtocol: chargingStations.ocppProtocol,
+      kind: chargingStations.kind,
     })
     .from(chargingStations)
     .where(eq(chargingStations.id, stationId));
   return station;
+}
+
+/**
+ * A Local Controller is a local list target too (its own connection, LC02.FR.130),
+ * only while Local Controllers are on.
+ */
+async function localControllerTargetOff(kind: string): Promise<boolean> {
+  return kind === 'local_controller' && !(await isLocalControllerEnabled());
 }
 
 async function getOrCreateVersionRow(stationId: string) {
@@ -362,6 +382,7 @@ export function localAuthListRoutes(app: FastifyInstance): void {
         querystring: zodSchema(localAuthListQuery),
         response: {
           200: itemResponse(versionInfoItem),
+          400: errorWith('Local Controllers turned off', [ERROR_CODES.LOCAL_CONTROLLER_DISABLED]),
           404: errorWith('Station not found', [ERROR_CODES.STATION_NOT_FOUND]),
         },
       },
@@ -383,6 +404,13 @@ export function localAuthListRoutes(app: FastifyInstance): void {
       const siteIds = await getUserSiteIds(userId);
       if (!siteInScope(siteIds, station.siteId)) {
         await reply.status(404).send({ error: 'Station not found', code: 'STATION_NOT_FOUND' });
+        return;
+      }
+      if (await localControllerTargetOff(station.kind)) {
+        await reply.status(400).send({
+          error: 'Local controllers are turned off in Settings',
+          code: 'LOCAL_CONTROLLER_DISABLED',
+        });
         return;
       }
 
@@ -460,6 +488,7 @@ export function localAuthListRoutes(app: FastifyInstance): void {
         querystring: zodSchema(availableTokensQuery),
         response: {
           200: paginatedResponse(availableTokenItem),
+          400: errorWith('Local Controllers turned off', [ERROR_CODES.LOCAL_CONTROLLER_DISABLED]),
           404: errorWith('Station not found', [ERROR_CODES.STATION_NOT_FOUND]),
         },
       },
@@ -478,6 +507,13 @@ export function localAuthListRoutes(app: FastifyInstance): void {
       const siteIds = await getUserSiteIds(userId);
       if (!siteInScope(siteIds, station.siteId)) {
         await reply.status(404).send({ error: 'Station not found', code: 'STATION_NOT_FOUND' });
+        return;
+      }
+      if (await localControllerTargetOff(station.kind)) {
+        await reply.status(400).send({
+          error: 'Local controllers are turned off in Settings',
+          code: 'LOCAL_CONTROLLER_DISABLED',
+        });
         return;
       }
 
@@ -553,26 +589,33 @@ export function localAuthListRoutes(app: FastifyInstance): void {
     },
   );
 
-  // Push tracked entries to station via OCPP SendLocalList Full
+  // Push tracked entries to the station via OCPP SendLocalList (Differential when it can)
   app.post(
     '/stations/:stationId/local-auth-list/push',
     {
       onRequest: [authorize('stations:write')],
       schema: {
         tags: ['Local Auth List'],
-        summary: 'Push tracked entries to station via OCPP SendLocalList Full',
+        summary: 'Push tracked entries to station via OCPP SendLocalList',
         description:
-          'Reconciles tracked entries with their tokens (drops entries of deleted tokens; each entry gets the token current value, type and status: Blocked when the token or its driver is deactivated, or for a fleet card no member holds while its fleet cannot be billed on account, Expired after its expiry, else Accepted with the expiry as cacheExpiryDateTime; entries of prepaid cards are dropped, since a station checks a prepaid balance online), increments the local list version, and dispatches SendLocalList(Full) to the station. On Accepted, updates lastSyncAt and stamps pushedAt on the pushed entries. Returns 400 if the station is offline, 502 on station rejection or command failure, 504 on timeout.',
+          'Reconciles tracked entries with their tokens (drops entries of deleted tokens; each entry gets the token current value, type and status: Blocked when the token or its driver is deactivated, or for a fleet card no member holds while its fleet cannot be billed on account, Expired after its expiry, else Accepted with the expiry as cacheExpiryDateTime; entries of prepaid cards are dropped, since a station checks a prepaid balance online), increments the local list version, reads the station list version with GetLocalListVersion, and dispatches SendLocalList: Differential (changed entries, removed ones without idTokenInfo) when the station still holds the version it last accepted from the CSMS, else Full. On Accepted, updates lastSyncAt and stamps pushedAt on the pushed entries. Returns 400 if the station is offline, 502 on station rejection or command failure, 504 on timeout.',
         operationId: 'pushLocalAuthList',
         security: [{ bearerAuth: [] }],
         params: zodSchema(stationIdParams),
         response: {
           200: itemResponse(pushResponse),
-          400: errorWith('Station offline, or an entry OCPP 2.0.1 cannot hold', [
-            ERROR_CODES.STATION_OFFLINE,
-            ERROR_CODES.OCPP_VERSION_MISMATCH,
-          ]),
+          400: errorWith(
+            'Station offline, an entry OCPP 2.0.1 cannot hold, or Local Controllers turned off',
+            [
+              ERROR_CODES.STATION_OFFLINE,
+              ERROR_CODES.OCPP_VERSION_MISMATCH,
+              ERROR_CODES.LOCAL_CONTROLLER_DISABLED,
+            ],
+          ),
           404: errorWith('Station not found', [ERROR_CODES.STATION_NOT_FOUND]),
+          409: errorWith('Another push to this station is in progress', [
+            ERROR_CODES.LOCAL_LIST_PUSH_IN_PROGRESS,
+          ]),
           502: errorWith('Push rejected or command failed', [
             ERROR_CODES.PUSH_REJECTED,
             ERROR_CODES.COMMAND_FAILED,
@@ -596,6 +639,13 @@ export function localAuthListRoutes(app: FastifyInstance): void {
         await reply.status(404).send({ error: 'Station not found', code: 'STATION_NOT_FOUND' });
         return;
       }
+      if (await localControllerTargetOff(station.kind)) {
+        await reply.status(400).send({
+          error: 'Local controllers are turned off in Settings',
+          code: 'LOCAL_CONTROLLER_DISABLED',
+        });
+        return;
+      }
 
       if (!station.isOnline) {
         await reply.status(400).send({ error: 'Station is offline', code: 'STATION_OFFLINE' });
@@ -606,115 +656,164 @@ export function localAuthListRoutes(app: FastifyInstance): void {
       const pushStartedAt = new Date();
       const pushed = await reconcileLocalAuthEntries(stationId, pushStartedAt);
 
-      // Atomic version reservation: read-modify-write was racy when two
-      // operators clicked Push simultaneously (both computed newVersion = N+1,
-      // station treated the second push as a duplicate version and ignored
-      // its entries). UPDATE ... SET localVersion = localVersion + 1 RETURNING
-      // claims a unique version per request, guaranteed by PostgreSQL row
-      // locking. lastSyncAt moves only when the station accepts the list, so
-      // a failed push keeps the unpushed-changes banner.
+      // One push of a station at a time, from reading the list it last
+      // accepted to storing the new one: a lease on the version row, never a
+      // transaction held over the station round trips.
       await getOrCreateVersionRow(stationId);
-      const [reserved] = await db
-        .update(stationLocalAuthVersions)
-        .set({
-          localVersion: sql`${stationLocalAuthVersions.localVersion} + 1`,
-          updatedAt: new Date(),
-        })
-        .where(eq(stationLocalAuthVersions.stationId, stationId))
-        .returning({ localVersion: stationLocalAuthVersions.localVersion });
-      const newVersion = reserved?.localVersion ?? 1;
-
-      // Build OCPP SendLocalList payload (2.1 format; command-translation handles 1.6)
-      const payload: Record<string, unknown> = {
-        versionNumber: newVersion,
-        updateType: 'Full',
-      };
-
-      // localAuthorizationList has minItems: 1 in OCPP schema, omit when empty
-      if (pushed.length > 0) {
-        payload.localAuthorizationList = pushed.map((entry) => ({
-          idToken: { idToken: entry.idToken, type: entry.tokenType },
-          idTokenInfo: {
-            status: entry.authStatus,
-            ...(entry.cacheExpiryDateTime != null
-              ? { cacheExpiryDateTime: entry.cacheExpiryDateTime }
-              : {}),
-          },
-        }));
-      }
-
-      const result = await sendOcppCommandAndWait(station.stationId, 'SendLocalList', payload);
-
-      // Refused by the OCPP server for the station's OCPP version (a token
-      // type or id OCPP 2.0.1 cannot hold): never sent.
-      const refusal = ocppVersionMismatchReason(result);
-      if (refusal != null) {
-        await reply.status(400).send({ error: refusal, code: 'OCPP_VERSION_MISMATCH' });
-        return;
-      }
-
-      if (result.error != null) {
-        const isTimeout = result.timedOut === true;
-        await reply.status(isTimeout ? 504 : 502).send({
-          error: result.error,
-          code: isTimeout ? 'COMMAND_TIMEOUT' : 'COMMAND_FAILED',
+      const leaseId = await claimLocalListPush(stationId);
+      if (leaseId == null) {
+        await reply.status(409).send({
+          error: 'Another push to this station is in progress',
+          code: 'LOCAL_LIST_PUSH_IN_PROGRESS',
         });
         return;
       }
+      try {
+        // The station's list version first (D02): when it still holds the list
+        // it last accepted from us, only the changes go out (Differential),
+        // else the whole list (Full). No answer sends Full.
+        const versionReply = await sendOcppCommandAndWait(
+          station.stationId,
+          'GetLocalListVersion',
+          {},
+          undefined,
+          { noQueue: true },
+        );
+        const stationVersion =
+          versionReply.error == null ? reportedListVersion(versionReply.response) : null;
 
-      const responseStatus = result.response?.['status'] as string | undefined;
-      if (responseStatus !== 'Accepted') {
-        await reply.status(502).send({
-          error: `Station rejected push: ${responseStatus ?? 'Unknown'}`,
-          code: 'PUSH_REJECTED',
-        });
-        return;
-      }
-
-      // The station holds this list: the sync time is the start of the push,
-      // so a change made while it ran still shows as unpushed. The guard
-      // keeps a newer concurrent push's time.
-      await db
-        .update(stationLocalAuthVersions)
-        .set({ lastSyncAt: pushStartedAt, updatedAt: new Date() })
-        .where(
-          and(
-            eq(stationLocalAuthVersions.stationId, stationId),
-            or(
-              isNull(stationLocalAuthVersions.lastSyncAt),
-              lt(stationLocalAuthVersions.lastSyncAt, pushStartedAt),
-            ),
-          ),
+        // Atomic version reservation: read-modify-write was racy when two
+        // operators clicked Push simultaneously (both computed newVersion = N+1,
+        // station treated the second push as a duplicate version and ignored
+        // its entries). UPDATE ... SET localVersion = localVersion + 1 RETURNING
+        // claims a unique version per request, guaranteed by PostgreSQL row
+        // locking. lastSyncAt moves only when the station accepts the list, so
+        // a failed push keeps the unpushed-changes banner.
+        const [reserved] = await db
+          .update(stationLocalAuthVersions)
+          .set({
+            localVersion: sql`${stationLocalAuthVersions.localVersion} + 1`,
+            ...(stationVersion == null
+              ? {}
+              : { reportedVersion: stationVersion, lastVersionCheckAt: new Date() }),
+            updatedAt: new Date(),
+          })
+          .where(eq(stationLocalAuthVersions.stationId, stationId))
+          .returning({
+            localVersion: stationLocalAuthVersions.localVersion,
+            syncedVersion: stationLocalAuthVersions.syncedVersion,
+            syncedList: stationLocalAuthVersions.syncedList,
+          });
+        const newVersion = reserved?.localVersion ?? 1;
+        const update = planLocalListUpdate(
+          pushed,
+          reserved == null ? null : { version: reserved.syncedVersion, list: reserved.syncedList },
+          stationVersion,
         );
 
-      // Mark the pushed entries; an entry added while the push ran stays pending.
-      const pushedIds = pushed.map((e) => e.entryId);
-      if (pushedIds.length > 0) {
+        // Build OCPP SendLocalList payload (2.1 format; command-translation handles 1.6)
+        const payload: Record<string, unknown> = {
+          versionNumber: newVersion,
+          updateType: update.updateType,
+        };
+
+        // localAuthorizationList has minItems: 1 in OCPP schema, omit when empty
+        if (update.localAuthorizationList.length > 0) {
+          payload.localAuthorizationList = update.localAuthorizationList;
+        }
+
+        const result = await sendOcppCommandAndWait(station.stationId, 'SendLocalList', payload);
+
+        // Refused by the OCPP server for the station's OCPP version (a token
+        // type or id OCPP 2.0.1 cannot hold): never sent.
+        const refusal = ocppVersionMismatchReason(result);
+        if (refusal != null) {
+          await reply.status(400).send({ error: refusal, code: 'OCPP_VERSION_MISMATCH' });
+          return;
+        }
+
+        if (result.error != null) {
+          const isTimeout = result.timedOut === true;
+          await reply.status(isTimeout ? 504 : 502).send({
+            error: result.error,
+            code: isTimeout ? 'COMMAND_TIMEOUT' : 'COMMAND_FAILED',
+          });
+          return;
+        }
+
+        const responseStatus = result.response?.['status'] as string | undefined;
+        if (responseStatus !== 'Accepted') {
+          await reply.status(502).send({
+            error: `Station rejected push: ${responseStatus ?? 'Unknown'}`,
+            code: 'PUSH_REJECTED',
+          });
+          return;
+        }
+
+        // The station holds this list: the sync time is the start of the push,
+        // so a change made while it ran still shows as unpushed. The guard
+        // keeps a newer concurrent push's time.
         await db
-          .update(stationLocalAuthEntries)
-          .set({ pushedAt: pushStartedAt })
-          .where(inArray(stationLocalAuthEntries.id, pushedIds));
+          .update(stationLocalAuthVersions)
+          .set({ lastSyncAt: pushStartedAt, updatedAt: new Date() })
+          .where(
+            and(
+              eq(stationLocalAuthVersions.stationId, stationId),
+              or(
+                isNull(stationLocalAuthVersions.lastSyncAt),
+                lt(stationLocalAuthVersions.lastSyncAt, pushStartedAt),
+              ),
+            ),
+          );
+        // The base of the next Differential, stored only while this push still
+        // holds the lease (an expired lease taken by another push loses).
+        await db
+          .update(stationLocalAuthVersions)
+          .set({ syncedVersion: newVersion, syncedList: localListSnapshot(pushed) })
+          .where(
+            and(
+              eq(stationLocalAuthVersions.stationId, stationId),
+              eq(stationLocalAuthVersions.pushLeaseId, leaseId),
+              or(
+                isNull(stationLocalAuthVersions.syncedVersion),
+                lt(stationLocalAuthVersions.syncedVersion, newVersion),
+              ),
+            ),
+          );
+
+        // Mark the pushed entries; an entry added while the push ran stays pending.
+        const pushedIds = pushed.map((e) => e.entryId);
+        if (pushedIds.length > 0) {
+          await db
+            .update(stationLocalAuthEntries)
+            .set({ pushedAt: pushStartedAt })
+            .where(inArray(stationLocalAuthEntries.id, pushedIds));
+        }
+
+        const actor = getAuditActor(request);
+        await writeAudit(
+          { table: localAuthListAuditLog, idColumn: 'station_id' },
+          {
+            entityId: stationId,
+            entityIdSnapshot: stationId,
+            action: 'pushed',
+            ...actor,
+            notes: `Pushed ${String(pushed.length)} entries (version ${String(newVersion)}, ${update.updateType}, ${String(update.localAuthorizationList.length)} sent)`,
+          },
+          db,
+          request.log,
+        );
+
+        return {
+          status: 'Accepted',
+          entriesCount: pushed.length,
+          version: newVersion,
+          updateType: update.updateType,
+          sentCount: update.localAuthorizationList.length,
+        };
+      } finally {
+        await releaseLocalListPush(stationId, leaseId);
       }
-
-      const actor = getAuditActor(request);
-      await writeAudit(
-        { table: localAuthListAuditLog, idColumn: 'station_id' },
-        {
-          entityId: stationId,
-          entityIdSnapshot: stationId,
-          action: 'pushed',
-          ...actor,
-          notes: `Pushed ${String(pushed.length)} entries (version ${String(newVersion)})`,
-        },
-        db,
-        request.log,
-      );
-
-      return {
-        status: 'Accepted',
-        entriesCount: pushed.length,
-        version: newVersion,
-      };
     },
   );
 
@@ -734,7 +833,10 @@ export function localAuthListRoutes(app: FastifyInstance): void {
         body: zodSchema(addTokensBody),
         response: {
           200: itemResponse(mutateResponse),
-          400: errorWith('No valid tokens', [ERROR_CODES.NO_VALID_TOKENS]),
+          400: errorWith('No valid tokens, or Local Controllers turned off', [
+            ERROR_CODES.NO_VALID_TOKENS,
+            ERROR_CODES.LOCAL_CONTROLLER_DISABLED,
+          ]),
           404: errorWith('Station not found', [ERROR_CODES.STATION_NOT_FOUND]),
         },
       },
@@ -753,6 +855,13 @@ export function localAuthListRoutes(app: FastifyInstance): void {
       const siteIds = await getUserSiteIds(userId);
       if (!siteInScope(siteIds, station.siteId)) {
         await reply.status(404).send({ error: 'Station not found', code: 'STATION_NOT_FOUND' });
+        return;
+      }
+      if (await localControllerTargetOff(station.kind)) {
+        await reply.status(400).send({
+          error: 'Local controllers are turned off in Settings',
+          code: 'LOCAL_CONTROLLER_DISABLED',
+        });
         return;
       }
 
@@ -840,7 +949,10 @@ export function localAuthListRoutes(app: FastifyInstance): void {
         body: zodSchema(removeEntriesBody),
         response: {
           200: itemResponse(mutateResponse),
-          400: errorWith('No valid entries', [ERROR_CODES.NO_VALID_ENTRIES]),
+          400: errorWith('No valid entries, or Local Controllers turned off', [
+            ERROR_CODES.NO_VALID_ENTRIES,
+            ERROR_CODES.LOCAL_CONTROLLER_DISABLED,
+          ]),
           404: errorWith('Station not found', [ERROR_CODES.STATION_NOT_FOUND]),
         },
       },
@@ -859,6 +971,13 @@ export function localAuthListRoutes(app: FastifyInstance): void {
       const siteIds = await getUserSiteIds(userId);
       if (!siteInScope(siteIds, station.siteId)) {
         await reply.status(404).send({ error: 'Station not found', code: 'STATION_NOT_FOUND' });
+        return;
+      }
+      if (await localControllerTargetOff(station.kind)) {
+        await reply.status(400).send({
+          error: 'Local controllers are turned off in Settings',
+          code: 'LOCAL_CONTROLLER_DISABLED',
+        });
         return;
       }
 

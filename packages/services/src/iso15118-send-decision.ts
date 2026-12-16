@@ -11,6 +11,11 @@ export interface TxProfileStation {
   loadManagementEnabled: boolean;
   /** The limit method the operator confirmed for the station. */
   loadLimitMethod: string | null;
+  /**
+   * A member of a Local Controller's zone (its controller has a delegated
+   * panel): the controller alone sets its limits (plan I4, CSMS review L6).
+   */
+  zoneMember?: boolean;
 }
 
 /** The EV's needs and the EVSE rating the schedule limit is read from. */
@@ -51,9 +56,11 @@ export type Iso15118SendDecision =
 /**
  * True for a station load management manages: it takes one TxProfile per
  * session, load management's own, so no two TxProfiles of one purpose and
- * stack level meet on one EVSE (K01.FR.06).
+ * stack level meet on one EVSE (K01.FR.06). A Local Controller zone member
+ * counts as managed: the controller sets its limits, the CSMS sends none.
  */
 export function loadManagedStation(station: TxProfileStation | null): boolean {
+  if (station?.zoneMember === true) return true;
   return station != null && station.managed && station.loadManagementEnabled;
 }
 

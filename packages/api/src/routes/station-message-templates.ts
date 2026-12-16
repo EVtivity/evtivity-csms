@@ -22,6 +22,7 @@ import {
   buildStationPriceContext,
   clearStationMessageCache,
   compileAllowedTemplate,
+  finishStationMessage,
   formatCurrencyAmount,
   formatStationElapsed,
   formatStationIdleFeeRate,
@@ -191,7 +192,7 @@ async function sampleContext(language: StationMessageLanguage): Promise<Record<s
   ]);
   return {
     companyName: 'EVtivity',
-    brandLine: brandLine.trim() !== '' ? brandLine : 'EVtivity',
+    brandLine: brandLine.trim(),
     stationOcppId: 'CS-1234',
     ...buildStationPriceContext({
       tariff: SAMPLE_TARIFF,
@@ -416,7 +417,7 @@ export function stationMessageTemplateRoutes(app: FastifyInstance): void {
       try {
         // Operator text is never compiled to JavaScript: the allowed-template
         // renderer walks the parsed template (variables and if/unless only).
-        rendered = compileAllowedTemplate(body, { noEscape: true })(ctx);
+        rendered = finishStationMessage(compileAllowedTemplate(body, { noEscape: true })(ctx));
       } catch (err) {
         request.log.debug(
           { err },

@@ -13911,6 +13911,7 @@ exports[`authorize decision matrix > ST16 | C07 Accepted for an inactive token |
     "freeVend",
     "driver_tokens",
     "publish:ocpp.TransactionEvent",
+    "client:station",
   ],
 }
 `;
@@ -13966,6 +13967,7 @@ exports[`authorize decision matrix > ST16 | C07 Accepted for an inactive token |
     "freeVend",
     "driver_tokens",
     "publish:ocpp.TransactionEvent",
+    "client:station",
   ],
 }
 `;
@@ -14707,6 +14709,7 @@ exports[`authorize decision matrix > ST16 | Central issued by the CSMS | roaming
     "guest_sessions",
     "roaming",
     "publish:ocpp.TransactionEvent",
+    "client:station",
   ],
 }
 `;
@@ -14765,6 +14768,7 @@ exports[`authorize decision matrix > ST16 | Central issued by the CSMS | roaming
     "roaming",
     "ocpi_external_tokens",
     "publish:ocpp.TransactionEvent",
+    "client:station",
   ],
 }
 `;
@@ -14822,6 +14826,7 @@ exports[`authorize decision matrix > ST16 | Central unknown | roaming off 1`] = 
     "guest_sessions",
     "roaming",
     "publish:ocpp.TransactionEvent",
+    "client:station",
   ],
 }
 `;
@@ -14880,6 +14885,7 @@ exports[`authorize decision matrix > ST16 | Central unknown | roaming on 1`] = `
     "roaming",
     "ocpi_external_tokens",
     "publish:ocpp.TransactionEvent",
+    "client:station",
   ],
 }
 `;
@@ -14937,6 +14943,7 @@ exports[`authorize decision matrix > ST16 | Central unknown with ad hoc limit | 
     "guest_sessions",
     "roaming",
     "publish:ocpp.TransactionEvent",
+    "client:station",
   ],
 }
 `;
@@ -14995,6 +15002,7 @@ exports[`authorize decision matrix > ST16 | Central unknown with ad hoc limit | 
     "roaming",
     "ocpi_external_tokens",
     "publish:ocpp.TransactionEvent",
+    "client:station",
   ],
 }
 `;
@@ -15050,6 +15058,7 @@ exports[`authorize decision matrix > ST16 | Central with an inactive row | roami
     "freeVend",
     "driver_tokens",
     "publish:ocpp.TransactionEvent",
+    "client:station",
   ],
 }
 `;
@@ -15105,6 +15114,7 @@ exports[`authorize decision matrix > ST16 | Central with an inactive row | roami
     "freeVend",
     "driver_tokens",
     "publish:ocpp.TransactionEvent",
+    "client:station",
   ],
 }
 `;
@@ -15162,6 +15172,7 @@ exports[`authorize decision matrix > ST16 | DirectPayment with ad hoc limit | ro
     "guest_sessions",
     "roaming",
     "publish:ocpp.TransactionEvent",
+    "client:station",
   ],
 }
 `;
@@ -15220,6 +15231,7 @@ exports[`authorize decision matrix > ST16 | DirectPayment with ad hoc limit | ro
     "roaming",
     "ocpi_external_tokens",
     "publish:ocpp.TransactionEvent",
+    "client:station",
   ],
 }
 `;
@@ -15277,6 +15289,7 @@ exports[`authorize decision matrix > ST16 | Local unknown | roaming off 1`] = `
     "guest_sessions",
     "roaming",
     "publish:ocpp.TransactionEvent",
+    "client:station",
   ],
 }
 `;
@@ -15335,6 +15348,7 @@ exports[`authorize decision matrix > ST16 | Local unknown | roaming on 1`] = `
     "roaming",
     "ocpi_external_tokens",
     "publish:ocpp.TransactionEvent",
+    "client:station",
   ],
 }
 `;
@@ -15392,6 +15406,7 @@ exports[`authorize decision matrix > ST16 | MasterPass | roaming off 1`] = `
     "guest_sessions",
     "roaming",
     "publish:ocpp.TransactionEvent",
+    "client:station",
   ],
 }
 `;
@@ -15450,6 +15465,7 @@ exports[`authorize decision matrix > ST16 | MasterPass | roaming on 1`] = `
     "roaming",
     "ocpi_external_tokens",
     "publish:ocpp.TransactionEvent",
+    "client:station",
   ],
 }
 `;
@@ -15505,6 +15521,7 @@ exports[`authorize decision matrix > ST16 | MasterPass with an inactive row | ro
     "freeVend",
     "driver_tokens",
     "publish:ocpp.TransactionEvent",
+    "client:station",
   ],
 }
 `;
@@ -15560,6 +15577,7 @@ exports[`authorize decision matrix > ST16 | MasterPass with an inactive row | ro
     "freeVend",
     "driver_tokens",
     "publish:ocpp.TransactionEvent",
+    "client:station",
   ],
 }
 `;
@@ -15617,6 +15635,7 @@ exports[`authorize decision matrix > ST16 | NoAuthorization | roaming off 1`] = 
     "guest_sessions",
     "roaming",
     "publish:ocpp.TransactionEvent",
+    "client:station",
   ],
 }
 `;
@@ -15675,6 +15694,7 @@ exports[`authorize decision matrix > ST16 | NoAuthorization | roaming on 1`] = `
     "roaming",
     "ocpi_external_tokens",
     "publish:ocpp.TransactionEvent",
+    "client:station",
   ],
 }
 `;
@@ -16760,6 +16780,7 @@ exports[`authorize decision matrix > ST16 | active, driver deactivated | roaming
     "freeVend",
     "driver_tokens",
     "publish:ocpp.TransactionEvent",
+    "client:station",
   ],
 }
 `;
@@ -16815,6 +16836,7 @@ exports[`authorize decision matrix > ST16 | active, driver deactivated | roaming
     "freeVend",
     "driver_tokens",
     "publish:ocpp.TransactionEvent",
+    "client:station",
   ],
 }
 `;
@@ -17325,6 +17347,7 @@ exports[`authorize decision matrix > ST16 | driver id, inactive driver | roaming
     "driver_tokens",
     "drivers",
     "publish:ocpp.TransactionEvent",
+    "client:station",
   ],
 }
 `;
@@ -17381,6 +17404,7 @@ exports[`authorize decision matrix > ST16 | driver id, inactive driver | roaming
     "driver_tokens",
     "drivers",
     "publish:ocpp.TransactionEvent",
+    "client:station",
   ],
 }
 `;
@@ -17439,6 +17463,7 @@ exports[`authorize decision matrix > ST16 | driver id, no driver | roaming off 1
     "guest_sessions",
     "roaming",
     "publish:ocpp.TransactionEvent",
+    "client:station",
   ],
 }
 `;
@@ -17498,6 +17523,7 @@ exports[`authorize decision matrix > ST16 | driver id, no driver | roaming on 1`
     "roaming",
     "ocpi_external_tokens",
     "publish:ocpp.TransactionEvent",
+    "client:station",
   ],
 }
 `;
@@ -17669,6 +17695,7 @@ exports[`authorize decision matrix > ST16 | expired | roaming off 1`] = `
     "freeVend",
     "driver_tokens",
     "publish:ocpp.TransactionEvent",
+    "client:station",
   ],
 }
 `;
@@ -17724,6 +17751,7 @@ exports[`authorize decision matrix > ST16 | expired | roaming on 1`] = `
     "freeVend",
     "driver_tokens",
     "publish:ocpp.TransactionEvent",
+    "client:station",
   ],
 }
 `;
@@ -18366,6 +18394,7 @@ exports[`authorize decision matrix > ST16 | guest session completed | roaming of
     "driver_tokens",
     "guest_sessions",
     "publish:ocpp.TransactionEvent",
+    "client:station",
   ],
 }
 `;
@@ -18422,6 +18451,7 @@ exports[`authorize decision matrix > ST16 | guest session completed | roaming on
     "driver_tokens",
     "guest_sessions",
     "publish:ocpp.TransactionEvent",
+    "client:station",
   ],
 }
 `;
@@ -18478,6 +18508,7 @@ exports[`authorize decision matrix > ST16 | guest session expired | roaming off 
     "driver_tokens",
     "guest_sessions",
     "publish:ocpp.TransactionEvent",
+    "client:station",
   ],
 }
 `;
@@ -18534,6 +18565,7 @@ exports[`authorize decision matrix > ST16 | guest session expired | roaming on 1
     "driver_tokens",
     "guest_sessions",
     "publish:ocpp.TransactionEvent",
+    "client:station",
   ],
 }
 `;
@@ -18590,6 +18622,7 @@ exports[`authorize decision matrix > ST16 | guest session failed | roaming off 1
     "driver_tokens",
     "guest_sessions",
     "publish:ocpp.TransactionEvent",
+    "client:station",
   ],
 }
 `;
@@ -18646,6 +18679,7 @@ exports[`authorize decision matrix > ST16 | guest session failed | roaming on 1`
     "driver_tokens",
     "guest_sessions",
     "publish:ocpp.TransactionEvent",
+    "client:station",
   ],
 }
 `;
@@ -18819,6 +18853,7 @@ exports[`authorize decision matrix > ST16 | guest session of another station | r
     "guest_sessions",
     "roaming",
     "publish:ocpp.TransactionEvent",
+    "client:station",
   ],
 }
 `;
@@ -18877,6 +18912,7 @@ exports[`authorize decision matrix > ST16 | guest session of another station | r
     "roaming",
     "ocpi_external_tokens",
     "publish:ocpp.TransactionEvent",
+    "client:station",
   ],
 }
 `;
@@ -19045,6 +19081,7 @@ exports[`authorize decision matrix > ST16 | guest session pending_payment | roam
     "driver_tokens",
     "guest_sessions",
     "publish:ocpp.TransactionEvent",
+    "client:station",
   ],
 }
 `;
@@ -19101,6 +19138,7 @@ exports[`authorize decision matrix > ST16 | guest session pending_payment | roam
     "driver_tokens",
     "guest_sessions",
     "publish:ocpp.TransactionEvent",
+    "client:station",
   ],
 }
 `;
@@ -19156,6 +19194,7 @@ exports[`authorize decision matrix > ST16 | inactive | roaming off 1`] = `
     "freeVend",
     "driver_tokens",
     "publish:ocpp.TransactionEvent",
+    "client:station",
   ],
 }
 `;
@@ -19211,6 +19250,7 @@ exports[`authorize decision matrix > ST16 | inactive | roaming on 1`] = `
     "freeVend",
     "driver_tokens",
     "publish:ocpp.TransactionEvent",
+    "client:station",
   ],
 }
 `;
@@ -19266,6 +19306,7 @@ exports[`authorize decision matrix > ST16 | inactive and expired | roaming off 1
     "freeVend",
     "driver_tokens",
     "publish:ocpp.TransactionEvent",
+    "client:station",
   ],
 }
 `;
@@ -19321,6 +19362,7 @@ exports[`authorize decision matrix > ST16 | inactive and expired | roaming on 1`
     "freeVend",
     "driver_tokens",
     "publish:ocpp.TransactionEvent",
+    "client:station",
   ],
 }
 `;
@@ -19376,6 +19418,7 @@ exports[`authorize decision matrix > ST16 | multiple rows, inactive and expired 
     "freeVend",
     "driver_tokens",
     "publish:ocpp.TransactionEvent",
+    "client:station",
   ],
 }
 `;
@@ -19431,6 +19474,7 @@ exports[`authorize decision matrix > ST16 | multiple rows, inactive and expired 
     "freeVend",
     "driver_tokens",
     "publish:ocpp.TransactionEvent",
+    "client:station",
   ],
 }
 `;
@@ -19602,6 +19646,7 @@ exports[`authorize decision matrix > ST16 | ocpi lookup error | roaming off 1`] 
     "guest_sessions",
     "roaming",
     "publish:ocpp.TransactionEvent",
+    "client:station",
   ],
 }
 `;
@@ -19660,6 +19705,7 @@ exports[`authorize decision matrix > ST16 | ocpi lookup error | roaming on 1`] =
     "roaming",
     "ocpi_external_tokens",
     "publish:ocpp.TransactionEvent",
+    "client:station",
   ],
 }
 `;
@@ -19717,6 +19763,7 @@ exports[`authorize decision matrix > ST16 | ocpi not valid | roaming off 1`] = `
     "guest_sessions",
     "roaming",
     "publish:ocpp.TransactionEvent",
+    "client:station",
   ],
 }
 `;
@@ -19775,6 +19822,7 @@ exports[`authorize decision matrix > ST16 | ocpi not valid | roaming on 1`] = `
     "roaming",
     "ocpi_external_tokens",
     "publish:ocpp.TransactionEvent",
+    "client:station",
   ],
 }
 `;
@@ -19832,6 +19880,7 @@ exports[`authorize decision matrix > ST16 | ocpi valid | roaming off 1`] = `
     "guest_sessions",
     "roaming",
     "publish:ocpp.TransactionEvent",
+    "client:station",
   ],
 }
 `;
@@ -19947,6 +19996,7 @@ exports[`authorize decision matrix > ST16 | ocpi valid_thru in the future | roam
     "guest_sessions",
     "roaming",
     "publish:ocpp.TransactionEvent",
+    "client:station",
   ],
 }
 `;
@@ -20062,6 +20112,7 @@ exports[`authorize decision matrix > ST16 | ocpi valid_thru in the past | roamin
     "guest_sessions",
     "roaming",
     "publish:ocpp.TransactionEvent",
+    "client:station",
   ],
 }
 `;
@@ -20120,6 +20171,7 @@ exports[`authorize decision matrix > ST16 | ocpi valid_thru in the past | roamin
     "roaming",
     "ocpi_external_tokens",
     "publish:ocpp.TransactionEvent",
+    "client:station",
   ],
 }
 `;
@@ -20177,6 +20229,7 @@ exports[`authorize decision matrix > ST16 | ocpi whitelist NEVER | roaming off 1
     "guest_sessions",
     "roaming",
     "publish:ocpp.TransactionEvent",
+    "client:station",
   ],
 }
 `;
@@ -20235,6 +20288,7 @@ exports[`authorize decision matrix > ST16 | ocpi whitelist NEVER | roaming on 1`
     "roaming",
     "ocpi_external_tokens",
     "publish:ocpp.TransactionEvent",
+    "client:station",
   ],
 }
 `;
@@ -21540,6 +21594,7 @@ exports[`authorize decision matrix > ST16 | revoked | roaming off 1`] = `
     "freeVend",
     "driver_tokens",
     "publish:ocpp.TransactionEvent",
+    "client:station",
   ],
 }
 `;
@@ -21595,6 +21650,7 @@ exports[`authorize decision matrix > ST16 | revoked | roaming on 1`] = `
     "freeVend",
     "driver_tokens",
     "publish:ocpp.TransactionEvent",
+    "client:station",
   ],
 }
 `;
@@ -21650,6 +21706,7 @@ exports[`authorize decision matrix > ST16 | revoked and expired | roaming off 1`
     "freeVend",
     "driver_tokens",
     "publish:ocpp.TransactionEvent",
+    "client:station",
   ],
 }
 `;
@@ -21705,6 +21762,7 @@ exports[`authorize decision matrix > ST16 | revoked and expired | roaming on 1`]
     "freeVend",
     "driver_tokens",
     "publish:ocpp.TransactionEvent",
+    "client:station",
   ],
 }
 `;
@@ -21994,6 +22052,7 @@ exports[`authorize decision matrix > ST16 | unknown | roaming off 1`] = `
     "guest_sessions",
     "roaming",
     "publish:ocpp.TransactionEvent",
+    "client:station",
   ],
 }
 `;
@@ -22052,6 +22111,7 @@ exports[`authorize decision matrix > ST16 | unknown | roaming on 1`] = `
     "roaming",
     "ocpi_external_tokens",
     "publish:ocpp.TransactionEvent",
+    "client:station",
   ],
 }
 `;
@@ -22109,6 +22169,7 @@ exports[`authorize decision matrix > ST16 | unknown eMAID | roaming off 1`] = `
     "guest_sessions",
     "roaming",
     "publish:ocpp.TransactionEvent",
+    "client:station",
   ],
 }
 `;
@@ -22167,6 +22228,7 @@ exports[`authorize decision matrix > ST16 | unknown eMAID | roaming on 1`] = `
     "roaming",
     "ocpi_external_tokens",
     "publish:ocpp.TransactionEvent",
+    "client:station",
   ],
 }
 `;
@@ -29128,6 +29190,7 @@ exports[`authorize decision matrix > TE21 Started | C07 Accepted for an inactive
     "publish:ocpp.TransactionEvent",
     "freeVend",
     "driver_tokens",
+    "client:station",
   ],
 }
 `;
@@ -29181,6 +29244,7 @@ exports[`authorize decision matrix > TE21 Started | C07 Accepted for an inactive
     "publish:ocpp.TransactionEvent",
     "freeVend",
     "driver_tokens",
+    "client:station",
   ],
 }
 `;
@@ -30288,6 +30352,7 @@ exports[`authorize decision matrix > TE21 Started | Central with an inactive row
     "publish:ocpp.TransactionEvent",
     "freeVend",
     "driver_tokens",
+    "client:station",
   ],
 }
 `;
@@ -30341,6 +30406,7 @@ exports[`authorize decision matrix > TE21 Started | Central with an inactive row
     "publish:ocpp.TransactionEvent",
     "freeVend",
     "driver_tokens",
+    "client:station",
   ],
 }
 `;
@@ -30742,6 +30808,7 @@ exports[`authorize decision matrix > TE21 Started | MasterPass with an inactive 
     "publish:ocpp.TransactionEvent",
     "freeVend",
     "driver_tokens",
+    "client:station",
   ],
 }
 `;
@@ -30795,6 +30862,7 @@ exports[`authorize decision matrix > TE21 Started | MasterPass with an inactive 
     "publish:ocpp.TransactionEvent",
     "freeVend",
     "driver_tokens",
+    "client:station",
   ],
 }
 `;
@@ -32020,6 +32088,7 @@ exports[`authorize decision matrix > TE21 Started | active, driver deactivated |
     "publish:ocpp.TransactionEvent",
     "freeVend",
     "driver_tokens",
+    "client:station",
   ],
 }
 `;
@@ -32073,6 +32142,7 @@ exports[`authorize decision matrix > TE21 Started | active, driver deactivated |
     "publish:ocpp.TransactionEvent",
     "freeVend",
     "driver_tokens",
+    "client:station",
   ],
 }
 `;
@@ -32593,6 +32663,7 @@ exports[`authorize decision matrix > TE21 Started | driver id, inactive driver |
     "freeVend",
     "driver_tokens",
     "drivers",
+    "client:station",
   ],
 }
 `;
@@ -32647,6 +32718,7 @@ exports[`authorize decision matrix > TE21 Started | driver id, inactive driver |
     "freeVend",
     "driver_tokens",
     "drivers",
+    "client:station",
   ],
 }
 `;
@@ -32928,6 +33000,7 @@ exports[`authorize decision matrix > TE21 Started | expired | roaming off 1`] = 
     "publish:ocpp.TransactionEvent",
     "freeVend",
     "driver_tokens",
+    "client:station",
   ],
 }
 `;
@@ -32981,6 +33054,7 @@ exports[`authorize decision matrix > TE21 Started | expired | roaming on 1`] = `
     "publish:ocpp.TransactionEvent",
     "freeVend",
     "driver_tokens",
+    "client:station",
   ],
 }
 `;
@@ -34494,6 +34568,7 @@ exports[`authorize decision matrix > TE21 Started | inactive | roaming off 1`] =
     "publish:ocpp.TransactionEvent",
     "freeVend",
     "driver_tokens",
+    "client:station",
   ],
 }
 `;
@@ -34547,6 +34622,7 @@ exports[`authorize decision matrix > TE21 Started | inactive | roaming on 1`] = 
     "publish:ocpp.TransactionEvent",
     "freeVend",
     "driver_tokens",
+    "client:station",
   ],
 }
 `;
@@ -34600,6 +34676,7 @@ exports[`authorize decision matrix > TE21 Started | inactive and expired | roami
     "publish:ocpp.TransactionEvent",
     "freeVend",
     "driver_tokens",
+    "client:station",
   ],
 }
 `;
@@ -34653,6 +34730,7 @@ exports[`authorize decision matrix > TE21 Started | inactive and expired | roami
     "publish:ocpp.TransactionEvent",
     "freeVend",
     "driver_tokens",
+    "client:station",
   ],
 }
 `;
@@ -34706,6 +34784,7 @@ exports[`authorize decision matrix > TE21 Started | multiple rows, inactive and 
     "publish:ocpp.TransactionEvent",
     "freeVend",
     "driver_tokens",
+    "client:station",
   ],
 }
 `;
@@ -34759,6 +34838,7 @@ exports[`authorize decision matrix > TE21 Started | multiple rows, inactive and 
     "publish:ocpp.TransactionEvent",
     "freeVend",
     "driver_tokens",
+    "client:station",
   ],
 }
 `;
@@ -34812,6 +34892,7 @@ exports[`authorize decision matrix > TE21 Started | multiple rows, revoked of th
     "publish:ocpp.TransactionEvent",
     "freeVend",
     "driver_tokens",
+    "client:station",
   ],
 }
 `;
@@ -34865,6 +34946,7 @@ exports[`authorize decision matrix > TE21 Started | multiple rows, revoked of th
     "publish:ocpp.TransactionEvent",
     "freeVend",
     "driver_tokens",
+    "client:station",
   ],
 }
 `;
@@ -34955,6 +35037,7 @@ exports[`authorize decision matrix > TE21 Started | ocpi lookup error | roaming 
     "freeVend",
     "driver_tokens",
     "roaming",
+    "client:station",
   ],
 }
 `;
@@ -35010,6 +35093,7 @@ exports[`authorize decision matrix > TE21 Started | ocpi lookup error | roaming 
     "driver_tokens",
     "roaming",
     "ocpi_external_tokens",
+    "client:station",
   ],
 }
 `;
@@ -35064,6 +35148,7 @@ exports[`authorize decision matrix > TE21 Started | ocpi not valid | roaming off
     "freeVend",
     "driver_tokens",
     "roaming",
+    "client:station",
   ],
 }
 `;
@@ -35119,6 +35204,7 @@ exports[`authorize decision matrix > TE21 Started | ocpi not valid | roaming on 
     "driver_tokens",
     "roaming",
     "ocpi_external_tokens",
+    "client:station",
   ],
 }
 `;
@@ -35173,6 +35259,7 @@ exports[`authorize decision matrix > TE21 Started | ocpi valid | roaming off 1`]
     "freeVend",
     "driver_tokens",
     "roaming",
+    "client:station",
   ],
 }
 `;
@@ -35282,6 +35369,7 @@ exports[`authorize decision matrix > TE21 Started | ocpi valid_thru in the futur
     "freeVend",
     "driver_tokens",
     "roaming",
+    "client:station",
   ],
 }
 `;
@@ -35391,6 +35479,7 @@ exports[`authorize decision matrix > TE21 Started | ocpi valid_thru in the past 
     "freeVend",
     "driver_tokens",
     "roaming",
+    "client:station",
   ],
 }
 `;
@@ -35446,6 +35535,7 @@ exports[`authorize decision matrix > TE21 Started | ocpi valid_thru in the past 
     "driver_tokens",
     "roaming",
     "ocpi_external_tokens",
+    "client:station",
   ],
 }
 `;
@@ -35500,6 +35590,7 @@ exports[`authorize decision matrix > TE21 Started | ocpi whitelist NEVER | roami
     "freeVend",
     "driver_tokens",
     "roaming",
+    "client:station",
   ],
 }
 `;
@@ -35555,6 +35646,7 @@ exports[`authorize decision matrix > TE21 Started | ocpi whitelist NEVER | roami
     "driver_tokens",
     "roaming",
     "ocpi_external_tokens",
+    "client:station",
   ],
 }
 `;
@@ -36956,6 +37048,7 @@ exports[`authorize decision matrix > TE21 Started | revoked | roaming off 1`] = 
     "publish:ocpp.TransactionEvent",
     "freeVend",
     "driver_tokens",
+    "client:station",
   ],
 }
 `;
@@ -37009,6 +37102,7 @@ exports[`authorize decision matrix > TE21 Started | revoked | roaming on 1`] = `
     "publish:ocpp.TransactionEvent",
     "freeVend",
     "driver_tokens",
+    "client:station",
   ],
 }
 `;
@@ -37062,6 +37156,7 @@ exports[`authorize decision matrix > TE21 Started | revoked and expired | roamin
     "publish:ocpp.TransactionEvent",
     "freeVend",
     "driver_tokens",
+    "client:station",
   ],
 }
 `;
@@ -37115,6 +37210,7 @@ exports[`authorize decision matrix > TE21 Started | revoked and expired | roamin
     "publish:ocpp.TransactionEvent",
     "freeVend",
     "driver_tokens",
+    "client:station",
   ],
 }
 `;
@@ -37391,6 +37487,7 @@ exports[`authorize decision matrix > TE21 Started | unknown | roaming off 1`] = 
     "freeVend",
     "driver_tokens",
     "roaming",
+    "client:station",
   ],
 }
 `;
@@ -37446,6 +37543,7 @@ exports[`authorize decision matrix > TE21 Started | unknown | roaming on 1`] = `
     "driver_tokens",
     "roaming",
     "ocpi_external_tokens",
+    "client:station",
   ],
 }
 `;
@@ -37500,6 +37598,7 @@ exports[`authorize decision matrix > TE21 Started | unknown eMAID | roaming off 
     "freeVend",
     "driver_tokens",
     "roaming",
+    "client:station",
   ],
 }
 `;
@@ -37555,6 +37654,7 @@ exports[`authorize decision matrix > TE21 Started | unknown eMAID | roaming on 1
     "driver_tokens",
     "roaming",
     "ocpi_external_tokens",
+    "client:station",
   ],
 }
 `;
@@ -37689,6 +37789,7 @@ exports[`authorize decision matrix > TE21 Updated | C07 Accepted for an inactive
     "publish:ocpp.TransactionEvent",
     "freeVend",
     "driver_tokens",
+    "client:station",
   ],
 }
 `;
@@ -37731,6 +37832,7 @@ exports[`authorize decision matrix > TE21 Updated | C07 Accepted for an inactive
     "publish:ocpp.TransactionEvent",
     "freeVend",
     "driver_tokens",
+    "client:station",
   ],
 }
 `;
@@ -38611,6 +38713,7 @@ exports[`authorize decision matrix > TE21 Updated | Central with an inactive row
     "publish:ocpp.TransactionEvent",
     "freeVend",
     "driver_tokens",
+    "client:station",
   ],
 }
 `;
@@ -38653,6 +38756,7 @@ exports[`authorize decision matrix > TE21 Updated | Central with an inactive row
     "publish:ocpp.TransactionEvent",
     "freeVend",
     "driver_tokens",
+    "client:station",
   ],
 }
 `;
@@ -38971,6 +39075,7 @@ exports[`authorize decision matrix > TE21 Updated | MasterPass with an inactive 
     "publish:ocpp.TransactionEvent",
     "freeVend",
     "driver_tokens",
+    "client:station",
   ],
 }
 `;
@@ -39013,6 +39118,7 @@ exports[`authorize decision matrix > TE21 Updated | MasterPass with an inactive 
     "publish:ocpp.TransactionEvent",
     "freeVend",
     "driver_tokens",
+    "client:station",
   ],
 }
 `;
@@ -39977,6 +40083,7 @@ exports[`authorize decision matrix > TE21 Updated | active, driver deactivated |
     "publish:ocpp.TransactionEvent",
     "freeVend",
     "driver_tokens",
+    "client:station",
   ],
 }
 `;
@@ -40019,6 +40126,7 @@ exports[`authorize decision matrix > TE21 Updated | active, driver deactivated |
     "publish:ocpp.TransactionEvent",
     "freeVend",
     "driver_tokens",
+    "client:station",
   ],
 }
 `;
@@ -40432,6 +40540,7 @@ exports[`authorize decision matrix > TE21 Updated | driver id, inactive driver |
     "freeVend",
     "driver_tokens",
     "drivers",
+    "client:station",
   ],
 }
 `;
@@ -40475,6 +40584,7 @@ exports[`authorize decision matrix > TE21 Updated | driver id, inactive driver |
     "freeVend",
     "driver_tokens",
     "drivers",
+    "client:station",
   ],
 }
 `;
@@ -40701,6 +40811,7 @@ exports[`authorize decision matrix > TE21 Updated | expired | roaming off 1`] = 
     "publish:ocpp.TransactionEvent",
     "freeVend",
     "driver_tokens",
+    "client:station",
   ],
 }
 `;
@@ -40743,6 +40854,7 @@ exports[`authorize decision matrix > TE21 Updated | expired | roaming on 1`] = `
     "publish:ocpp.TransactionEvent",
     "freeVend",
     "driver_tokens",
+    "client:station",
   ],
 }
 `;
@@ -41957,6 +42069,7 @@ exports[`authorize decision matrix > TE21 Updated | inactive | roaming off 1`] =
     "publish:ocpp.TransactionEvent",
     "freeVend",
     "driver_tokens",
+    "client:station",
   ],
 }
 `;
@@ -41999,6 +42112,7 @@ exports[`authorize decision matrix > TE21 Updated | inactive | roaming on 1`] = 
     "publish:ocpp.TransactionEvent",
     "freeVend",
     "driver_tokens",
+    "client:station",
   ],
 }
 `;
@@ -42041,6 +42155,7 @@ exports[`authorize decision matrix > TE21 Updated | inactive and expired | roami
     "publish:ocpp.TransactionEvent",
     "freeVend",
     "driver_tokens",
+    "client:station",
   ],
 }
 `;
@@ -42083,6 +42198,7 @@ exports[`authorize decision matrix > TE21 Updated | inactive and expired | roami
     "publish:ocpp.TransactionEvent",
     "freeVend",
     "driver_tokens",
+    "client:station",
   ],
 }
 `;
@@ -42125,6 +42241,7 @@ exports[`authorize decision matrix > TE21 Updated | multiple rows, inactive and 
     "publish:ocpp.TransactionEvent",
     "freeVend",
     "driver_tokens",
+    "client:station",
   ],
 }
 `;
@@ -42167,6 +42284,7 @@ exports[`authorize decision matrix > TE21 Updated | multiple rows, inactive and 
     "publish:ocpp.TransactionEvent",
     "freeVend",
     "driver_tokens",
+    "client:station",
   ],
 }
 `;
@@ -42209,6 +42327,7 @@ exports[`authorize decision matrix > TE21 Updated | multiple rows, revoked of th
     "publish:ocpp.TransactionEvent",
     "freeVend",
     "driver_tokens",
+    "client:station",
   ],
 }
 `;
@@ -42251,6 +42370,7 @@ exports[`authorize decision matrix > TE21 Updated | multiple rows, revoked of th
     "publish:ocpp.TransactionEvent",
     "freeVend",
     "driver_tokens",
+    "client:station",
   ],
 }
 `;
@@ -42330,6 +42450,7 @@ exports[`authorize decision matrix > TE21 Updated | ocpi lookup error | roaming 
     "freeVend",
     "driver_tokens",
     "roaming",
+    "client:station",
   ],
 }
 `;
@@ -42374,6 +42495,7 @@ exports[`authorize decision matrix > TE21 Updated | ocpi lookup error | roaming 
     "driver_tokens",
     "roaming",
     "ocpi_external_tokens",
+    "client:station",
   ],
 }
 `;
@@ -42417,6 +42539,7 @@ exports[`authorize decision matrix > TE21 Updated | ocpi not valid | roaming off
     "freeVend",
     "driver_tokens",
     "roaming",
+    "client:station",
   ],
 }
 `;
@@ -42461,6 +42584,7 @@ exports[`authorize decision matrix > TE21 Updated | ocpi not valid | roaming on 
     "driver_tokens",
     "roaming",
     "ocpi_external_tokens",
+    "client:station",
   ],
 }
 `;
@@ -42504,6 +42628,7 @@ exports[`authorize decision matrix > TE21 Updated | ocpi valid | roaming off 1`]
     "freeVend",
     "driver_tokens",
     "roaming",
+    "client:station",
   ],
 }
 `;
@@ -42591,6 +42716,7 @@ exports[`authorize decision matrix > TE21 Updated | ocpi valid_thru in the futur
     "freeVend",
     "driver_tokens",
     "roaming",
+    "client:station",
   ],
 }
 `;
@@ -42678,6 +42804,7 @@ exports[`authorize decision matrix > TE21 Updated | ocpi valid_thru in the past 
     "freeVend",
     "driver_tokens",
     "roaming",
+    "client:station",
   ],
 }
 `;
@@ -42722,6 +42849,7 @@ exports[`authorize decision matrix > TE21 Updated | ocpi valid_thru in the past 
     "driver_tokens",
     "roaming",
     "ocpi_external_tokens",
+    "client:station",
   ],
 }
 `;
@@ -42765,6 +42893,7 @@ exports[`authorize decision matrix > TE21 Updated | ocpi whitelist NEVER | roami
     "freeVend",
     "driver_tokens",
     "roaming",
+    "client:station",
   ],
 }
 `;
@@ -42809,6 +42938,7 @@ exports[`authorize decision matrix > TE21 Updated | ocpi whitelist NEVER | roami
     "driver_tokens",
     "roaming",
     "ocpi_external_tokens",
+    "client:station",
   ],
 }
 `;
@@ -43951,6 +44081,7 @@ exports[`authorize decision matrix > TE21 Updated | revoked | roaming off 1`] = 
     "publish:ocpp.TransactionEvent",
     "freeVend",
     "driver_tokens",
+    "client:station",
   ],
 }
 `;
@@ -43993,6 +44124,7 @@ exports[`authorize decision matrix > TE21 Updated | revoked | roaming on 1`] = `
     "publish:ocpp.TransactionEvent",
     "freeVend",
     "driver_tokens",
+    "client:station",
   ],
 }
 `;
@@ -44035,6 +44167,7 @@ exports[`authorize decision matrix > TE21 Updated | revoked and expired | roamin
     "publish:ocpp.TransactionEvent",
     "freeVend",
     "driver_tokens",
+    "client:station",
   ],
 }
 `;
@@ -44077,6 +44210,7 @@ exports[`authorize decision matrix > TE21 Updated | revoked and expired | roamin
     "publish:ocpp.TransactionEvent",
     "freeVend",
     "driver_tokens",
+    "client:station",
   ],
 }
 `;
@@ -44298,6 +44432,7 @@ exports[`authorize decision matrix > TE21 Updated | unknown | roaming off 1`] = 
     "freeVend",
     "driver_tokens",
     "roaming",
+    "client:station",
   ],
 }
 `;
@@ -44342,6 +44477,7 @@ exports[`authorize decision matrix > TE21 Updated | unknown | roaming on 1`] = `
     "driver_tokens",
     "roaming",
     "ocpi_external_tokens",
+    "client:station",
   ],
 }
 `;
@@ -44385,6 +44521,7 @@ exports[`authorize decision matrix > TE21 Updated | unknown eMAID | roaming off 
     "freeVend",
     "driver_tokens",
     "roaming",
+    "client:station",
   ],
 }
 `;
@@ -44429,6 +44566,7 @@ exports[`authorize decision matrix > TE21 Updated | unknown eMAID | roaming on 1
     "driver_tokens",
     "roaming",
     "ocpi_external_tokens",
+    "client:station",
   ],
 }
 `;

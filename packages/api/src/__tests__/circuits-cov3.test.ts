@@ -32,6 +32,22 @@ const h = vi.hoisted(() => {
     createCircuit: vi.fn(),
     updateCircuit: vi.fn(),
     deleteCircuit: vi.fn(),
+    assignStationCircuit: vi.fn(
+      async (input: {
+        stationDbId: string;
+        circuitId: string | null;
+      }): Promise<{
+        id: string;
+        stationId: string;
+        before: string | null;
+        after: string | null;
+      } | null> => ({
+        id: input.stationDbId,
+        stationId: 'CS-1',
+        before: null,
+        after: input.circuitId,
+      }),
+    ),
     writeAudit: vi.fn(),
     markSitePlanStale: vi.fn(),
     getUserSiteIds: vi.fn(),
@@ -51,6 +67,7 @@ vi.mock('@evtivity/database', async () => ({
   createCircuit: h.createCircuit,
   updateCircuit: h.updateCircuit,
   deleteCircuit: h.deleteCircuit,
+  assignStationCircuit: h.assignStationCircuit,
   readUnitLoadBudgets: h.readUnitLoadBudgets,
   markSitePlanStale: h.markSitePlanStale,
   writeAudit: h.writeAudit,
@@ -72,6 +89,7 @@ vi.mock('../middleware/rbac.js', () => ({
   },
 }));
 
+import { AppError } from '@evtivity/lib';
 import { registerAuth } from '../plugins/auth.js';
 import { frameworkClientError } from '../lib/framework-error.js';
 import { circuitRoutes } from '../routes/circuits.js';
@@ -100,6 +118,10 @@ beforeAll(async () => {
   app = Fastify();
   // The app's reply for a framework 4xx, so a refused request runs through the 400 schema.
   app.setErrorHandler((error: unknown, _request, reply) => {
+    if (error instanceof AppError) {
+      void reply.status(error.statusCode).send({ error: error.message, code: error.code });
+      return;
+    }
     const client = frameworkClientError(error);
     if (client != null) {
       void reply.status(client.status).send(client.body);
@@ -474,7 +496,11 @@ describe('PATCH station circuit', () => {
     const res = await send('PATCH', url, { circuitId: 'cir_a' });
     expect(res.statusCode).toBe(200);
     expect(res.headers['x-oversubscription-warning']).toBeUndefined();
-    expect(h.state.sets[0]).toMatchObject({ circuitId: 'cir_a' });
+    expect(h.assignStationCircuit).toHaveBeenCalledWith({
+      siteId: SITE,
+      stationDbId: 'sta_1',
+      circuitId: 'cir_a',
+    });
   });
 
   it('refuses when the per-EVSE sum passes the effective capacity', async () => {
@@ -572,7 +598,11 @@ describe('PATCH station circuit', () => {
     expect(res.statusCode).toBe(200);
     expect(res.headers['x-oversubscription-warning']).toBe('true');
     expect(res.json()).toEqual({ id: 'sta_1', stationId: 'CS-1', circuitId: 'cir_a' });
-    expect(h.state.sets[0]).toMatchObject({ circuitId: 'cir_a' });
+    expect(h.assignStationCircuit).toHaveBeenCalledWith({
+      siteId: SITE,
+      stationDbId: 'sta_1',
+      circuitId: 'cir_a',
+    });
     expect(h.writeAudit).toHaveBeenCalledWith(
       expect.objectContaining({ idColumn: 'station_id' }),
       expect.objectContaining({
@@ -595,8 +625,20 @@ describe('PATCH station circuit', () => {
 
   it('answers 404 when the station moved before the write', async () => {
     results([station], []);
+    h.assignStationCircuit.mockResolvedValueOnce(null);
     const res = await send('PATCH', url, { circuitId: null });
     expect(res.statusCode).toBe(404);
+    expect(h.writeAudit).not.toHaveBeenCalled();
+  });
+
+  it('answers 409 when the tree writer refuses a Local Controller placement', async () => {
+    results([station], []);
+    h.assignStationCircuit.mockRejectedValueOnce(
+      new AppError('Station CS-1 is not a member', 409, 'LOCAL_CONTROLLER_CIRCUIT_INVALID'),
+    );
+    const res = await send('PATCH', url, { circuitId: null });
+    expect(res.statusCode).toBe(409);
+    expect(res.json()).toMatchObject({ code: 'LOCAL_CONTROLLER_CIRCUIT_INVALID' });
     expect(h.writeAudit).not.toHaveBeenCalled();
   });
 });

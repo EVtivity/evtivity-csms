@@ -4,6 +4,8 @@
     "composite": false,
     "incremental": false,
     "sourceMap": false,
+    "removeComments": true,
+    "declaration": false,
     "outDir": "dist-publish"
   },
   "exclude": ["src/**/__tests__/**"]

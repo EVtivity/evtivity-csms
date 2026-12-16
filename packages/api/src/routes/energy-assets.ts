@@ -87,7 +87,7 @@ const chargeField = rating('Battery maximum charge power in kW (battery only)');
 const phasesField = z
   .number()
   .int()
-  .refine((v) => v === 1 || v === 3, { message: 'Phases must be 1 or 3' })
+  .refine((v) => v === 1 || v === 3, { error: 'Phases must be 1 or 3' })
   .describe('Inverter phases (1 or 3); a single-phase asset gives no per-phase credit');
 const connectionTransformerField = z
   .string()

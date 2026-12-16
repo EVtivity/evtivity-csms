@@ -161,7 +161,7 @@ describe('createReportWorker', () => {
     expect(bull.opts['concurrency']).toBe(1);
     mockGenerate.mockResolvedValueOnce(undefined);
 
-    await bull.processor?.({ ...job, data: { reportId: 'rpt_1' } } as Job);
+    await bull.processor?.({ ...job, data: { reportId: 'rpt_1' } } as unknown as Job);
 
     expect(mockGenerate).toHaveBeenCalledWith('rpt_1', { loadStorage: mockLoadStorage });
     expect(mockStarted).toHaveBeenCalledWith('report-generate', 'reports');
@@ -173,13 +173,13 @@ describe('createReportWorker', () => {
     mockGenerate.mockRejectedValueOnce(new Error('db down'));
     mockFailed.mockRejectedValueOnce(new Error('log table down'));
 
-    await expect(bull.processor?.({ ...job, data: { reportId: 'rpt_1' } } as Job)).rejects.toThrow(
-      'db down',
-    );
+    await expect(
+      bull.processor?.({ ...job, data: { reportId: 'rpt_1' } } as unknown as Job),
+    ).rejects.toThrow('db down');
     expect(mockFailed).toHaveBeenCalledWith(7, expect.any(Number), 'db down');
     expect(mockLog.warn).toHaveBeenCalled();
 
-    bull.onFailed?.(job as Job, new Error('db down'));
+    bull.onFailed?.(job as unknown as Job, new Error('db down'));
     bull.onFailed?.(undefined, new Error('ignored'));
     expect(mockLog.error).toHaveBeenCalledTimes(1);
   });

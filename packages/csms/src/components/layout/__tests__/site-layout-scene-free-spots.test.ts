@@ -28,7 +28,7 @@ describe('freeHandle', () => {
     const scn = scene();
     const g = scn.freeHandle('sta_f', 8, 5);
     expect(g.visible).toBe(false);
-    const [ring, knob, stem, grab] = g.children as THREE.Mesh[];
+    const [ring, knob, stem, grab] = g.children as unknown as THREE.Mesh[];
     expect(ring?.position.toArray()).toEqual([0, 0.12, 8]);
     expect(ring?.rotation.x).toBeCloseTo(-Math.PI / 2);
     expect(knob?.position.z).toBe(8);
@@ -62,7 +62,7 @@ describe('showGuides', () => {
   it('lays 0.6 m dashes every meter along a guide, the last one cut at its end', () => {
     const scn = scene();
     scn.showGuides([{ axis: 'x', from: { x: 2, z: 0 }, to: { x: 2, z: 2.3 } }]);
-    const dashes = scn.guideGroup.children as THREE.Mesh[];
+    const dashes = scn.guideGroup.children as unknown as THREE.Mesh[];
     expect(dashes).toHaveLength(3);
     expect(dashes.map((d) => Math.round(d.scale.z * 100) / 100)).toEqual([0.6, 0.6, 0.3]);
     expect(dashes.map((d) => Math.round(d.position.z * 100) / 100)).toEqual([0.3, 1.3, 2.15]);

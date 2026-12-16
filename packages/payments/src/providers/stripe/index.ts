@@ -84,6 +84,11 @@ export const STRIPE_CAPABILITIES: ProviderCapabilities = {
 export interface StripeProviderOptions {
   client: Stripe;
   publishableKey: string;
+  /**
+   * True for a live secret or restricted key (`sk_live_`, `rk_live_`): a
+   * webhook event of the other mode is refused (security review PP-3).
+   */
+  liveMode: boolean;
   /** `stripe.webhookSecretEnc`, decrypted: the platform endpoint. Null until set. */
   webhookSecret: string | null;
   /** `stripe.connectWebhookSecretEnc`, decrypted: the Connect endpoint. Null until set. */
@@ -156,10 +161,12 @@ export class StripePaymentProvider implements PaymentProvider {
   private readonly stripe: Stripe;
   private readonly publishableKey: string;
   private readonly webhookSecrets: string[];
+  private readonly liveMode: boolean;
 
   constructor(options: StripeProviderOptions) {
     this.stripe = options.client;
     this.publishableKey = options.publishableKey;
+    this.liveMode = options.liveMode;
     // Platform first: most events come from the platform endpoint.
     this.webhookSecrets = [options.webhookSecret, options.connectWebhookSecret].filter(
       (secret): secret is string => secret != null && secret !== '',
@@ -443,7 +450,10 @@ export class StripePaymentProvider implements PaymentProvider {
    * Events of the platform endpoint are signed with `stripe.webhookSecretEnc`
    * and those of the Connect endpoint with `stripe.connectWebhookSecretEnc`;
    * both arrive at the same route, so the signature is checked against each
-   * secret. When none matches, the first failure is reported.
+   * secret. When none matches, the first failure is reported. A signed event
+   * of the other mode than the secret key (a test event on a live key, or the
+   * reverse, from a test endpoint secret saved beside a live key) is refused
+   * as invalid on both endpoints (security review PP-3).
    */
   verifyWebhook(
     rawBody: string,
@@ -465,6 +475,12 @@ export class StripePaymentProvider implements PaymentProvider {
         // header or body fails the same way with every secret.
         if ((err as { type?: unknown }).type === 'StripeSignatureVerificationError') continue;
         break;
+      }
+      if (typeof event.livemode === 'boolean' && event.livemode !== this.liveMode) {
+        throw new WebhookSignatureError(
+          'invalid',
+          `Stripe ${event.livemode ? 'live' : 'test'} mode event on a ${this.liveMode ? 'live' : 'test'} mode key`,
+        );
       }
       return [normalizeStripeEvent(event)];
     }
@@ -528,6 +544,11 @@ export class StripePaymentProvider implements PaymentProvider {
   }
 }
 
+/** A live secret or restricted key; test keys start with `sk_test_` or `rk_test_`. */
+export function isStripeLiveKey(secretKey: string): boolean {
+  return secretKey.startsWith('sk_live_') || secretKey.startsWith('rk_live_');
+}
+
 /**
  * Built from the decrypted settings. Null without a secret or publishable key
  * (payments not configured), as getStripeConfig treats it today. Retries 429s
@@ -542,6 +563,7 @@ export const stripeProviderFactory: PaymentProviderFactory = {
       new StripePaymentProvider({
         client: new Stripe(secretKey, { maxNetworkRetries: 3 }),
         publishableKey,
+        liveMode: isStripeLiveKey(secretKey),
         webhookSecret,
         connectWebhookSecret,
       }),

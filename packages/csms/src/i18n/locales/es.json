@@ -139,6 +139,7 @@
   "status": {
     "online": "En línea",
     "offline": "Fuera de línea",
+    "offlineViaLocalController": "Desconectado (a través del controlador local)",
     "available": "Disponible",
     "unavailable": "No disponible",
     "faulted": "Con falla",
@@ -217,7 +218,8 @@
     "aiInsights": "Análisis de IA",
     "paymentTerminals": "Terminales de pago",
     "invoices": "Facturas",
-    "payments": "Pagos"
+    "payments": "Pagos",
+    "localControllers": "Controladores locales"
   },
   "roaming": {
     "partners": {
@@ -1710,7 +1712,6 @@
           "other": "Estación: la lectura de la señal falló."
         }
       },
-      "fromProviderTitle": "Desde el proveedor",
       "emptyNoIccid": "Esta estación no tiene ICCID. Introduzca el ICCID de su tarjeta SIM en la pestaña Detalles o espere a que la estación lo informe.",
       "goToDetails": "Abrir la pestaña Detalles",
       "emptyNoProvider": "No hay ningún proveedor de SIM activado.",
@@ -1793,7 +1794,9 @@
         "deviceModelChanged": "Modelo de dispositivo cambiado",
         "firstDevice": "Primer dispositivo",
         "signalLow": "Señal baja",
-        "signalRestored": "Señal restablecida"
+        "signalRestored": "Señal restablecida",
+        "simAttached": "SIM asociada",
+        "simDetached": "SIM desasociada"
       },
       "disconnectReason": {
         "serverShutdown": "El CSMS se reinició",
@@ -1807,7 +1810,6 @@
         "pending": "Causa pendiente",
         "unknown": "Causa desconocida"
       },
-      "sessionEnded": "terminó {{time}}",
       "cellIdValue": "celda {{cell}}",
       "sourceSim": "SIM",
       "sourceOcpp": "OCPP",
@@ -1869,6 +1871,23 @@
         "attachedElsewhere": "ICCID guardado. Su SIM está asignada a otra estación, por lo que no se asignó a esta estación.",
         "simInactive": "ICCID guardado. Su SIM está inactiva, por lo que no se asignó a esta estación. Reactívela en su página de SIM.",
         "attachConflict": "ICCID guardado. Otros cambios en las asignaciones de SIM se ejecutaron al mismo tiempo, por lo que la SIM no se asignó. Haga clic en Actualizar en la pestaña Conectividad para asignarla."
+      },
+      "changed": {
+        "title": "SIM cambiada",
+        "text": "La estación informó la SIM {{to}} en lugar de la SIM {{from}} el {{time}}.",
+        "unconfirmed": "No se obtiene nada del proveedor para la nueva SIM hasta que un usuario con acceso a todas las ubicaciones la confirme."
+      },
+      "history": {
+        "title": "Historial de SIM",
+        "empty": "No se ha asociado ninguna SIM a esta estación.",
+        "unconfirmed": "Sin confirmar",
+        "columns": {
+          "sim": "SIM",
+          "from": "Desde",
+          "to": "Hasta",
+          "reason": "Motivo",
+          "source": "Origen"
+        }
       }
     },
     "simCoverage": {
@@ -1972,7 +1991,6 @@
       "deleteAttachedReason": "Quite la asignación de la SIM antes de eliminarla.",
       "inactiveReason": "Esta SIM está inactiva. Reactívela primero.",
       "noRecentAlerts": "No hay alertas de SIM guardadas para esta SIM.",
-      "refreshTitle": "Datos del proveedor",
       "refreshHint": "Una actualización solo lee el proveedor de SIM y no envía nada a ninguna estación. Abrir esta página no obtiene nada.",
       "noProvider": "Todavía no se conoce el proveedor de esta SIM. Una actualización lo busca.",
       "providerNotFound": "Ningún proveedor de SIM activado conoce esta SIM.",
@@ -4795,12 +4813,31 @@
     "sessionsAtOnceHelp": "Se aplica a cada tarjeta RFID sin valor propio. Un valor definido en una tarjeta lo reemplaza para esa tarjeta. Una tarjeta prepago siempre tiene una sola sesión a la vez. Introduzca un número entero de 1 a {{max}}.",
     "sessionsAtOnceInvalid": "Introduzca un número entero de 1 a {{max}}.",
     "sessionsAtOnceSaveFailed": "No se pudo guardar. Inténtelo de nuevo.",
+    "listPageSize": {
+      "title": "Tamaño de Página de las Listas",
+      "description": "Cuántas filas muestra por página cada lista paginada en el CSMS y en el portal del conductor. El tamaño depende del ancho de la pantalla.",
+      "desktop": "Escritorio",
+      "desktopHelp": "Pantallas de 1280 píxeles de ancho o más. Un número entero de 5 a 100.",
+      "tablet": "Tableta",
+      "tabletHelp": "Pantallas de 768 a 1279 píxeles de ancho. Un número entero de 5 a 100.",
+      "mobile": "Móvil",
+      "mobileHelp": "Pantallas de menos de 768 píxeles de ancho. Un número entero de 5 a 100.",
+      "invalid": "Introduzca un número entero de {{min}} a {{max}}.",
+      "saveFailed": "No se guardó el tamaño de página de las listas."
+    },
     "updateCheck": {
       "title": "Comprobación de Actualizaciones",
       "description": "Avisar a los administradores cuando haya una versión más reciente de EVtivity CSMS.",
       "enabled": "Buscar Nuevas Versiones",
       "enabledDesc": "El servidor lee una vez al día el número de la última versión en evtivity.com, y los administradores ven un aviso en el panel cuando hay una versión más reciente. Solo la dirección IP del servidor llega a evtivity.com. Los navegadores nunca lo contactan. Mientras este ajuste está desactivado, no se envía nada.",
       "offEffect": "El servidor deja de leer la última versión en evtivity.com y los administradores ya no ven un aviso cuando hay una versión más reciente."
+    },
+    "localController": {
+      "title": "Controladores locales",
+      "description": "Pasarelas del sitio que conectan las estaciones con el CSMS y siguen repartiendo la potencia mientras la conexión está caída.",
+      "enabled": "Activar controladores locales",
+      "enabledDesc": "Muestra la página Controladores locales en el menú y permite que las estaciones se conecten a través de un controlador local registrado. Mientras esta opción está desactivada, el CSMS no realiza ninguna tarea de controladores locales y trata a una estación que se identifica como controlador como una estación normal.",
+      "offEffect": "La página Controladores locales desaparece del menú, sus acciones se rechazan y el CSMS deja de enviar listas de miembros, certificados y alertas de controladores."
     },
     "station": {
       "title": "Estación",
@@ -4844,6 +4881,32 @@
       "defaultMaxPower": "Potencia Máxima Predeterminada del Vehículo (W)",
       "defaultMaxPowerHelp": "El límite de potencia del vehículo que supone un perfil cuando el vehículo no informa ninguno. La potencia máxima del conector sigue aplicándose.",
       "defaultMaxPowerRange": "Introduzca un número entero de vatios entre {{min}} y {{max}}."
+    },
+    "localControllerCa": {
+      "title": "CA de controladores locales",
+      "description": "La CA que usa el CSMS para firmar automáticamente los certificados de servidor de los controladores locales. Las estaciones deben confiar en su certificado. Sin ella, usted firma cada solicitud en la página del controlador.",
+      "configured": "Configurada",
+      "notConfigured": "No configurada",
+      "generate": "Generar CA",
+      "upload": "Subir CA",
+      "generateDescription": "Crea una nueva CA ECDSA P-256 válida durante 10 años. Su clave privada permanece cifrada en el CSMS y nunca se muestra.",
+      "uploadDescription": "Guarda su propio certificado de CA y su clave privada. El certificado debe ser una CA que pueda firmar certificados y seguir válido al menos 90 días más. La clave se guarda cifrada y nunca se muestra.",
+      "replaceWarning": "Esto reemplaza la CA guardada. Instale el nuevo certificado de CA en sus estaciones y después reemplace el certificado de cada controlador. Los certificados firmados por la CA anterior siguen válidos hasta que caduquen.",
+      "subject": "Sujeto",
+      "source": "Origen",
+      "sourceGenerated": "Generada por el CSMS",
+      "sourceUploaded": "Subida",
+      "validTo": "Válida hasta",
+      "certificate": "Certificado de CA",
+      "certificatePem": "Certificado de CA (PEM)",
+      "privateKeyPem": "Clave privada (PEM)",
+      "privateKeyHelp": "Una clave PEM sin cifrar: ECDSA P-256, P-384, P-521 o RSA de al menos 2048 bits.",
+      "proofHint": "Confirme su identidad para cambiar la CA.",
+      "trustHint": "Las estaciones deben confiar en esta CA para aceptar un certificado de controlador: instálela como certificado raíz del CSMS con Instalar CA en miembros en la página del controlador, o en la estación.",
+      "saved": "CA de controladores locales guardada.",
+      "dnsSuffix": "Sufijo de dominio de controladores",
+      "dnsSuffixHelp": "El CSMS solo firma nombres de controladores bajo este dominio, por ejemplo lc.example.com para lc01.lc.example.com. Escríbalo sin punto inicial. Una CA generada queda limitada a él, así que las estaciones rechazan certificados para otros nombres.",
+      "noDnsSuffix": "Sin definir: configure la CA de nuevo para firmar automáticamente"
     }
   },
   "pnc": {
@@ -4883,7 +4946,13 @@
     "pending": "Pendiente",
     "submitted": "Enviado",
     "signed": "Firmado",
-    "rejected": "Rechazado"
+    "rejected": "Rechazado",
+    "certificateTypes": {
+      "V2GRootCertificate": "Certificado raíz V2G",
+      "MORootCertificate": "Certificado raíz MO",
+      "CSMSRootCertificate": "Certificado raíz del CSMS",
+      "ManufacturerRootCertificate": "Certificado raíz del fabricante"
+    }
   },
   "notifications": {
     "title": "Notificaciones",
@@ -4953,6 +5022,7 @@
     "sessionAlertEvents": "Alertas de sesión",
     "paymentTerminalAlertEvents": "Alertas de terminales de pago",
     "loadManagementAlertEvents": "Alertas de gestión de carga",
+    "localControllerAlertEvents": "Alertas de controladores locales",
     "siteHostEvents": "Anfitriones de sitios",
     "mfaEvents": "Autenticación Multifactor",
     "tokenEvents": "Tokens",
@@ -4990,6 +5060,10 @@
       "session.EndRequestFailed": "No se pudo finalizar la sesión",
       "paymentTerminal.Offline": "Terminal de pago sin conexión",
       "loadManagement.StationHeldCharging": "Cargador sin gestión de carga",
+      "localController.CertificateExpiring": "Certificado del controlador local por vencer",
+      "localController.Unregistered": "Controlador local no registrado",
+      "localController.Offline": "Controlador local desconectado",
+      "localController.Online": "Controlador local conectado de nuevo",
       "site.PayoutOnboarding": "Configuración de pagos del sitio",
       "driver.PasswordChanged": "Contraseña Cambiada",
       "driver.MfaDisabled": "Autenticación de dos factores desactivada",
@@ -5255,7 +5329,6 @@
     "DOWNTIME_NOT_FOUND": "Registro de inactividad excluida no encontrado",
     "DRIVER_AI_NOTICE_OUTDATED": "El aviso sobre la IA ha cambiado. Léalo y vuelva a elegir",
     "DRIVER_ALREADY_IN_FLEET": "El conductor ya está en esta flota",
-    "DRIVER_CREATE_FAILED": "Error al crear el conductor",
     "DRIVER_NOT_FOUND": "Conductor no encontrado",
     "DRIVER_ERASED": "Los datos del conductor se han borrado",
     "DRIVER_HAS_ACTIVE_SESSION": "El conductor tiene una sesión de carga activa",
@@ -5515,6 +5588,7 @@
     "VEHICLE_NOT_FOUND": "Vehículo no encontrado",
     "VENDOR_NOT_FOUND": "Fabricante no encontrado",
     "WEAK_PASSWORD": "La contraseña no cumple con los requisitos de complejidad",
+    "WEBHOOK_AUTH_INVALID": "Credenciales inválidas",
     "WEBHOOK_NOT_CONFIGURED": "Webhook no configurado",
     "WEBHOOK_SIGNATURE_INVALID": "Firma inválida",
     "WEBHOOK_SIGNATURE_MISSING": "Falta la firma o las credenciales del webhook",
@@ -5694,7 +5768,18 @@
     "PAYMENT_ALLOCATION_EXISTS": "El pago ya está asignado a esta factura",
     "PROVIDER_PAYMENT_LOCKED": "Un pago cobrado por un proveedor de pagos no se puede asignar, liberar, revertir ni reembolsar manualmente",
     "PAYMENT_ALLOCATION_ALREADY_RELEASED": "La asignación ya fue liberada",
-    "RECEIVED_PAYMENT_NOT_FOUND": "Pago recibido no encontrado"
+    "RECEIVED_PAYMENT_NOT_FOUND": "Pago recibido no encontrado",
+    "LOCAL_CONTROLLER_NOT_FOUND": "Controlador local no encontrado",
+    "LOCAL_CONTROLLER_DNS_NAME_TAKEN": "Otro controlador local usa este nombre DNS",
+    "LOCAL_CONTROLLER_IN_USE": "Primero quite los miembros y el panel delegado de este controlador local",
+    "LOCAL_CONTROLLER_MEMBER_INVALID": "Esta estación no puede unirse al controlador local",
+    "LOCAL_CONTROLLER_CIRCUIT_INVALID": "La estación no se puede colocar allí: entra en conflicto con un panel delegado a un controlador local",
+    "LOCAL_CONTROLLER_DELEGATION_INVALID": "El panel no se puede delegar a este controlador local",
+    "LOCAL_CONTROLLER_DISABLED": "Los controladores locales están desactivados en Configuración",
+    "LOCAL_CONTROLLER_STRATEGY_UNSUPPORTED": "Los controladores locales solo admiten reparto equitativo y prioridad de estación",
+    "LOCAL_CONTROLLER_VERSION_UNSUPPORTED": "Actualice el controlador local a una versión compatible",
+    "LOCAL_CONTROLLER_CA_NOT_CONFIGURED": "Configure primero la CA de controladores locales en Configuración",
+    "LOCAL_LIST_PUSH_IN_PROGRESS": "Hay otro envío a esta estación en curso. Inténtelo de nuevo en un momento."
   },
   "logs": {
     "title": "Registros",
@@ -6224,7 +6309,31 @@
     "invalidRetryInterval": "Introduzca un número entero de segundos de 1 a {{max}}",
     "installInPast": "Introduzca una hora futura",
     "stationDecides": "Decide la estación",
-    "afterDownload": "Después de la descarga"
+    "afterDownload": "Después de la descarga",
+    "serveFromLocalController": "Servir desde el controlador local",
+    "serveFromLocalControllerHelp": "Marque esto para que cada controlador local descargue el firmware una vez y lo sirva a sus estaciones miembro desde su propia dirección TLS. Las estaciones que no son miembros de un controlador local descargan desde la URL del firmware como antes.",
+    "firmwareChecksum": "Suma de Comprobación MD5 del Firmware",
+    "firmwareChecksumHelp": "El MD5 de todo el archivo de firmware, 32 caracteres hexadecimales. Cada controlador local comprueba el archivo descargado con él antes de servirlo.",
+    "invalidChecksum": "Introduzca la suma de comprobación MD5 como 32 caracteres hexadecimales.",
+    "servedFromLocalControllers": "Sí, MD5 {{checksum}}",
+    "publicationsTitle": "Controladores locales",
+    "publicationsDescription": "Cada controlador local descarga el firmware una vez y lo sirve a sus estaciones miembro. Sus miembros reciben la actualización cuando está publicada y fallan si no puede publicar el archivo.",
+    "publicationController": "Controlador local",
+    "publicationLocation": "Dirección de Descarga",
+    "publicationStatuses": {
+      "Pending": "Pendiente",
+      "DownloadScheduled": "Descarga Programada",
+      "Downloading": "Descargando",
+      "Downloaded": "Descargado",
+      "DownloadPaused": "Descarga en Pausa",
+      "ChecksumVerified": "Suma Verificada",
+      "Published": "Publicado",
+      "DownloadFailed": "Descarga Fallida",
+      "InvalidChecksum": "Suma No Válida",
+      "PublishFailed": "Publicación Fallida",
+      "Rejected": "Rechazado",
+      "CommandFailed": "No Enviado"
+    }
   },
   "smartCharging": {
     "title": "Carga Inteligente",
@@ -6799,6 +6908,8 @@
     "autoSaved": "Guardado automáticamente",
     "limitUnitHint": "Cómo elige la gestión de carga la unidad: envía A cuando la estación informa límites de corriente, y también a una estación con un EVSE de CA que no informa unidades, que recibe W solo después de rechazar un límite en A. Una estación que informa unidades sin corriente recibe W, igual que una estación sin EVSE de CA conocido que no informa nada. Una estación que ya aceptó un límite en A mantiene A. Un límite en A acota la corriente de cada fase; un límite en W solo acota la potencia total.",
     "kindTransformer": "Transformador",
+    "localControllerZone": "Controlador local",
+    "managedByLocalController": "Gestionado por el controlador local {{name}}",
     "kindPanel": "Panel",
     "kindCircuit": "Circuito",
     "kindUnit": "Unidad",
@@ -7233,13 +7344,13 @@
     "eventMessageTtlSeconds": "TTL de mensaje de evento (segundos)",
     "eventMessageTtlSecondsDesc": "Cuánto tiempo los mensajes únicos basados en eventos (fallo de pago, autorización requerida) permanecen en la pantalla de la estación antes de borrarse automáticamente. Se usa como endDateTime de OCPP 2.x y como borrado de respaldo en proceso para OCPP 1.6.",
     "brandLine": "Línea de marca",
-    "brandLineDesc": "Texto opcional usado por la variable brandLine. Vacío usa el nombre de la empresa.",
+    "brandLineDesc": "Texto opcional usado por la variable brandLine. Vacío no muestra nada y la línea se omite.",
     "displayLanguage": "Idioma de la pantalla",
     "displayLanguageDesc": "Idioma predeterminado de las pantallas de estación: define el idioma de las plantillas y el formato de precios, números y tasa impositiva. Un sitio puede definir el suyo en su pestaña Detalles.",
     "templateLanguage": "Idioma de la plantilla",
     "templateLanguageDesc": "Cada estado tiene una plantilla por idioma. Las estaciones muestran las plantillas en el idioma de la pantalla.",
     "varCompanyName": "Nombre de la empresa desde la configuración",
-    "varBrandLine": "Línea de marca de los ajustes, o el nombre de la empresa si está vacía",
+    "varBrandLine": "Línea de marca de los ajustes. Vacía no muestra nada",
     "varStationOcppId": "ID OCPP de la estación",
     "varSupportPhone": "Teléfono de soporte desde la configuración",
     "varPricingDisplay": "Resumen de precios en el idioma de la pantalla. Los precios son netos o brutos según la visualización de precios en Configuración > Empresa.",
@@ -9931,6 +10042,206 @@
       "refundReference": "Referencia del reembolso",
       "refundOver": "Como máximo {{amount}}.",
       "refundSuccess": "Reembolso registrado"
+    }
+  },
+  "localControllers": {
+    "title": "Controladores locales",
+    "subtitle": "Pasarelas de sitio que retransmiten sus estaciones y mantienen un sitio en marcha cuando el CSMS no está disponible.",
+    "create": "Registrar controlador local",
+    "search": "Buscar",
+    "searchPlaceholder": "Buscar por identidad, nombre DNS o sitio",
+    "noControllers": "No hay controladores locales registrados.",
+    "online": "En línea",
+    "offline": "Fuera de línea",
+    "versionUnsupported": "Versión no compatible",
+    "filters": {
+      "site": "Sitio",
+      "allSites": "Todos los sitios"
+    },
+    "columns": {
+      "identity": "Identidad",
+      "site": "Sitio",
+      "dnsName": "Nombre DNS",
+      "status": "Estado",
+      "version": "Versión",
+      "members": "Miembros"
+    },
+    "fields": {
+      "identity": "Identidad OCPP",
+      "site": "Sitio",
+      "dnsName": "Nombre DNS",
+      "securityProfile": "Perfil de seguridad",
+      "password": "Contraseña",
+      "version": "Versión",
+      "lastMessage": "Último mensaje",
+      "stationUrl": "URL para estaciones",
+      "functions": "Funciones",
+      "connection": "Conexión propia"
+    },
+    "new": {
+      "title": "Registrar controlador local",
+      "controllerTitle": "Controlador local",
+      "identityHelp": "La identidad que usa el controlador en su propia conexión con el CSMS.",
+      "identityInvalid": "Use de 1 a 128 letras, dígitos y * - _ = : + | @ .",
+      "dnsHelp": "El nombre único con el que las estaciones llegan al controlador. Su certificado de servidor se firma solo para este nombre.",
+      "dnsInvalid": "Introduzca un nombre de host como lc01.site.example. No se permiten comodines ni direcciones IP.",
+      "selectSite": "Seleccione un sitio",
+      "profile2": "Perfil 2: TLS con contraseña",
+      "profile3": "Perfil 3: TLS con certificado de cliente",
+      "passwordHelp": "La contraseña de puesta en marcha del archivo de arranque del controlador, de 16 a 40 caracteres.",
+      "passwordInvalid": "Use de 16 a 40 letras, dígitos y * - _ = : + | @ .",
+      "profile3Help": "Instale el certificado de cliente del controlador en su página de estación antes de que se conecte.",
+      "submit": "Registrar controlador local"
+    },
+    "detail": {
+      "notFound": "Controlador local no encontrado.",
+      "tabs": {
+        "members": "Miembros",
+        "loadManagement": "Gestión de carga"
+      },
+      "delete": "Eliminar controlador local",
+      "deleteTitle": "Eliminar controlador local",
+      "deleteDescription": "Se eliminan el controlador y su registro de conexión. Quite primero sus miembros y su panel delegado.",
+      "updateVersion": "Actualice el controlador local a una versión en {{range}}. Hasta entonces no se le puede delegar ningún panel.",
+      "openConnection": "Abrir su conexión, registros y comandos"
+    },
+    "memberList": {
+      "title": "Lista de miembros",
+      "description": "El controlador solo admite las estaciones de esta lista. El CSMS la envía tras cada cambio de miembros y cuando el controlador arranca.",
+      "send": "Enviar de nuevo",
+      "current": "Actual",
+      "notCurrent": "No actual",
+      "acceptedAt": "Última aceptación {{time}}",
+      "accepted": "El controlador aceptó la lista de miembros.",
+      "rejected": "El controlador rechazó la lista de miembros.",
+      "unreachable": "No se pudo contactar con el controlador. Recibirá la lista cuando se conecte."
+    },
+    "certificate": {
+      "title": "Certificado de servidor",
+      "description": "El certificado que comprueban las estaciones al conectarse al controlador. El controlador lo solicita y usted lo firma con la CA en la que confían sus estaciones, con una validez máxima de 90 días.",
+      "expires": "Caduca",
+      "none": "Aún no hay certificado firmado",
+      "customization": "Solicitudes de certificado admitidas",
+      "pendingRequest": "Solicitud pendiente de firma, recibida {{time}}",
+      "sign": "Firmar certificado",
+      "signTitle": "Firmar certificado de servidor",
+      "signDescription": "Pegue la cadena PEM firmada por la CA en la que confían sus estaciones, primero el certificado final. Debe nombrar solo {{dns}} y tener una validez máxima de 90 días.",
+      "chain": "Cadena de certificados (PEM)",
+      "signed": "Certificado enviado al controlador.",
+      "daysLeft_one": "Queda {{count}} día",
+      "daysLeft_other": "Quedan {{count}} días",
+      "descriptionAutomatic": "El certificado que comprueban las estaciones al conectarse al controlador. El controlador lo solicita y el CSMS lo firma al instante con la CA de controladores locales, válido durante 90 días.",
+      "signWithCaDescription": "Firme la solicitud pendiente con la CA de controladores locales. El certificado solo nombra {{dns}} y es válido durante 90 días.",
+      "replace": {
+        "action": "Reemplazar certificado",
+        "title": "Reemplazar certificado de servidor",
+        "description": "Pide al controlador que solicite ahora un nuevo certificado de servidor. La nueva solicitud se comprueba y firma como cualquier otra; el certificado actual sigue en uso hasta que se instale el nuevo.",
+        "accepted": "El controlador solicitará un nuevo certificado.",
+        "rejected": "El controlador rechazó solicitar un nuevo certificado.",
+        "unreachable": "El controlador no está conectado."
+      },
+      "installCa": {
+        "action": "Instalar CA en miembros",
+        "title": "Instalar la CA de controladores locales",
+        "description": "Envía el certificado de la CA de controladores locales a cada estación miembro conectada como su certificado raíz del CSMS, para que las estaciones confíen en el certificado de servidor del controlador. Los miembros sin conexión se omiten.",
+        "result": "Certificado de CA instalado en {{accepted}} miembros, rechazado por {{rejected}}, no alcanzados: {{unreachable}}."
+      },
+      "heldAfterRename": "El nombre DNS o la CA de controladores locales cambió: la próxima solicitud de certificado espera a que la firme una vez con Firmar certificado; después la firma vuelve a ser automática."
+    },
+    "members": {
+      "description": "Estaciones que se conectan a través de este controlador. Una estación sale desde su propia página.",
+      "station": "Estación",
+      "selectStation": "Seleccione una estación",
+      "noEligible": "Ninguna estación de este sitio puede unirse",
+      "add": "Agregar miembro",
+      "none": "Aún no hay estaciones miembro.",
+      "columns": {
+        "station": "Estación",
+        "status": "Estado",
+        "protocol": "Versión OCPP",
+        "securityProfile": "Perfil de seguridad"
+      }
+    },
+    "delegation": {
+      "description": "El panel cuyas estaciones gestiona el controlador. El CSMS envía entonces al controlador un presupuesto para ese panel.",
+      "panel": "Panel delegado",
+      "help": "Todas las estaciones bajo el panel deben ser miembros, y el sitio debe usar reparto equitativo o prioridad de estación.",
+      "none": "Ningún panel delegado"
+    },
+    "station": {
+      "join": "Conectar a través del controlador local",
+      "joinTitle": "Conectar a través del controlador local",
+      "joinDescription": "La estación se une al controlador. Una estación OCPP 2.x conectada recibe la dirección del controlador y se reinicia cuando está inactiva. En una estación OCPP 1.6 o fuera de línea, introduzca la dirección a mano.",
+      "leave": "Conectar directamente",
+      "leaveTitle": "Conectar directamente al CSMS",
+      "leaveDescription": "La estación deja su controlador. Una estación OCPP 2.x conectada recibe la dirección del CSMS y se reinicia cuando está inactiva. En una estación OCPP 1.6 o fuera de línea, introduzca la dirección a mano.",
+      "controller": "Controlador local",
+      "selectController": "Seleccione un controlador local",
+      "noController": "No hay controlador local en este sitio",
+      "interface": "Interfaz de red",
+      "selectInterface": "Seleccione una interfaz",
+      "sent": "La estación recibió la nueva dirección y se conectará allí cuando esté inactiva.",
+      "manual": "Introduzca esta dirección en la estación: {{url}}",
+      "passwordChangeRequired": "No se pudo cambiar la contraseña de la estación (la estación está sin conexión o la rechazó). El controlador retransmitió la contraseña anterior: cámbiela en Seguridad en la página de la estación.",
+      "memberOf": "Esta estación se conecta a través del controlador local",
+      "unregisteredTitle": "Controlador local no registrado",
+      "unregisteredDescription": "Esta estación se presentó como controlador local. Sus arranques se rechazan hasta que se registre como controlador local. Elimine esta estación y registre el controlador en Controladores locales. Si es una estación normal, quite la marca.",
+      "clearFlag": "Quitar marca",
+      "clearFlagTitle": "Quitar la marca de controlador local",
+      "clearFlagDescription": "La estación vuelve a arrancar como una estación normal, y sus informes posteriores nunca la vuelven a marcar. El cambio queda auditado.",
+      "flagCleared": "Marca de controlador local quitada"
+    },
+    "functions": {
+      "title": "Funciones",
+      "description": "Lo que el controlador hace por sus miembros. El CSMS las establece con SetVariables cuando difieren de las que informa el controlador.",
+      "edit": "Editar funciones",
+      "editTitle": "Editar funciones",
+      "editDescription": "Elija lo que hace el controlador. Proxy solo retransmite mensajes y no se puede combinar con otra función. Un controlador desconectado recibe el cambio en su próximo arranque.",
+      "configured": "Establecidas por el CSMS",
+      "reported": "Informadas por el controlador",
+      "differs": "El controlador informa otras funciones distintas de las que estableció el CSMS. Las recibe de nuevo en su próximo arranque, o guárdelas de nuevo.",
+      "invalid": "Elija al menos una función. Proxy no se puede combinar con otra función.",
+      "accepted": "El controlador aceptó las funciones",
+      "rejected": "El controlador rechazó las funciones",
+      "unreachable": "El controlador no respondió",
+      "offline": "Guardado. El controlador las recibe en su próximo arranque.",
+      "names": {
+        "AuthorizationCache": "Caché de autorización",
+        "LocalAuthorizationList": "Lista de autorización local",
+        "LocalLoadBalancing": "Balanceo de carga local",
+        "Proxy": "Proxy"
+      }
+    },
+    "held": {
+      "title_one": "{{count}} mensaje de transacción retenido en el controlador",
+      "title_other": "{{count}} mensajes de transacción retenidos en el controlador",
+      "description": "El CSMS rechazó estos mensajes de transacción tras tres intentos. El controlador los conserva y no los envía de nuevo hasta que lo reintente. Revise los registros de la estación y reintente.",
+      "entry_one": "{{station}}: {{count}} mensaje desde {{time}}",
+      "entry_other": "{{station}}: {{count}} mensajes desde {{time}}",
+      "notMember": "(ya no es miembro)",
+      "retry": "Reintentar mensajes retenidos",
+      "retryTitle": "Reintentar mensajes retenidos",
+      "retryDescription": "El controlador envía de nuevo al CSMS los mensajes de transacción retenidos.",
+      "accepted_one": "El controlador envía de nuevo {{count}} mensaje",
+      "accepted_other": "El controlador envía de nuevo {{count}} mensajes",
+      "rejected": "El controlador rechazó el reintento",
+      "unreachable": "El controlador no respondió"
+    },
+    "update": {
+      "title": "Software del controlador",
+      "description": "El software que ejecuta el controlador local. Una actualización instala una imagen del controlador identificada por su digest; el controlador espera hasta que ningún miembro cargue, salvo que elija otra cosa, y vuelve a la imagen anterior si la nueva no supera su comprobación de estado en 10 minutos.",
+      "action": "Actualizar controlador",
+      "currentVersion": "Versión actual",
+      "dialogTitle": "Actualizar controlador",
+      "dialogDescription": "El controlador instala solo una imagen de su repositorio configurado, identificada por su digest, y rechaza cualquier otra ubicación. El progreso aparece en la pestaña Actualizaciones de firmware de la página de estación del controlador.",
+      "imageReference": "Imagen del controlador",
+      "imageReferenceHelp": "La imagen del controlador por su digest, como ghcr.io/evtivity/evtivity-local-controller@sha256: seguido de 64 caracteres hexadecimales.",
+      "installWhileCharging": "Instalar aunque haya sesiones activas",
+      "installWhileChargingHelp": "Marque esto para instalar de inmediato aunque las estaciones miembro estén cargando. El reinicio del controlador cierra sus conexiones por poco tiempo; sus sesiones continúan con sus propios límites. Déjelo sin marcar para instalar cuando ningún miembro cargue.",
+      "invalidImage": "Introduzca la imagen como <repositorio>@sha256: seguido de 64 caracteres hexadecimales en minúsculas.",
+      "accepted": "El controlador aceptó la actualización.",
+      "rejected": "El controlador rechazó la actualización.",
+      "unreachable": "El controlador no está conectado."
     }
   }
 }

@@ -458,10 +458,7 @@ export function portalAuthRoutes(app: FastifyInstance): void {
           429: errorWith('Too many registrations with this phone number', [
             ERROR_CODES.PHONE_REGISTRATION_LIMITED,
           ]),
-          500: errorWith('Internal server error', [
-            ERROR_CODES.INTERNAL_ERROR,
-            ERROR_CODES.DRIVER_CREATE_FAILED,
-          ]),
+          500: errorWith('Internal server error', [ERROR_CODES.INTERNAL_ERROR]),
         },
       },
       config: {

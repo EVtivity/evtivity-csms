@@ -97,6 +97,18 @@ vi.mock('@evtivity/database', async () => ({
   firmwareCampaignStatusEnum: {
     enumValues: ['draft', 'active', 'completed', 'cancelled'] as const,
   },
+  firmwareCampaignPublications: {
+    id: 'fcp.id',
+    campaignId: 'fcp.campaign_id',
+    controllerStationId: 'fcp.controller_station_id',
+    status: 'fcp.status',
+    location: 'fcp.location',
+    updatedAt: 'fcp.updated_at',
+  },
+  createFirmwareCampaignPublications: vi.fn().mockResolvedValue([]),
+  recordFirmwarePublicationStatus: vi.fn().mockResolvedValue(null),
+  failFirmwarePublicationMembers: vi.fn().mockResolvedValue([]),
+  isLocalControllerEnabled: vi.fn().mockResolvedValue(false),
   firmwareCampaignStations: {
     id: 'id',
     campaignId: 'campaignId',
@@ -290,6 +302,8 @@ describe('Firmware campaign routes', () => {
         status: 'draft',
         targetFilter: null,
         createdById: 'test-user-id',
+        serveFromLocalController: false,
+        firmwareChecksum: null,
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
       };
@@ -366,6 +380,8 @@ describe('Firmware campaign routes', () => {
         status: 'active',
         targetFilter: null,
         createdById: 'test-user-id',
+        serveFromLocalController: false,
+        firmwareChecksum: null,
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
       };
@@ -426,6 +442,8 @@ describe('Firmware campaign routes', () => {
         status: 'draft',
         targetFilter: null,
         createdById: 'test-user-id',
+        serveFromLocalController: false,
+        firmwareChecksum: null,
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
       };
@@ -490,6 +508,8 @@ describe('Firmware campaign routes', () => {
         status: 'draft',
         targetFilter: null,
         createdById: 'test-user-id',
+        serveFromLocalController: false,
+        firmwareChecksum: null,
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
       };
@@ -536,6 +556,8 @@ describe('Firmware campaign routes', () => {
         status: 'draft',
         targetFilter: null,
         createdById: 'test-user-id',
+        serveFromLocalController: false,
+        firmwareChecksum: null,
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
       };
@@ -675,6 +697,8 @@ describe('Firmware campaign routes', () => {
         status: 'draft',
         targetFilter: null,
         createdById: 'test-user-id',
+        serveFromLocalController: false,
+        firmwareChecksum: null,
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
       };
@@ -715,6 +739,8 @@ describe('Firmware campaign routes', () => {
         status: 'draft',
         targetFilter: null,
         createdById: 'test-user-id',
+        serveFromLocalController: false,
+        firmwareChecksum: null,
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
       };
@@ -744,6 +770,8 @@ describe('Firmware campaign routes', () => {
       status: 'draft',
       targetFilter: null,
       createdById: 'test-user-id',
+      serveFromLocalController: false,
+      firmwareChecksum: null,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };
@@ -1468,6 +1496,8 @@ describe('Firmware campaign routes', () => {
       status: 'draft',
       targetFilter: null,
       createdById: 'test-user-id',
+      serveFromLocalController: false,
+      firmwareChecksum: null,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };
@@ -1611,6 +1641,8 @@ describe('Firmware campaign routes', () => {
               status: 'active',
               targetFilter: null,
               createdById: 'test-user-id',
+              serveFromLocalController: false,
+              firmwareChecksum: null,
               createdAt: new Date().toISOString(),
               updatedAt: new Date().toISOString(),
             },

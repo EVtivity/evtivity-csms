@@ -107,7 +107,7 @@ afterEach(() => {
 });
 
 describe('SupportCaseDetail message pages', () => {
-  it('reads page 1 of 20, pages the thread and returns to page 1 after a send', async () => {
+  it('reads page 1 at the list page size, pages the thread and returns to page 1 after a send', async () => {
     getMock.mockImplementation((url: string) => {
       if (url.startsWith('/v1/support-cases/case_1?')) {
         return Promise.resolve(caseOn(url.includes('page=2') ? 2 : 1));
@@ -128,17 +128,17 @@ describe('SupportCaseDetail message pages', () => {
     );
 
     expect(await screen.findByText('newest')).toBeTruthy();
-    expect(caseCalls()[0]).toBe('/v1/support-cases/case_1?page=1&limit=20');
-    // 45 messages at 20 a page.
-    expect(screen.getByText('page 1 of 3')).toBeTruthy();
+    expect(caseCalls()[0]).toBe('/v1/support-cases/case_1?page=1&limit=10');
+    // 45 messages at the default list page size of 10.
+    expect(screen.getByText('page 1 of 5')).toBeTruthy();
 
     fireEvent.click(screen.getByText('next page'));
     expect(await screen.findByText('older')).toBeTruthy();
-    expect(caseCalls()).toContain('/v1/support-cases/case_1?page=2&limit=20');
+    expect(caseCalls()).toContain('/v1/support-cases/case_1?page=2&limit=10');
 
     fireEvent.click(screen.getByText('sent'));
     await waitFor(() => {
-      expect(screen.getByText('page 1 of 3')).toBeTruthy();
+      expect(screen.getByText('page 1 of 5')).toBeTruthy();
     });
     expect(await screen.findByText('newest')).toBeTruthy();
   });

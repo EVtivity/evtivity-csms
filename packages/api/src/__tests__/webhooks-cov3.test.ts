@@ -122,7 +122,7 @@ describe('POST /webhooks/payments/:provider', () => {
       payload: BODY,
     });
     expect(res.statusCode).toBe(401);
-    expect(res.json<{ code: string }>().code).toBe('WEBHOOK_SIGNATURE_INVALID');
+    expect(res.json<{ code: string }>().code).toBe('WEBHOOK_AUTH_INVALID');
     const headers = m.ingestPaymentWebhook.mock.calls[0]?.[2] as Record<string, string>;
     expect(headers['x-extra']).toBe('a,b');
   });

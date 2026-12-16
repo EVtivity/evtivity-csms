@@ -492,11 +492,17 @@ describe('Dashboard routes', () => {
   });
 
   it('GET /v1/dashboard/financial-stats returns revenue, electricity cost, and profit in the company currency', async () => {
-    // Load order: the electricity cost before today (cached), then today's.
-    setupDbResults([{ electricityCostCents: 117000 }], [{ electricityCostCents: 3000 }]);
     // The shared revenue definition (session-revenue.ts): before today, then today.
+    // The electricity cost comes from the same items (PP-1), not a separate query.
     const today = [
-      { key: null, taxRate: '0.19', grossCents: 1190, source: 'session', count: 8 },
+      {
+        key: null,
+        taxRate: '0.19',
+        grossCents: 1190,
+        source: 'session',
+        electricityCostCents: 3000,
+        count: 8,
+      },
       { key: null, taxRate: '0.07', grossCents: 480, source: 'session', count: 1 },
       // A reservation fee: revenue, but not a session.
       { key: null, taxRate: '0.19', grossCents: 595, source: 'fee', count: 1 },
@@ -505,10 +511,24 @@ describe('Dashboard routes', () => {
     mockQueryRevenueTotal
       .mockResolvedValueOnce(
         totalsOf([
-          { key: null, taxRate: '0.19', grossCents: 1190, source: 'session', count: 392 },
+          {
+            key: null,
+            taxRate: '0.19',
+            grossCents: 1190,
+            source: 'session',
+            electricityCostCents: 117000,
+            count: 392,
+          },
           { key: null, taxRate: '0', grossCents: 23520, source: 'session', count: 1 },
-          // Unpaid account sessions: billed on account, not revenue.
-          { key: null, taxRate: '0.19', grossCents: 2380, source: 'account', count: 2 },
+          // Unpaid account sessions: billed on account, not revenue, and not their cost.
+          {
+            key: null,
+            taxRate: '0.19',
+            grossCents: 2380,
+            source: 'account',
+            electricityCostCents: 9999,
+            count: 2,
+          },
         ]),
       )
       .mockResolvedValueOnce(totalsOf(today));
@@ -549,7 +569,6 @@ describe('Dashboard routes', () => {
   });
 
   it('GET /v1/dashboard/financial-stats leaves the electricity cost of unpaid account sessions out of profit', async () => {
-    setupDbResults([{ electricityCostCents: 500 }], [{ electricityCostCents: 0 }]);
     const rows = [
       {
         key: null,
@@ -575,12 +594,12 @@ describe('Dashboard routes', () => {
       headers: { authorization: `Bearer ${token}` },
     });
     const body = JSON.parse(response.body);
-    expect(body.totalElectricityCostCents).toBe(500);
+    // The cost of the revenue items only: the unpaid account session is not one (PP-1).
+    expect(body.totalElectricityCostCents).toBe(300);
     expect(body.totalProfitCents).toBe(1000 - 300);
   });
 
   it('GET /v1/dashboard/financial-stats leaves sessions without an electricity cost out of profit', async () => {
-    setupDbResults([{ electricityCostCents: 200 }], [{ electricityCostCents: 100 }]);
     const today = [
       {
         key: null,
@@ -588,6 +607,7 @@ describe('Dashboard routes', () => {
         grossCents: 1000,
         source: 'session',
         costMissing: false,
+        electricityCostCents: 100,
         count: 1,
       },
       { key: null, taxRate: '0', grossCents: 400, source: 'session', costMissing: true, count: 1 },
@@ -602,6 +622,7 @@ describe('Dashboard routes', () => {
             grossCents: 1000,
             source: 'session',
             costMissing: false,
+            electricityCostCents: 200,
             count: 1,
           },
           {
@@ -643,7 +664,6 @@ describe('Dashboard routes', () => {
   });
 
   it('GET /v1/dashboard/financial-stats reports no excluded sessions when every session has a cost', async () => {
-    setupDbResults([{ electricityCostCents: 300 }], [{ electricityCostCents: 0 }]);
     mockQueryRevenueTotal
       .mockResolvedValueOnce(
         totalsOf([
@@ -653,6 +673,7 @@ describe('Dashboard routes', () => {
             grossCents: 1000,
             source: 'session',
             costMissing: false,
+            electricityCostCents: 300,
             count: 2,
           },
         ]),

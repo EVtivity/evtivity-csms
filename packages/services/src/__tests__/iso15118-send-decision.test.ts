@@ -133,3 +133,19 @@ describe('iso15118SendDecision', () => {
     ).toEqual({ send: false, reason: 'depot_plan' });
   });
 });
+
+describe('Local Controller zone members (CSMS review L6)', () => {
+  it('sends no TxProfile to a zone member, also without CSMS load management', () => {
+    const member = station({ managed: false, loadManagementEnabled: false, zoneMember: true });
+    expect(loadManagedStation(member)).toBe(true);
+    expect(iso15118SendDecision(input({ station: member }))).toEqual({
+      send: false,
+      reason: 'load_managed',
+    });
+  });
+
+  it('still sends to an unmanaged station outside a zone', () => {
+    const plain = station({ managed: false, loadManagementEnabled: false });
+    expect(iso15118SendDecision(input({ station: plain })).send).toBe(true);
+  });
+});

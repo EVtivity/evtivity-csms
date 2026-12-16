@@ -133,11 +133,11 @@ afterEach(() => {
 
 describe('SecurityEventsCard', () => {
   it('builds the request path from the filters', () => {
-    expect(securityEventsPath('7d', '', '')).toBe(
-      '/v1/dashboard/security-events?range=7d&page=1&limit=20',
+    expect(securityEventsPath('7d', '', '', 1, 10)).toBe(
+      '/v1/dashboard/security-events?range=7d&page=1&limit=10',
     );
-    expect(securityEventsPath('24h', 'sit_a', 'critical', 3)).toBe(
-      '/v1/dashboard/security-events?range=24h&siteId=sit_a&severity=critical&page=3&limit=20',
+    expect(securityEventsPath('24h', 'sit_a', 'critical', 3, 25)).toBe(
+      '/v1/dashboard/security-events?range=24h&siteId=sit_a&severity=critical&page=3&limit=25',
     );
   });
 
@@ -194,7 +194,7 @@ describe('SecurityEventsCard', () => {
       target: { value: '30d' },
     });
     await waitFor(() => {
-      expect(state.requested).toContain('/v1/dashboard/security-events?range=30d&page=1&limit=20');
+      expect(state.requested).toContain('/v1/dashboard/security-events?range=30d&page=1&limit=10');
     });
     // The site filter searches the sites; its first results open on focus.
     fireEvent.focus(await screen.findByLabelText('dashboard.securityEvents.site'));
@@ -204,7 +204,7 @@ describe('SecurityEventsCard', () => {
     });
     await waitFor(() => {
       expect(state.requested).toContain(
-        '/v1/dashboard/security-events?range=30d&siteId=sit_b&severity=high&page=1&limit=20',
+        '/v1/dashboard/security-events?range=30d&siteId=sit_b&severity=high&page=1&limit=10',
       );
     });
   });
@@ -241,14 +241,15 @@ describe('SecurityEventsCard', () => {
   });
 
   it('pages the station list and starts again at page 1 on a new filter', async () => {
+    // 75 stations at the default list page size of 10.
     state.reply = { ...reply, stationTotal: 75 };
     renderCard();
-    expect(await screen.findByText('common.pageOf {"page":1,"totalPages":4}')).toBeTruthy();
+    expect(await screen.findByText('common.pageOf {"page":1,"totalPages":8}')).toBeTruthy();
     fireEvent.click(screen.getByText('common.next'));
     await waitFor(() => {
-      expect(state.requested).toContain('/v1/dashboard/security-events?range=7d&page=2&limit=20');
+      expect(state.requested).toContain('/v1/dashboard/security-events?range=7d&page=2&limit=10');
     });
-    expect(await screen.findByText('common.pageOf {"page":2,"totalPages":4}')).toBeTruthy();
+    expect(await screen.findByText('common.pageOf {"page":2,"totalPages":8}')).toBeTruthy();
     // The donut keeps the counts of the whole range on every page.
     expect(captured.series).toEqual([1, 2, 0, 0, 4]);
     fireEvent.change(screen.getByLabelText('dashboard.securityEvents.severity'), {
@@ -256,22 +257,22 @@ describe('SecurityEventsCard', () => {
     });
     await waitFor(() => {
       expect(state.requested).toContain(
-        '/v1/dashboard/security-events?range=7d&severity=high&page=1&limit=20',
+        '/v1/dashboard/security-events?range=7d&severity=high&page=1&limit=10',
       );
     });
   });
 
   it('steps back to the last page when the list shrinks', async () => {
-    state.reply = { ...reply, stationTotal: 45 };
+    state.reply = { ...reply, stationTotal: 25 };
     renderCard();
     await screen.findByText('common.pageOf {"page":1,"totalPages":3}');
     fireEvent.click(screen.getByText('common.next'));
     await screen.findByText('common.pageOf {"page":2,"totalPages":3}');
     // Rows aged out of the range: page 3 answers a total of two pages.
-    state.reply = { ...reply, stationTotal: 21 };
+    state.reply = { ...reply, stationTotal: 11 };
     fireEvent.click(screen.getByText('common.next'));
     await waitFor(() => {
-      expect(state.requested).toContain('/v1/dashboard/security-events?range=7d&page=3&limit=20');
+      expect(state.requested).toContain('/v1/dashboard/security-events?range=7d&page=3&limit=10');
     });
     // Back on page 2 (its cached reply still counts three pages).
     expect(await screen.findByText(/^common\.pageOf \{"page":2,/)).toBeTruthy();

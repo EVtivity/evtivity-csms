@@ -100,6 +100,7 @@ vi.mock('@evtivity/database', async () => ({
     }),
   },
   siteLoadManagement: {},
+  sites: { id: 'sites.id' },
   chargingStations: {},
   connectors: {},
   evses: {},
@@ -1796,6 +1797,8 @@ describe('Load management routes', () => {
   it('PUT /v1/sites/:id/load-management creates new config when none exists', async () => {
     setupDbResults(
       [],
+      // The site row lock of the create transaction (CSMS review M2).
+      [{ id: VALID_SITE_ID }],
       [
         {
           id: 1,

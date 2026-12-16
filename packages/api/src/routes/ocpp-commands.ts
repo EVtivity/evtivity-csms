@@ -23,6 +23,7 @@ import {
   stationAuditLog,
   localAuthListAuditLog,
   writeAudit,
+  isLocalControllerEnabled,
 } from '@evtivity/database';
 import { zodSchema } from '../lib/zod-schema.js';
 import { itemResponse, errorResponse } from '../lib/response-schemas.js';
@@ -40,6 +41,7 @@ import {
   reservedProfileIdMessage,
 } from '../lib/charging-profile-id.js';
 import { loadManagementProfileConflict } from '../lib/load-management-profile-conflict.js';
+import { claimRawLocalListSend } from '../lib/local-list-sync.js';
 
 // --- v21 type imports ---
 import {
@@ -291,6 +293,17 @@ async function dispatchCommandRaw(
         body: { error: 'Station not found', code: 'STATION_NOT_FOUND' },
       };
     }
+    // While Local Controllers are off, no command reaches a controller row
+    // (security review AZ-I3).
+    if (station.kind === 'local_controller' && !(await isLocalControllerEnabled())) {
+      return {
+        code: 400,
+        body: {
+          error: 'Local controllers are turned off in Settings',
+          code: 'LOCAL_CONTROLLER_DISABLED',
+        },
+      };
+    }
     // A versioned command is sent as is, so a 2.1 message to a 1.6 station (or
     // the reverse) would reach a real charger as an unknown action.
     if (
@@ -374,6 +387,25 @@ async function dispatchCommandRaw(
         body: { error: conflict, code: 'CHARGING_PROFILE_LOAD_MANAGED', action },
       };
     }
+  }
+
+  // A list the push did not build: the next push cannot trust the stored list.
+  // It takes the push lease while it goes out, so a push cannot build a
+  // Differential on a list read before this one landed (CSMS review L4).
+  let releaseLocalList: (() => Promise<void>) | null = null;
+  if (action === 'SendLocalList') {
+    const claim = await claimRawLocalListSend(stationId);
+    if (claim === 'busy') {
+      return {
+        code: 409,
+        body: {
+          error: 'A local list push to this station is in progress',
+          code: 'LOCAL_LIST_PUSH_IN_PROGRESS',
+          action,
+        },
+      };
+    }
+    releaseLocalList = claim;
   }
 
   const commandId = crypto.randomUUID();
@@ -489,6 +521,8 @@ async function dispatchCommandRaw(
         error: 'Internal server error',
       },
     };
+  } finally {
+    if (releaseLocalList != null) await releaseLocalList();
   }
 }
 

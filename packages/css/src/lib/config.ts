@@ -76,8 +76,9 @@ export const config: SimulatorConfig = schema.parse(process.env);
 
 /**
  * The OCPP server URLs a simulator may connect to: the plain and TLS
- * endpoints and the TLS address the CSMS gives stations moved to TLS. A stored
- * or network-profile URL on another origin is never connected to.
+ * endpoints and the TLS address the CSMS gives stations moved to TLS. A member
+ * station may also connect to its Local Controller (member-controller-url.ts).
+ * A stored or network-profile URL on another origin is never connected to.
  */
 export function simulatorServerUrls(): Array<string | undefined> {
   return [config.OCPP_SERVER_URL, config.OCPP_TLS_SERVER_URL, config.OCPP_STATION_TLS_URL];

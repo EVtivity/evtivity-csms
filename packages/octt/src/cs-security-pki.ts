@@ -75,12 +75,15 @@ export async function issueCertificate(opts: IssueOptions): Promise<TestCertific
   const ca = opts.ca ?? false;
   const extensions: x509.Extension[] = [
     new x509.BasicConstraintsExtension(ca, undefined, true),
-    new x509.KeyUsagesExtension(
-      ca
-        ? x509.KeyUsageFlags.keyCertSign | x509.KeyUsageFlags.cRLSign
-        : x509.KeyUsageFlags.digitalSignature | x509.KeyUsageFlags.keyAgreement,
-      true,
-    ),
+    ca
+      ? new x509.KeyUsagesExtension(
+          x509.KeyUsageFlags.keyCertSign | x509.KeyUsageFlags.cRLSign,
+          true,
+        )
+      : new x509.KeyUsagesExtension(
+          x509.KeyUsageFlags.digitalSignature | x509.KeyUsageFlags.keyAgreement,
+          true,
+        ),
     await x509.SubjectKeyIdentifierExtension.create(publicKey),
   ];
   if (opts.extendedKeyUsages != null) {

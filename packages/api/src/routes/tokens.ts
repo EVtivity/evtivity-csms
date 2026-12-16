@@ -293,7 +293,7 @@ const updateTokenBody = z
   .refine(
     (b) => b.prepaidBalanceCents === undefined || b.expectedPrepaidBalanceCents !== undefined,
     {
-      message: 'expectedPrepaidBalanceCents is required with prepaidBalanceCents',
+      error: 'expectedPrepaidBalanceCents is required with prepaidBalanceCents',
       path: ['expectedPrepaidBalanceCents'],
     },
   );

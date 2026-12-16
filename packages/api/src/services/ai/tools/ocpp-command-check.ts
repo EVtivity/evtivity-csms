@@ -18,6 +18,8 @@
  *   arguments (`mapOcppCommand`), checked against the target tool's schema
  *   and policy, and the card shows the translated command. Without an
  *   equivalent the model gets a tool error naming the station's version.
+ * - Every write tool aimed at a Local Controller is refused first
+ *   (`writeTargetsLocalController`, security review AF-L1).
  */
 
 import { findCommandStation } from '../../../lib/command-station.js';
@@ -35,6 +37,11 @@ import {
 } from './ocpp-version.js';
 import type { MapOptions } from './ocpp-version.js';
 import { redactToolValue } from '@evtivity/ai/redact';
+import {
+  LOCAL_CONTROLLER_TARGET_MODEL_TEXT,
+  writeTargetsLocalController,
+  type StationKindLookup,
+} from './local-controller-target.js';
 
 export interface OcppCheckCaller {
   userId: string;
@@ -43,6 +50,7 @@ export interface OcppCheckCaller {
 
 export interface OcppCheckDeps extends MapOptions {
   findStation?: (userId: string, ocppStationId: string) => Promise<CommandStation | null>;
+  stationKind?: StationKindLookup;
 }
 
 export async function checkOcppCommandVersion(
@@ -51,6 +59,12 @@ export async function checkOcppCommandVersion(
   deps: OcppCheckDeps = {},
 ): Promise<WriteCheck> {
   const unchanged: WriteCheck = { ok: true, entry: call.entry, args: call.args };
+  if (await writeTargetsLocalController(call.entry.tool, call.args, deps)) {
+    return {
+      ok: false,
+      refusal: { reason: 'unavailable', modelText: LOCAL_CONTROLLER_TARGET_MODEL_TEXT },
+    };
+  }
   if (toolOcppVersion(call.entry.tool) === null) return unchanged;
   const stationId = call.args['stationId'];
   if (typeof stationId !== 'string') return unchanged;

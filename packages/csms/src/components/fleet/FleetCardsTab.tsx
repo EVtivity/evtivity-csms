@@ -77,6 +77,7 @@ import { DescriptionItem, DescriptionList } from '@/components/ui/description-li
 import { CancelButton } from '@/components/cancel-button';
 import { SaveError } from '@/components/ui/field-error';
 import { FormField } from '@/components/ui/form-field';
+import { useListPage } from '@/hooks/use-list-page';
 
 export type FleetCardStatus = 'active' | 'suspended' | 'deactivated';
 
@@ -100,8 +101,6 @@ export interface FleetCard {
   createdAt: string;
   updatedAt: string;
 }
-
-const PAGE_SIZE = 10;
 
 const EMPTY_USAGE_INPUTS: CardUsageLimitInputs = {
   dailySessionLimit: '',
@@ -158,7 +157,7 @@ export function FleetCardsTab({ fleetId }: FleetCardsTabProps): React.JSX.Elemen
   const allSites = useHasAllSiteAccess();
   const canWrite = useHasPermission('fleetCards:write') && (isFleetUser || allSites);
   const canDeactivate = canWrite && !isFleetUser;
-  const [page, setPage] = useState(1);
+  const { page, setPage, pageSize, pageCount } = useListPage();
   const [search, setSearch] = useState('');
   const [addOpen, setAddOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
@@ -167,11 +166,11 @@ export function FleetCardsTab({ fleetId }: FleetCardsTabProps): React.JSX.Elemen
   const [historyCard, setHistoryCard] = useState<FleetCard | null>(null);
   const currency = useCompanyCurrency().currency ?? '';
 
-  const query = new URLSearchParams({ page: String(page), limit: String(PAGE_SIZE) });
+  const query = new URLSearchParams({ page: String(page), limit: String(pageSize) });
   if (search !== '') query.set('search', search);
 
   const { data, isLoading, isError, refetch } = useQuery({
-    queryKey: ['fleets', fleetId, 'cards', page, search],
+    queryKey: ['fleets', fleetId, 'cards', page, pageSize, search],
     queryFn: () =>
       api.get<{ data: FleetCard[]; total: number }>(
         `/v1/fleets/${fleetId}/cards?${query.toString()}`,
@@ -187,7 +186,7 @@ export function FleetCardsTab({ fleetId }: FleetCardsTabProps): React.JSX.Elemen
   });
 
   const rows = data?.data ?? [];
-  const totalPages = Math.max(1, Math.ceil((data?.total ?? 0) / PAGE_SIZE));
+  const totalPages = pageCount(data?.total ?? 0);
   const colSpan = 8;
   // A fleet without any card yet: the empty list says how to start and holds the add actions.
   const noCardsYet = !isLoading && !isError && rows.length === 0 && search === '';

@@ -30,9 +30,6 @@ import { FieldError, SaveError } from '@/components/ui/field-error';
 import { CheckboxField } from '@/components/ui/checkbox-field';
 import { useHasPermission } from '@/lib/auth';
 
-/** Messages per page of the thread; page 1 holds the newest. */
-export const CASE_MESSAGE_PAGE_SIZE = 20;
-
 // The attachment allowlist of the API upload pipeline (images, PDF, text).
 const ATTACHMENT_ACCEPT =
   'image/jpeg,image/png,image/webp,image/gif,application/pdf,text/csv,text/plain,application/json,.log,.jsonl,.ndjson';

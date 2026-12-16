@@ -238,6 +238,21 @@ function deliveryOf(
 }
 
 /**
+ * How long a display delivery waits for the station's answer (security review
+ * OO-1): a station that never answers SetDisplayMessage, ClearDisplayMessage
+ * or the 1.6 DataTransfer holds its render and a worker slot for this long,
+ * not the 35 s command default. A timed-out delivery is `failed` and retries
+ * like any other (retryStationRefresh).
+ */
+export const STATION_MESSAGE_DELIVERY_TIMEOUT_MS = 10_000;
+
+/**
+ * How many stations a re-push renders at once (OO-1): a silent station delays
+ * only its own render, never the stations after it.
+ */
+export const STATION_MESSAGE_REPUSH_CONCURRENCY = 5;
+
+/**
  * Sends a slot and waits for the station's answer. Never queued for an
  * offline station: its next boot sends every slot again.
  */
@@ -255,7 +270,7 @@ export async function deliverStationMessageSlot(
     command.action,
     command.payload,
     command.version,
-    { noQueue: true },
+    { noQueue: true, timeoutMs: STATION_MESSAGE_DELIVERY_TIMEOUT_MS },
   );
   return command.action === 'DataTransfer'
     ? deliveryOf(result, ['Accepted'], ['UnknownVendorId', 'UnknownMessageId'])
@@ -274,7 +289,7 @@ export async function deliverStationMessageClear(
     'ClearDisplayMessage',
     { id: slot },
     ocppProtocol,
-    { noQueue: true },
+    { noQueue: true, timeoutMs: STATION_MESSAGE_DELIVERY_TIMEOUT_MS },
   );
   return deliveryOf(result, ['Accepted', 'Unknown']);
 }
@@ -522,6 +537,7 @@ export async function pushAllStationMessages(
   const [station] = await db
     .select({
       id: chargingStations.id,
+      kind: chargingStations.kind,
       siteLanguage: sites.stationMessageLanguage,
     })
     .from(chargingStations)
@@ -529,7 +545,8 @@ export async function pushAllStationMessages(
     .where(eq(chargingStations.id, internalStationId))
     .limit(1);
 
-  if (station == null) return NO_RETRY;
+  // A Local Controller has no display: it refuses SetDisplayMessage as NotSupported.
+  if (station == null || station.kind === 'local_controller') return NO_RETRY;
 
   if (options.afterBoot === true) await forgetStationPushes(internalStationId);
 
@@ -1276,7 +1293,7 @@ export async function pushAllMessagesToAllStations(
     .where(and(...conditions));
 
   let pushed = 0;
-  for (const station of onlineStations) {
+  const pushStation = async (station: (typeof onlineStations)[number]): Promise<void> => {
     try {
       let outcome: StationRenderOutcome = NO_RETRY;
       await render(station.id, async () => {
@@ -1305,7 +1322,22 @@ export async function pushAllMessagesToAllStations(
         'Failed to push station messages to station',
       );
     }
-  }
+  };
+  // A bounded pool: each runner takes the next station when its last one is
+  // done, so a silent station holds one runner and the rest move on (OO-1).
+  let next = 0;
+  const runner = async (): Promise<void> => {
+    while (next < onlineStations.length) {
+      const station = onlineStations[next++];
+      if (station != null) await pushStation(station);
+    }
+  };
+  await Promise.all(
+    Array.from(
+      { length: Math.min(STATION_MESSAGE_REPUSH_CONCURRENCY, onlineStations.length) },
+      runner,
+    ),
+  );
 
   if (pushed > 0) {
     log.info({ pushed, ...options }, 'Station messages pushed to stations');

@@ -123,6 +123,7 @@ vi.mock('../../../database/src/lib/audit.js', () => ({
 }));
 
 vi.mock('@evtivity/database', async () => ({
+  isLocalControllerEnabled: vi.fn().mockResolvedValue(false),
   // The session audit of a CSMS stop or fault (tested in payment-stop.test.ts).
   writeCsmsSessionAudit: vi.fn().mockResolvedValue(undefined),
   // The session site sub-select (lib/session-site.ts), a plain value here.

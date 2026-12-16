@@ -5,11 +5,13 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import pino from 'pino';
 import type { HandlerContext } from '../../../server/middleware/pipeline.js';
 
-const { selectFn, executeFn, insertFn, valuesFn } = vi.hoisted(() => ({
+const { selectFn, executeFn, insertFn, valuesFn, clientFn } = vi.hoisted(() => ({
   selectFn: vi.fn(),
   executeFn: vi.fn(),
   insertFn: vi.fn(),
   valuesFn: vi.fn(),
+  // The shared postgres client: the controller membership read and the stop claim.
+  clientFn: vi.fn(),
 }));
 
 vi.mock('@evtivity/database', async () => {
@@ -23,6 +25,7 @@ vi.mock('@evtivity/database', async () => {
     // The company sessions-at-once setting at its default of 1.
     getSessionsAtOncePerCard: () => Promise.resolve(1),
     db: { select: selectFn, execute: executeFn, insert: insertFn },
+    client: clientFn,
     driverTokens: { id: 'id', driverId: 'driver_id', idToken: 'id_token', isActive: 'is_active' },
     drivers: { id: 'id', isActive: 'is_active' },
     guestSessions: {
@@ -116,8 +119,8 @@ function makeCtx(
     payload,
     logger,
     eventBus: { publish: publishMock, subscribe: vi.fn(), drain: vi.fn(), track: vi.fn() },
-    correlator: {} as HandlerContext['correlator'],
-    dispatcher: {} as HandlerContext['dispatcher'],
+    correlator: {} as unknown as HandlerContext['correlator'],
+    dispatcher: {} as unknown as HandlerContext['dispatcher'],
     ...overrides,
   };
   return { ctx, publishMock };
@@ -144,7 +147,18 @@ beforeEach(() => {
   selectFn.mockReturnValue(selectResolving([]));
   executeFn.mockResolvedValue([{ nextval: '5000' }]);
   vi.mocked(isSiteFreeVendEnabledByStation).mockResolvedValue(false);
+  clientFn.mockImplementation(clientAnswering(false));
 });
+
+/** The client of a station that is (or is not) a controller member; the stop claim wins a session. */
+function clientAnswering(member: boolean): (strings: TemplateStringsArray) => Promise<unknown[]> {
+  return (strings) => {
+    const text = strings.join('?');
+    if (text.includes('local_controller_id')) return Promise.resolve([{ member }]);
+    if (text.includes('SET stopped_reason')) return Promise.resolve([{ id: 'ses_9' }]);
+    return Promise.resolve([]);
+  };
+}
 
 describe('OCPP 1.6 StartTransaction handler', () => {
   describe('transaction id allocation', () => {
@@ -664,6 +678,85 @@ describe('OCPP 1.6 StartTransaction handler', () => {
         'Concurrent transaction lookup failed; keeping the decision',
       );
       warnSpy.mockRestore();
+    });
+  });
+
+  describe('refused idTag of a Local Controller member (controller review M2)', () => {
+    /** A start at station sta_1 (no resend, no claim, transaction 5000) with the given token rows. */
+    async function startAt(
+      rows: unknown[],
+    ): Promise<{ response: Record<string, unknown>; stops: unknown[][]; tracked: unknown[] }> {
+      executeFn
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([{ nextval: '5000' }]);
+      selectFn.mockReturnValue(selectResolving([]));
+      selectFn.mockReturnValueOnce(selectResolving(rows));
+      const requestStopTransaction = vi.fn().mockResolvedValue({ status: 'Accepted' });
+      const track = vi.fn();
+      const { ctx } = makeCtx(basePayload('LATE-TAG'), {
+        stationDbId: 'sta_1',
+        dispatcher: { requestStopTransaction } as unknown as HandlerContext['dispatcher'],
+      });
+      ctx.eventBus = { ...ctx.eventBus, track };
+      const response = await handleStartTransaction(ctx);
+      for (const [work] of track.mock.calls) await work;
+      return { response, stops: requestStopTransaction.mock.calls, tracked: track.mock.calls };
+    }
+
+    const inactive = [
+      { id: 'dtk_x', driverId: 'drv_x', isActive: false, expiresAt: null, revokedAt: null },
+    ];
+
+    it('sends RequestStopTransaction once for a member whose idTag the CSMS refuses', async () => {
+      clientFn.mockImplementation(clientAnswering(true));
+
+      const { response, stops } = await startAt(inactive);
+
+      expect(response.idTagInfo).toEqual({ status: 'Blocked' });
+      expect(stops).toEqual([['CS-001', { transactionId: '5000' }]]);
+      // The stop is claimed on the session first: stopped reason DeAuthorized, once.
+      const claim = clientFn.mock.calls.find(([strings]) =>
+        (strings as string[]).join('?').includes('SET stopped_reason'),
+      );
+      expect(claim?.slice(1)).toEqual(['DeAuthorized', 'sta_1', '5000']);
+    });
+
+    it('sends no stop when the station is not a controller member', async () => {
+      const { response, stops, tracked } = await startAt(inactive);
+
+      expect(response.idTagInfo).toEqual({ status: 'Blocked' });
+      expect(tracked).toEqual([]);
+      expect(stops).toEqual([]);
+    });
+
+    it('sends no stop for an accepted idTag of a member', async () => {
+      clientFn.mockImplementation(clientAnswering(true));
+
+      const { response, tracked } = await startAt([
+        { id: 'dtk_a', driverId: 'drv_a', isActive: true, expiresAt: null, revokedAt: null },
+      ]);
+
+      expect(response.idTagInfo).toEqual({ status: 'Accepted' });
+      expect(tracked).toEqual([]);
+    });
+
+    it('leaves a start refused for no credit to the payment gate', async () => {
+      clientFn.mockImplementation(clientAnswering(true));
+
+      const { response, tracked } = await startAt([
+        {
+          id: 'dtk_p',
+          driverId: 'drv_p',
+          isActive: true,
+          expiresAt: null,
+          revokedAt: null,
+          prepaidBalanceCents: -10,
+        },
+      ]);
+
+      expect(response.idTagInfo).toEqual({ status: 'Blocked', expiryDate: expect.any(String) });
+      expect(tracked).toEqual([]);
     });
   });
 });

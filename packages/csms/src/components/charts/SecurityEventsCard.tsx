@@ -39,6 +39,7 @@ import { EmptyDonut } from './EmptyDonut';
 import { EmptyState } from '@/components/ui/content-state';
 import { ChartCard } from '@/components/charts/ChartCard';
 import { FormField } from '@/components/ui/form-field';
+import { useListPage } from '@/hooks/use-list-page';
 
 /** The plot height of the severity donut; the empty and loading states keep it. */
 const SECURITY_DONUT_HEIGHT = 280;
@@ -47,7 +48,6 @@ export const SECURITY_EVENT_RANGES = ['24h', '7d', '30d'] as const;
 export type SecurityEventRange = (typeof SECURITY_EVENT_RANGES)[number];
 
 /** Station rows per page, the dashboard list page size. */
-export const SECURITY_EVENTS_PAGE_SIZE = 20;
 
 export interface SecurityEventsReply {
   range: SecurityEventRange;
@@ -77,13 +77,14 @@ export function securityEventsPath(
   range: SecurityEventRange,
   siteId: string,
   severity: SecuritySeverity | '',
-  page = 1,
+  page: number,
+  pageSize: number,
 ): string {
   const params = new URLSearchParams({ range });
   if (siteId !== '') params.set('siteId', siteId);
   if (severity !== '') params.set('severity', severity);
   params.set('page', String(page));
-  params.set('limit', String(SECURITY_EVENTS_PAGE_SIZE));
+  params.set('limit', String(pageSize));
   return `/v1/dashboard/security-events?${params.toString()}`;
 }
 
@@ -95,11 +96,12 @@ export function SecurityEventsCard(): React.JSX.Element {
   const [range, setRange] = useState<SecurityEventRange>('7d');
   const [siteId, setSiteId] = useState('');
   const [severity, setSeverity] = useState<SecuritySeverity | ''>('');
-  const [page, setPage] = useState(1);
+  const { page, setPage, pageSize, pageCount } = useListPage();
 
   const events = useQuery({
-    queryKey: ['dashboard', 'security-events', range, siteId, severity, page],
-    queryFn: () => api.get<SecurityEventsReply>(securityEventsPath(range, siteId, severity, page)),
+    queryKey: ['dashboard', 'security-events', range, siteId, severity, page, pageSize],
+    queryFn: () =>
+      api.get<SecurityEventsReply>(securityEventsPath(range, siteId, severity, page, pageSize)),
     staleTime: 30_000,
     // Keeps the current rows on screen while the next page loads.
     placeholderData: (previous) => previous,
@@ -130,7 +132,7 @@ export function SecurityEventsCard(): React.JSX.Element {
   const stations = events.data?.stations ?? [];
   const stationTotal = events.data?.stationTotal ?? 0;
   const total = events.data?.total ?? 0;
-  const totalPages = Math.max(1, Math.ceil(stationTotal / SECURITY_EVENTS_PAGE_SIZE));
+  const totalPages = pageCount(stationTotal);
   // Rows age out of the range while the card is open: step back past the end.
   useEffect(() => {
     if (page > totalPages) setPage(totalPages);

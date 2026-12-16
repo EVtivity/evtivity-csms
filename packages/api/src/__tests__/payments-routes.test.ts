@@ -2725,7 +2725,7 @@ describe('Payment routes - handler logic', () => {
       });
     });
 
-    it.each([
+    it.each<[string, Error]>([
       ['a Stripe refusal', new PaymentValidationError('Domain name is invalid')],
       ['an outage', new PaymentProviderUnavailableError('Stripe is down')],
       ['a Stripe API error', stripeApiError('StripeAuthenticationError', 'Invalid API Key')],

@@ -1283,6 +1283,68 @@ describe('CommandListener', () => {
     );
   });
 
+  it('publishes command.PublishFirmware with the controller answer', async () => {
+    dispatcher.sendVersionAwareCommand.mockResolvedValueOnce({ status: 'Rejected' });
+    await createAndStart();
+    const payload = { location: 'https://fw', checksum: 'a'.repeat(32), requestId: 3 };
+    subscribeHandler!(
+      JSON.stringify({
+        commandId: 'cmd-pub',
+        stationId: 'LC-1',
+        action: 'PublishFirmware',
+        payload,
+      }),
+    );
+    await vi.waitFor(() => {
+      expect(eventBus.publish).toHaveBeenCalledWith(
+        expect.objectContaining({
+          eventType: 'command.PublishFirmware',
+          aggregateId: 'LC-1',
+          payload: { request: payload, response: { status: 'Rejected' } },
+        }),
+      );
+    });
+  });
+
+  it('publishes command.PublishFirmware for a CALLERROR, never for a timeout', async () => {
+    dispatcher.sendVersionAwareCommand
+      .mockRejectedValueOnce(new Error('CALLERROR NotSupported: no'))
+      .mockRejectedValueOnce(new CommandTimeoutError('PublishFirmware', 'msg-p2'));
+    await createAndStart();
+    const payload = { location: 'https://fw', checksum: 'a'.repeat(32), requestId: 4 };
+    subscribeHandler!(
+      JSON.stringify({
+        commandId: 'cmd-p1',
+        stationId: 'LC-1',
+        action: 'PublishFirmware',
+        payload,
+      }),
+    );
+    await vi.waitFor(() => {
+      expect(eventBus.publish).toHaveBeenCalledWith(
+        expect.objectContaining({
+          eventType: 'command.PublishFirmware',
+          aggregateId: 'LC-1',
+          payload: { request: payload, error: 'CALLERROR NotSupported: no' },
+        }),
+      );
+    });
+    subscribeHandler!(
+      JSON.stringify({
+        commandId: 'cmd-p2',
+        stationId: 'LC-2',
+        action: 'PublishFirmware',
+        payload,
+      }),
+    );
+    await vi.waitFor(() => {
+      expect(dispatcher.sendVersionAwareCommand).toHaveBeenCalledTimes(2);
+    });
+    expect(eventBus.publish).not.toHaveBeenCalledWith(
+      expect.objectContaining({ eventType: 'command.PublishFirmware', aggregateId: 'LC-2' }),
+    );
+  });
+
   it('publishes command.UpdateFirmware on 1.6 SignedUpdateFirmware success', async () => {
     await createAndStart();
     subscribeHandler!(

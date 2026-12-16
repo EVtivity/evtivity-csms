@@ -1,7 +1,6 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -20,6 +19,7 @@ import {
 } from '@/components/ui/table';
 import { api } from '@/lib/api';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
+import { useListPage } from '@/hooks/use-list-page';
 
 /** The sort keys of `GET /v1/config-templates/:id/pushes` (the API list sort definition in `lib/sorts/`). */
 const CONFIG_PUSH_SORT_KEYS = ['createdAt', 'status'] as const;
@@ -48,7 +48,7 @@ export function ConfigTemplatePushesTab({ templateId }: Props): React.JSX.Elemen
   const { t } = useTranslation();
   const timezone = useUserTimezone();
   const navigate = useNavigate();
-  const [page, setPage] = useState(1);
+  const { page, setPage, pageSize: limit, pageCount } = useListPage();
   const listSort = useListSort(CONFIG_PUSH_SORT_KEYS);
   // A new sort starts again at page 1.
   const sort = {
@@ -59,7 +59,6 @@ export function ConfigTemplatePushesTab({ templateId }: Props): React.JSX.Elemen
     },
   };
   const sortQuery = new URLSearchParams(listSort.params).toString();
-  const limit = 10;
 
   const {
     data: pushes,
@@ -67,7 +66,7 @@ export function ConfigTemplatePushesTab({ templateId }: Props): React.JSX.Elemen
     isError,
     refetch,
   } = useQuery({
-    queryKey: ['config-templates', templateId, 'pushes', page, listSort.params],
+    queryKey: ['config-templates', templateId, 'pushes', page, limit, listSort.params],
     queryFn: () =>
       api.get<{ data: PushRecord[]; total: number }>(
         `/v1/config-templates/${templateId}/pushes?page=${String(page)}&limit=${String(limit)}${sortQuery ? `&${sortQuery}` : ''}`,
@@ -76,7 +75,7 @@ export function ConfigTemplatePushesTab({ templateId }: Props): React.JSX.Elemen
   });
 
   const total = pushes?.total ?? 0;
-  const totalPages = Math.ceil(total / limit);
+  const totalPages = pageCount(total);
 
   return (
     <TabPanel

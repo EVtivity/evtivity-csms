@@ -18,6 +18,7 @@ import {
   simSourceKey,
   simSourcePath,
   stateBadgeVariant,
+  timelineDayGroups,
   timelineRows,
   usageNearLimit,
   zonedDate,
@@ -350,5 +351,44 @@ describe('provider names and the reset message', () => {
     expect(resetSuccessKey({ status: 'submitted' })).toBe('stations.sim.resetSubmitted');
     expect(resetSuccessKey({ status: 'accepted' })).toBe('stations.sim.resetSuccess');
     expect(resetSuccessKey(undefined)).toBe('stations.sim.resetSuccess');
+  });
+});
+
+describe('timelineDayGroups', () => {
+  const row = (at: string) => ({
+    type: 'item' as const,
+    key: at,
+    item: { at, source: 'ocpp' as const, kind: 'connected', details: {} },
+  });
+
+  it('groups items of one day in the time zone and keeps their order', () => {
+    const groups = timelineDayGroups(
+      [row('2026-10-10T22:00:00Z'), row('2026-10-10T10:00:00Z'), row('2026-10-09T10:00:00Z')],
+      'UTC',
+    );
+    expect(groups.map((g) => g.rows.length)).toEqual([2, 1]);
+    expect(groups.map((g) => g.at)).toEqual(['2026-10-10T22:00:00Z', '2026-10-09T10:00:00Z']);
+  });
+
+  it('splits by the day in the given time zone, not UTC', () => {
+    // 22:00 UTC on the 10th is the 11th in Berlin.
+    const groups = timelineDayGroups(
+      [row('2026-10-10T22:30:00Z'), row('2026-10-10T10:00:00Z')],
+      'Europe/Berlin',
+    );
+    expect(groups.map((g) => g.rows.length)).toEqual([1, 1]);
+  });
+
+  it('puts each Not Fetched row in a group of its own without a heading', () => {
+    const gap = { type: 'gap' as const, from: '2026-10-06', to: '2026-10-08' };
+    const groups = timelineDayGroups(
+      [row('2026-10-10T10:00:00Z'), gap, row('2026-10-10T09:00:00Z')],
+      'UTC',
+    );
+    expect(groups.map((g) => [g.at, g.rows.length])).toEqual([
+      ['2026-10-10T10:00:00Z', 1],
+      [null, 1],
+      ['2026-10-10T09:00:00Z', 1],
+    ]);
   });
 });

@@ -194,11 +194,11 @@ describe('support case message paging', () => {
     renderPage();
     expect(await screen.findByText('message 22')).toBeTruthy();
     expect(String(getMock.mock.calls[0]?.[0])).toBe(
-      '/v1/portal/support-cases/case-1?page=1&limit=20',
+      '/v1/portal/support-cases/case-1?page=1&limit=10',
     );
     fireEvent.click(screen.getByRole('button', { name: /common\.next/ }));
     expect(await screen.findByText('message 1')).toBeTruthy();
-    expect(getMock).toHaveBeenCalledWith('/v1/portal/support-cases/case-1?page=2&limit=20');
+    expect(getMock).toHaveBeenCalledWith('/v1/portal/support-cases/case-1?page=2&limit=10');
     expect(screen.queryByText('message 22')).toBeNull();
   });
 

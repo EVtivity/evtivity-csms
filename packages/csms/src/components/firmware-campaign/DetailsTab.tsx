@@ -24,6 +24,14 @@ import {
   getFirmwareDeliveryErrors,
   type FirmwareDeliveryValue,
 } from '@/components/FirmwareDeliveryFields';
+import {
+  LocalControllerServeFields,
+  getLocalControllerServeErrors,
+  localControllerServePayload,
+  localControllerServeValue,
+  type LocalControllerServeValue,
+} from '@/components/firmware-campaign/LocalControllerServeFields';
+import { useFeatureFlags } from '@/hooks/use-feature-flags';
 import { TabPanel } from '@/components/ui/tab-panel';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Input } from '@/components/ui/input';
@@ -45,6 +53,8 @@ export interface CampaignDetail {
   retries: number | null;
   retryInterval: number | null;
   installDateTime: string | null;
+  serveFromLocalController?: boolean;
+  firmwareChecksum?: string | null;
   status: string;
   targetFilter: Record<string, string> | null;
   createdAt: string;
@@ -71,6 +81,8 @@ interface UpdateCampaignBody {
   retries?: number | null;
   retryInterval?: number | null;
   installDateTime?: string | null;
+  serveFromLocalController?: boolean;
+  firmwareChecksum?: string;
   targetFilter?: TargetFilterValue | null;
 }
 
@@ -93,6 +105,10 @@ export function FirmwareCampaignDetailsTab({ campaign }: Props): React.JSX.Eleme
   const [editDelivery, setEditDelivery] = useState<FirmwareDeliveryValue>(
     firmwareDeliveryValue(campaign),
   );
+  const [editServe, setEditServe] = useState<LocalControllerServeValue>(
+    localControllerServeValue(campaign),
+  );
+  const { localControllerEnabled } = useFeatureFlags().flags;
   const [editFilter, setEditFilter] = useState<TargetFilterValue>({});
   const [hasSubmitted, setHasSubmitted] = useState(false);
   const [startOpen, setStartOpen] = useState(false);
@@ -149,10 +165,12 @@ export function FirmwareCampaignDetailsTab({ campaign }: Props): React.JSX.Eleme
 
   const signingErrors = getFirmwareSignatureErrors(editSigning, t);
   const deliveryErrors = getFirmwareDeliveryErrors(editDelivery, t);
+  const serveErrors = localControllerEnabled ? getLocalControllerServeErrors(editServe, t) : {};
   const validationErrors: Record<string, string> = {
     ...getValidationErrors(),
     ...signingErrors,
     ...deliveryErrors,
+    ...serveErrors,
   };
 
   function startEdit(): void {
@@ -164,6 +182,7 @@ export function FirmwareCampaignDetailsTab({ campaign }: Props): React.JSX.Eleme
       signature: campaign.signature ?? '',
     });
     setEditDelivery(firmwareDeliveryValue(campaign));
+    setEditServe(localControllerServeValue(campaign));
     setEditFilter({
       ...(campaign.targetFilter?.siteId != null ? { siteId: campaign.targetFilter.siteId } : {}),
       ...(campaign.targetFilter?.vendorId != null
@@ -259,6 +278,8 @@ export function FirmwareCampaignDetailsTab({ campaign }: Props): React.JSX.Eleme
                 signature: signature !== '' ? signature : null,
                 // An empty field clears the stored value.
                 ...firmwareDeliveryPayload(editDelivery, true),
+                // Sent only while the switch is on: the API refuses the option otherwise.
+                ...(localControllerEnabled ? localControllerServePayload(editServe) : {}),
               };
               if (editVersion !== '') body.version = editVersion;
               body.targetFilter = Object.keys(editFilter).length > 0 ? editFilter : null;
@@ -316,6 +337,15 @@ export function FirmwareCampaignDetailsTab({ campaign }: Props): React.JSX.Eleme
               errors={hasSubmitted ? deliveryErrors : {}}
             />
 
+            {localControllerEnabled && (
+              <LocalControllerServeFields
+                value={editServe}
+                onChange={setEditServe}
+                idPrefix="fcd-edit"
+                errors={hasSubmitted ? serveErrors : {}}
+              />
+            )}
+
             <FirmwareSignatureFields
               value={editSigning}
               onChange={setEditSigning}
@@ -369,6 +399,13 @@ export function FirmwareCampaignDetailsTab({ campaign }: Props): React.JSX.Eleme
                 ? formatDateTime(campaign.installDateTime, timezone)
                 : t('firmwareCampaigns.afterDownload')}
             </DescriptionItem>
+            {campaign.serveFromLocalController === true && (
+              <DescriptionItem label={t('firmwareCampaigns.serveFromLocalController')}>
+                {t('firmwareCampaigns.servedFromLocalControllers', {
+                  checksum: campaign.firmwareChecksum ?? '',
+                })}
+              </DescriptionItem>
+            )}
             <DescriptionItem label={t('common.created')}>
               {formatDateTime(campaign.createdAt, timezone)}
             </DescriptionItem>

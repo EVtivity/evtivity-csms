@@ -5,6 +5,7 @@ import { useState, useCallback, useEffect } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import type { ListSearchState } from '@/hooks/use-url-search';
+import { useListPage } from '@/hooks/use-list-page';
 
 interface PaginatedResponse<T> {
   data: T[];
@@ -16,6 +17,8 @@ interface UsePaginatedQueryResult<T> {
   total: number;
   page: number;
   totalPages: number;
+  /** Rows per page, from Settings > System > List Page Size for this viewport. */
+  pageSize: number;
   setPage: (page: number) => void;
   search: string;
   setSearch: (search: string) => void;
@@ -24,8 +27,6 @@ interface UsePaginatedQueryResult<T> {
   /** Loads the current page again (the Retry of a load error). */
   refetch: () => void;
 }
-
-const LIMIT = 10;
 
 interface UsePaginatedQueryOptions {
   /**
@@ -49,7 +50,7 @@ export function usePaginatedQuery<T>(
   extraParams?: Record<string, string>,
   options: UsePaginatedQueryOptions = {},
 ): UsePaginatedQueryResult<T> {
-  const [page, setPage] = useState(1);
+  const { page, setPage, pageSize, pageCount } = useListPage();
   const [ownSearch, setOwnSearch] = useState('');
   const search = options.search?.value ?? ownSearch;
   const setOuterSearch = options.search?.set;
@@ -60,7 +61,7 @@ export function usePaginatedQuery<T>(
       else setOwnSearch(value);
       setPage(1);
     },
-    [setOuterSearch],
+    [setOuterSearch, setPage],
   );
 
   // Reset to page 1 when the search or a filter changes, also from outside
@@ -70,11 +71,11 @@ export function usePaginatedQuery<T>(
   const extraParamsKey = extraParams != null ? JSON.stringify(extraParams) : '';
   useEffect(() => {
     setPage(1);
-  }, [extraParamsKey, search]);
+  }, [extraParamsKey, search, setPage]);
 
   const params = new URLSearchParams();
   params.set('page', String(page));
-  params.set('limit', String(LIMIT));
+  params.set('limit', String(pageSize));
   if (search) {
     params.set('search', search);
   }
@@ -100,13 +101,14 @@ export function usePaginatedQuery<T>(
   });
 
   const total = response?.total ?? 0;
-  const totalPages = Math.max(1, Math.ceil(total / LIMIT));
+  const totalPages = pageCount(total);
 
   return {
     data: response?.data,
     total,
     page,
     totalPages,
+    pageSize,
     setPage,
     search,
     setSearch,

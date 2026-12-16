@@ -73,6 +73,7 @@ export {
   clearSessionsAtOnceCache,
   SESSIONS_AT_ONCE_SETTING_KEY,
 } from './lib/sessions-at-once-setting.js';
+export { getListPageSizes, clearListPageSizeCache } from './lib/list-page-size-setting.js';
 export {
   getCurrentLegalVersions,
   clearLegalVersionsCache,
@@ -489,8 +490,22 @@ export type {
 } from './lib/firmware-updates.js';
 export {
   dispatchPendingFirmwareCampaigns,
+  dispatchPublishedFirmwareCampaignMembers,
   newFirmwareRequestId,
 } from './lib/firmware-campaign-dispatch.js';
+export {
+  FIRMWARE_PUBLICATION_TERMINAL_STATUSES,
+  FIRMWARE_PUBLICATION_FAILED_STATUSES,
+  isFailedFirmwarePublicationStatus,
+  publicationHttpsLocation,
+  createFirmwareCampaignPublications,
+  recordFirmwarePublicationStatus,
+  failFirmwarePublicationMembers,
+} from './lib/firmware-campaign-publications.js';
+export type {
+  FirmwarePublication,
+  PublicationStatusChange,
+} from './lib/firmware-campaign-publications.js';
 export {
   markLoadManagementStale,
   applyStationLimitEvent,
@@ -501,6 +516,7 @@ export {
   recordPhaseToUseRefused,
   writeLoadManagementRecords,
   recordStationRateUnit,
+  clearControllerRateUnits,
   setStationLoadLimitMethod,
   setStationLoadBalancingMode,
   setStationLoadSettings,
@@ -541,9 +557,11 @@ export {
   deleteCircuit,
   deletePanel,
   deleteTransformer,
+  assignStationCircuit,
   LoadTreeValidationError,
   readSiteCountry,
   recomputeSiteContinuousCapacity,
+  setPanelLocalController,
   siteHasLoadManagementTree,
   updateCircuit,
   updatePanel,
@@ -561,6 +579,15 @@ export type {
   TransformerRow,
   TransformerValues,
 } from './lib/load-management-tree.js';
+export {
+  clearLocalControllerSettingCache,
+  isLocalControllerEnabled,
+} from './lib/local-controller-setting.js';
+export {
+  LocalControllerPlacementError,
+  stationPlacementProblem,
+} from './lib/local-controller-placement.js';
+export type { StationMembership } from './lib/local-controller-placement.js';
 export {
   circuitPhaseDefault,
   clearUnitLoadBudget,
@@ -850,6 +877,7 @@ export type { SsoConfig } from './lib/sso-settings.js';
 export {
   getSimProviderSettings,
   getSimGeneralSettings,
+  isSimProviderSwitchOn,
   clearSimSettingsCache,
   parseSimSettings,
 } from './lib/sim-settings.js';
@@ -872,6 +900,7 @@ export {
   attachSimToPaymentTerminal,
   confirmAttachment,
   recordSimLookup,
+  clearSimLookupMisses,
   recordSimStatus,
   recordSimSessionsSynced,
   recordSimAlertsSynced,

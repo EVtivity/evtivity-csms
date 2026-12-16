@@ -146,8 +146,8 @@ describe('withCutOffReserve', () => {
 
   it('leaves a station with every EVSE charging, or with no EVSE list, unchanged', () => {
     const busy = station({ id: 'a', hasActiveSession: true, sessions: [session(1), session(2)] });
-    const { stationEvses: _evses, ...unknown } = station({ id: 'b' });
-    void _evses;
+    const unknown = station({ id: 'b' });
+    delete unknown.stationEvses;
     const out = withCutOffReserve([busy, unknown], new Set(['a', 'b']), NOW);
     expect(out[0]).toBe(busy);
     expect(out[1]).toBe(unknown);

@@ -1,5 +1,18 @@
 name: evtivity
 
+# The hosts the CSMS serves, one source for the api and ocpp services (security
+# review PL-L1): the API checks controller names and the CA suffix against
+# them, the OCPP server checks automatic signing, so both must name the same
+# hosts. The Local Controller CA never signs a controller certificate for one.
+x-served-hosts: &served-hosts
+  CSMS_URL: ${CSMS_URL:-http://localhost:7100}
+  PORTAL_URL: ${PORTAL_URL:-http://localhost:7101}
+  OCPP_SERVER_URL: ws://ocpp:${OCPP_PORT:-7103}
+  OCPP_TLS_SERVER_URL: wss://ocpp:8443
+  # Address stations get when moved to TLS; the simulators reach the ocpp service by name.
+  OCPP_STATION_TLS_URL: ${OCPP_STATION_TLS_URL:-wss://ocpp:8443}
+  OCPI_BASE_URL: http://localhost:${OCPI_PORT:-7104}
+
 services:
   postgres:
     image: postgres:17
@@ -109,10 +122,7 @@ services:
       # Shown in System Information. Only Compose sets it.
       BIND_IP: ${BIND_IP:-0.0.0.0}
       OCPP_PORT: ${OCPP_PORT:-7103}
-      OCPP_SERVER_URL: ws://ocpp:${OCPP_PORT:-7103}
-      OCPP_TLS_SERVER_URL: wss://ocpp:8443
-      # Address stations get when moved to TLS; the simulators reach the ocpp service by name.
-      OCPP_STATION_TLS_URL: ${OCPP_STATION_TLS_URL:-wss://ocpp:8443}
+      <<: *served-hosts
       JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env (scripts/docker-build.sh generates it)}
       SETTINGS_ENCRYPTION_KEY: ${SETTINGS_ENCRYPTION_KEY:?set SETTINGS_ENCRYPTION_KEY in .env (scripts/docker-build.sh generates it)}
       PAYMENTS_ALLOW_SIMULATED: ${PAYMENTS_ALLOW_SIMULATED:-true}
@@ -203,6 +213,7 @@ services:
       OCPP_TLS_KEY: /app/packages/css/test-certs/server-key.pem
       OCPP_TLS_CA: /app/packages/css/test-certs/ca.pem
       OCPP_TLS_PORT: 8443
+      <<: *served-hosts
       LOG_LEVEL: info
       SMTP_HOST: mailpit
     healthcheck:

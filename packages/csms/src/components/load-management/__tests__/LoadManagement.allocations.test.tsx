@@ -337,10 +337,11 @@ describe('LoadManagement allocations history', () => {
           rows: [STATION_ROW('CS-1278', 5.5)],
         },
       ],
-      total: 25,
+      total: 15,
     });
     await openHistory();
 
+    // 15 rows at the default list page size of 10.
     expect((await screen.findByText(/common\.pageOf/)).textContent).toContain('"totalPages":2');
     fireEvent.click(screen.getByRole('button', { name: 'common.next' }));
     await vi.waitFor(() => {

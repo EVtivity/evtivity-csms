@@ -27,6 +27,8 @@ import { MaintenanceMessageSettings } from '@/components/settings/MaintenanceMes
 import { PortalRegistrationSettings } from '@/components/settings/PortalRegistrationSettings';
 import { PncLocalCaSection } from '@/components/settings/PncLocalCaSection';
 import { StationUnitsSettings } from '@/components/settings/StationUnitsSettings';
+import { LocalControllerSettings } from '@/components/settings/LocalControllerSettings';
+import { LocalControllerCaSettings } from '@/components/settings/LocalControllerCaSettings';
 import { FleetCreditReservationSettings } from '@/components/settings/FleetCreditReservationSettings';
 import { BusDepotSystemsSettings } from './BusDepotSystemsSettings';
 import { SimProvidersSettings } from '@/components/settings/SimProvidersSettings';
@@ -78,6 +80,7 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
   // Most cards save through PUT /v1/settings/:key (settings.system:write); Plug
   // and Charge through /v1/pnc/settings (settings.integrations:write). Both need every site.
   const canWriteSystem = useHasCompanyWidePermission('settings.system:write');
+  const canReadLocalControllerCa = useHasCompanyWidePermission('settings.system:read');
   const canWriteIntegrations = useHasCompanyWidePermission('settings.integrations:write');
 
   const [subTabParam, setIntegrationsSubTab] = useTab('ocppDefaults', 'sub', SUB_TAB_CLEARS);
@@ -908,8 +911,13 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
           </CardContent>
         </Card>
       </TabsContent>
-      <TabsContent value="station" className="mt-4">
+      <TabsContent value="station" className="mt-4 space-y-4">
         <StationUnitsSettings settings={settings} />
+        <LocalControllerSettings settings={settings} />
+        {/* The CA routes are off with the switch (CSMS review I1). */}
+        {canReadLocalControllerCa && settings?.['localController.enabled'] === true && (
+          <LocalControllerCaSettings />
+        )}
       </TabsContent>
       <TabsContent value="rfidCards" className="mt-4 space-y-4">
         <RfidSelfServiceSettings settings={settings} />

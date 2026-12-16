@@ -2,9 +2,22 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useTranslation } from 'react-i18next';
-import { useEffect, useState } from 'react';
+import { useEffect } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Info } from 'lucide-react';
+import {
+  Activity,
+  BellRing,
+  CalendarX,
+  Circle,
+  Info,
+  Link2,
+  PlugZap,
+  Signal,
+  SignalLow,
+  Unlink,
+  Unplug,
+  type LucideIcon,
+} from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { TabPanel } from '@/components/ui/tab-panel';
@@ -13,25 +26,28 @@ import { Pagination } from '@/components/ui/pagination';
 import { Select } from '@/components/ui/select';
 import { api } from '@/lib/api';
 import { getErrorMessage } from '@/lib/error-message';
-import { formatCalendarDate } from '@/lib/formatting';
-import { formatDateTime } from '@/lib/timezone';
+import { formatCalendarDate, formatDuration } from '@/lib/formatting';
+import { formatDate, formatDateTime } from '@/lib/timezone';
+import type { IconBadgeTone } from '@/components/ui/icon-badge';
+import { Timeline, TimelineGroup, TimelineItem } from '@/components/ui/timeline';
 import { DisabledWithReason } from '@/components/ui/disabled-with-reason';
 import { SimCoverageStrip } from './SimCoverageStrip';
+import { attachmentSourceKey, detachReasonKey } from '@/components/sims/sim-detail';
 import {
   formatDataBytes,
+  maskIccid,
   notFetchedRuns,
   providerName,
   simSourceKey,
   simSourcePath,
+  timelineDayGroups,
   timelineRows,
   type SimTimelineItem,
   type SimTimelinePage,
 } from './sim-connectivity';
 import { TIMELINE_PRESETS, type SimRefreshController, type TimelineRange } from './use-sim-refresh';
 import { FormField } from '@/components/ui/form-field';
-
-/** Timeline entries per page. */
-const TIMELINE_PAGE_SIZE = 25;
+import { useListPage } from '@/hooks/use-list-page';
 
 const PRESET_KEYS = {
   1: 'stations.sim.timelineLastHour',
@@ -52,7 +68,27 @@ export const SIM_KIND_KEYS: Record<string, string> = {
   first_device: 'stations.sim.kind.firstDevice',
   signal_low: 'stations.sim.kind.signalLow',
   signal_restored: 'stations.sim.kind.signalRestored',
+  sim_attached: 'stations.sim.kind.simAttached',
+  sim_detached: 'stations.sim.kind.simDetached',
 };
+
+/** The icon and semantic color of each timeline item kind. */
+const SIM_KIND_VISUALS: Record<string, { icon: LucideIcon; tone: IconBadgeTone }> = {
+  connected: { icon: PlugZap, tone: 'success' },
+  disconnected: { icon: Unplug, tone: 'muted' },
+  session: { icon: Activity, tone: 'info' },
+  data_limit: { icon: BellRing, tone: 'destructive' },
+  data_warning: { icon: BellRing, tone: 'warning' },
+  device_changed: { icon: BellRing, tone: 'warning' },
+  device_model_changed: { icon: BellRing, tone: 'warning' },
+  first_device: { icon: BellRing, tone: 'info' },
+  signal_low: { icon: SignalLow, tone: 'warning' },
+  signal_restored: { icon: Signal, tone: 'success' },
+  sim_attached: { icon: Link2, tone: 'success' },
+  sim_detached: { icon: Unlink, tone: 'muted' },
+};
+
+const UNKNOWN_KIND_VISUAL = { icon: Circle, tone: 'muted' } as const;
 
 const DISCONNECT_REASON_KEYS: Record<string, string> = {
   server_shutdown: 'stations.sim.disconnectReason.serverShutdown',
@@ -90,7 +126,7 @@ function rangeParams(range: TimelineRange): { from: string; to?: string } {
  * The timeline of a SIM source: the window select, when the data was last
  * fetched, the coverage strip and the items, newest first, with a Fetch row
  * for each run of days not fetched yet, paged with the shared Pagination
- * (TIMELINE_PAGE_SIZE entries a page). Reads the database only. With
+ * (at the list page size). Reads the database only. With
  * `disabledReason` (an inactive SIM) the Fetch rows and day clicks are
  * disabled and show that reason, as Refresh does.
  */
@@ -114,16 +150,15 @@ export function SimTimelineCard({
   const onFetchRange = controller.openDialog;
   const params = rangeParams(range);
   const rangeKey = `${params.from}|${params.to ?? ''}`;
-  const [paged, setPaged] = useState({ rangeKey, page: 1 });
   // A new range starts again on its first page.
-  const page = paged.rangeKey === rangeKey ? paged.page : 1;
+  const { page, setPage, pageSize, pageCount } = useListPage(rangeKey);
   const timeline = useQuery({
-    queryKey: [...simSourceKey(source), 'timeline', params.from, params.to ?? null, page],
+    queryKey: [...simSourceKey(source), 'timeline', params.from, params.to ?? null, page, pageSize],
     queryFn: () => {
       const query = new URLSearchParams({
         from: params.from,
         page: String(page),
-        limit: String(TIMELINE_PAGE_SIZE),
+        limit: String(pageSize),
       });
       if (params.to != null) query.set('to', params.to);
       return api.get<SimTimelinePage>(`${simSourcePath(source)}/timeline?${query.toString()}`);
@@ -134,11 +169,11 @@ export function SimTimelineCard({
   });
 
   const data = timeline.data;
-  const totalPages = Math.max(1, Math.ceil((data?.total ?? 0) / TIMELINE_PAGE_SIZE));
+  const totalPages = pageCount(data?.total ?? 0);
   // Fewer entries than before (a shorter retention): go back to the last page.
   useEffect(() => {
-    if (data != null && page > totalPages) setPaged({ rangeKey, page: totalPages });
-  }, [data, page, totalPages, rangeKey]);
+    if (data != null && page > totalPages) setPage(totalPages);
+  }, [data, page, totalPages, setPage]);
   const items = data?.items ?? [];
   const days = data?.days ?? [];
   const runs = notFetchedRuns(days);
@@ -217,48 +252,60 @@ export function SimTimelineCard({
           {rows.length === 0 ? (
             <EmptyState>{t('stations.sim.timelineEmpty')}</EmptyState>
           ) : (
-            <ul className="divide-y" data-testid="sim-timeline">
-              {rows.map((row) =>
-                row.type === 'gap' ? (
-                  <li
-                    key={`gap-${row.from}`}
-                    className="flex flex-wrap items-center justify-between gap-2 py-2"
-                    data-testid="sim-timeline-gap"
-                  >
-                    <span className="text-sm text-muted-foreground">
-                      {t('stations.simCoverage.notFetchedRange', {
-                        from: formatCalendarDate(row.from),
-                        to: formatCalendarDate(row.to),
-                      })}
-                    </span>
-                    {disabledReason != null ? (
-                      <DisabledWithReason reason={disabledReason}>
-                        <Button variant="outline" disabled>
-                          {t('stations.sim.fetch')}
-                        </Button>
-                      </DisabledWithReason>
+            <Timeline data-testid="sim-timeline">
+              {timelineDayGroups(rows, timezone).map((group) => (
+                <TimelineGroup
+                  key={group.key}
+                  heading={
+                    group.at == null
+                      ? undefined
+                      : formatDate(group.at, timezone, { dateStyle: 'full' })
+                  }
+                  testId="sim-timeline-day"
+                >
+                  {group.rows.map((row) =>
+                    row.type === 'gap' ? (
+                      <TimelineItem
+                        key={`gap-${row.from}`}
+                        icon={CalendarX}
+                        tone="muted"
+                        title={t('stations.simCoverage.notFetchedRange', {
+                          from: formatCalendarDate(row.from),
+                          to: formatCalendarDate(row.to),
+                        })}
+                        testId="sim-timeline-gap"
+                        action={
+                          disabledReason != null ? (
+                            <DisabledWithReason reason={disabledReason}>
+                              <Button variant="outline" disabled>
+                                {t('stations.sim.fetch')}
+                              </Button>
+                            </DisabledWithReason>
+                          ) : (
+                            <Button
+                              variant="outline"
+                              onClick={() => {
+                                onFetchRange(row.from, row.to);
+                              }}
+                            >
+                              {t('stations.sim.fetch')}
+                            </Button>
+                          )
+                        }
+                      />
                     ) : (
-                      <Button
-                        variant="outline"
-                        onClick={() => {
-                          onFetchRange(row.from, row.to);
-                        }}
-                      >
-                        {t('stations.sim.fetch')}
-                      </Button>
-                    )}
-                  </li>
-                ) : (
-                  <TimelineRow key={row.key} item={row.item} timezone={timezone} />
-                ),
-              )}
-            </ul>
+                      <TimelineRow key={row.key} item={row.item} timezone={timezone} />
+                    ),
+                  )}
+                </TimelineGroup>
+              ))}
+            </Timeline>
           )}
           <Pagination
             page={page}
             totalPages={totalPages}
             onPageChange={(next) => {
-              setPaged({ rangeKey, page: next });
+              setPage(next);
             }}
           />
         </>
@@ -277,11 +324,11 @@ function TimelineRow({
   const { t } = useTranslation();
   const kindKey = SIM_KIND_KEYS[item.kind];
   const kind = kindKey != null ? t(kindKey as 'stations.sim.kind.session') : item.kind;
+  const visual = SIM_KIND_VISUALS[item.kind] ?? UNKNOWN_KIND_VISUAL;
   const details: string[] = [];
   if (item.kind === 'session') {
     const ended = stringOf(item.details.endedAt);
-    if (ended != null)
-      details.push(t('stations.sim.sessionEnded', { time: formatDateTime(ended, timezone) }));
+    if (ended != null) details.push(formatDuration(item.at, ended));
     if (typeof item.details.bytes === 'number') details.push(formatDataBytes(item.details.bytes));
     const network = stringOf(item.details.networkName);
     const rat = stringOf(item.details.radioAccessTechnology);
@@ -296,6 +343,14 @@ function TimelineRow({
     if (actual != null) details.push(t('stations.sim.signalReading', { value: actual }));
     if (instance != null) details.push(t('stations.sim.station.modem', { instance }));
   }
+  if (item.kind === 'sim_attached' || item.kind === 'sim_detached') {
+    const iccid = stringOf(item.details.iccid);
+    if (iccid != null) details.push(maskIccid(iccid));
+    const sourceKey = attachmentSourceKey(stringOf(item.details.attachmentSource) ?? '');
+    if (sourceKey != null) details.push(t(sourceKey));
+    const reasonKey = detachReasonKey(stringOf(item.details.reason) ?? '');
+    if (reasonKey != null) details.push(t(reasonKey));
+  }
   if (item.kind === 'disconnected') {
     const reasonKey = DISCONNECT_REASON_KEYS[stringOf(item.details.reason) ?? ''];
     if (reasonKey != null) details.push(t(reasonKey as 'stations.sim.kind.session'));
@@ -305,29 +360,31 @@ function TimelineRow({
   const causeHintKey = OFFLINE_CAUSE_HINT_KEYS[cause];
 
   return (
-    <li className="flex flex-col gap-1 py-2 sm:flex-row sm:items-start sm:gap-4">
-      <span className="shrink-0 text-xs text-muted-foreground sm:w-44">
-        {formatDateTime(item.at, timezone)}
-      </span>
-      <span className="flex min-w-0 flex-1 flex-col gap-1">
-        <span className="flex flex-wrap items-center gap-2">
+    <TimelineItem
+      time={formatDateTime(item.at, timezone, { timeStyle: 'medium' })}
+      icon={visual.icon}
+      tone={visual.tone}
+      title={kind}
+      testId={`sim-timeline-item-${item.kind}`}
+      badges={
+        <>
           <Badge variant={item.source === 'sim' ? 'info' : 'secondary'}>
             {item.source === 'sim' ? t('stations.sim.sourceSim') : t('stations.sim.sourceOcpp')}
           </Badge>
-          <span className="text-sm font-medium">{kind}</span>
           {causeKey != null && (
-            <Badge variant="outline">{t(causeKey as 'stations.sim.kind.session')}</Badge>
+            <Badge variant={cause === 'pending' ? 'warning' : 'outline'}>
+              {t(causeKey as 'stations.sim.kind.session')}
+            </Badge>
           )}
+        </>
+      }
+      detail={details.length > 0 ? details.join(' · ') : undefined}
+    >
+      {causeHintKey != null && (
+        <span className="text-xs text-muted-foreground" data-testid="offline-cause-hint">
+          {t(causeHintKey as 'stations.sim.kind.session')}
         </span>
-        {details.length > 0 && (
-          <span className="wrap-anywhere text-xs text-muted-foreground">{details.join(', ')}</span>
-        )}
-        {causeHintKey != null && (
-          <span className="text-xs text-muted-foreground" data-testid="offline-cause-hint">
-            {t(causeHintKey as 'stations.sim.kind.session')}
-          </span>
-        )}
-      </span>
-    </li>
+      )}
+    </TimelineItem>
   );
 }

@@ -41,9 +41,18 @@ const REASONING_EFFORT: Readonly<Record<Effort, 'low' | 'high'>> = {
   high: 'high',
 };
 
-/** DeepSeek request body: the Chat Completions shape plus its `thinking` switch. */
-export type DeepSeekParams = ChatCompletionCreateParamsStreaming & {
+/**
+ * DeepSeek request body: the Chat Completions shape plus its `thinking` switch.
+ * DeepSeek documents `max_tokens` as its output limit (not deprecated there) and
+ * has no `max_completion_tokens`, so both OpenAI fields are replaced by its own.
+ */
+export type DeepSeekParams = Omit<
+  ChatCompletionCreateParamsStreaming,
+  'max_tokens' | 'max_completion_tokens'
+> & {
   thinking?: { type: 'enabled' | 'disabled' };
+  /** Maximum number of tokens the completion may generate (DeepSeek API). */
+  max_tokens?: number | null;
 };
 
 function readOpaque(state: AiProviderState | undefined): string | undefined {

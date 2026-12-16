@@ -518,6 +518,10 @@ async function seed(): Promise<void> {
     'system.driverLanguage': 'en',
     // The daily CSMS update check of the worker (Settings > Company).
     'system.updateCheckEnabled': true,
+    // Rows per page of every CSMS and portal list by device class (Settings > System).
+    'system.listPageSize.desktop': 10,
+    'system.listPageSize.tablet': 10,
+    'system.listPageSize.mobile': 10,
     // Data plans (features/station-data-plans.md): ocpp.* is Wi-Fi or wired
     // (AC for the charging keys), ocpp.dc.* its DC charging values, and
     // ocpp.cellular.* the Cellular plan.
@@ -725,6 +729,8 @@ async function seed(): Promise<void> {
     // Stations may group their EVSEs into physical units (a master box and its
     // extenders). Off until an operator turns it on.
     'stationUnits.enabled': false,
+    'localController.enabled': false,
+    'localController.operatorCaEnc': '',
     // Mobile device attestation. When enabled, native portal clients prove
     // themselves with Apple App Attest (iOS) or Google Play Integrity (Android)
     // on the pre-auth endpoints instead of reCAPTCHA. Disabled by default so the
@@ -2884,7 +2890,7 @@ async function seed(): Promise<void> {
       actorUserId: featureActor?.id ?? null,
     });
     console.log(
-      `  Demo features created (${String(features.powerSites)} sites with sized power equipment, ${String(features.pncSessions)} Plug and Charge sessions, ${String(features.freeVendSessions)} free vend sessions, ${String(features.sims)} SIMs, ${String(features.terminalPayments)} terminal payments, ${String(features.layoutStations)} site layout demo stations, ${String(features.stationUnits)} station units, ${String(features.driverAvatars)} demo driver avatars, ${String(features.vehicleLooks)} demo vehicle looks, ${String(features.vehicleAcPhases)} demo vehicle AC phases, ${String(features.vehicleSessions)} sessions linked to their vehicle, ${String(features.departureSchedules)} depot departure schedules, ${String(features.securityEvents)} station security events).`,
+      `  Demo features created (${String(features.powerSites)} sites with sized power equipment, ${String(features.pncSessions)} Plug and Charge sessions, ${String(features.freeVendSessions)} free vend sessions, ${String(features.sims)} SIMs, ${String(features.terminalPayments)} terminal payments, ${String(features.layoutStations)} site layout demo stations, ${String(features.stationUnits)} station units, ${String(features.driverAvatars)} demo driver avatars, ${String(features.vehicleLooks)} demo vehicle looks, ${String(features.vehicleAcPhases)} demo vehicle AC phases, ${String(features.vehicleSessions)} sessions linked to their vehicle, ${String(features.departureSchedules)} depot departure schedules, ${String(features.securityEvents)} station security events, ${String(features.localControllers.controllers)} local controllers).`,
     );
   }
 

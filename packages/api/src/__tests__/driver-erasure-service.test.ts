@@ -114,9 +114,8 @@ const actor: AuditActorInfo = {
 };
 const log = { warn: vi.fn(), info: vi.fn(), error: vi.fn(), debug: vi.fn() };
 
-function setFor(table: string): unknown {
+function setFor(_table: string): unknown {
   const update = chains.find((c) => c.kind === 'update')?.chain;
-  void table;
   return update?.['set']?.mock.calls[0]?.[0];
 }
 

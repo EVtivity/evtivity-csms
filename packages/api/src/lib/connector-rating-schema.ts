@@ -20,7 +20,7 @@ export function connectorPowerKwSchema(min = CONNECTOR_RATING_MIN) {
     .number()
     .min(min)
     .refine((v) => hasAtMostDecimals(v, CONNECTOR_POWER_KW_DECIMALS), {
-      message: `Maximum power takes at most ${String(CONNECTOR_POWER_KW_DECIMALS)} decimals`,
+      error: `Maximum power takes at most ${String(CONNECTOR_POWER_KW_DECIMALS)} decimals`,
     });
 }
 
@@ -30,6 +30,6 @@ export function connectorCurrentAmpsSchema(min = CONNECTOR_RATING_MIN) {
     .number()
     .min(min)
     .refine((v) => hasAtMostDecimals(v, CONNECTOR_CURRENT_AMPS_DECIMALS), {
-      message: `Maximum current takes at most ${String(CONNECTOR_CURRENT_AMPS_DECIMALS)} decimal`,
+      error: `Maximum current takes at most ${String(CONNECTOR_CURRENT_AMPS_DECIMALS)} decimal`,
     });
 }

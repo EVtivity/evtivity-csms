@@ -61,7 +61,7 @@ vi.mock('../job-logger.js', () => ({
   logJobFailed: (...args: unknown[]) => mockLogJobFailed(...args),
 }));
 
-const lockRedis = {} as Redis;
+const lockRedis = {} as unknown as Redis;
 
 const REFRESH = {
   stationOcppId: 'CS-1',

@@ -18,6 +18,7 @@ import { isOcpp21 } from '@evtivity/lib/ocpp-version';
 import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
 import { DescriptionItem, DescriptionList } from '@/components/ui/description-list';
 import { FormField } from '@/components/ui/form-field';
+import { IdText } from '@/components/ui/id-text';
 
 export type WebPaymentSupportStatus = 'supported' | 'not_supported' | 'unknown';
 
@@ -224,9 +225,9 @@ export function StationWebPaymentsCard({
                 <DescriptionItem
                   label={t('stations.dynamicQrUrlTemplate')}
                   span={2}
-                  valueClassName="font-mono text-xs"
+                  valueClassName="min-w-0 text-xs"
                 >
-                  {data.urlTemplate}
+                  {data.urlTemplate != null && <IdText value={data.urlTemplate} />}
                 </DescriptionItem>
               </DescriptionList>
             )}

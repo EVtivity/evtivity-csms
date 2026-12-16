@@ -42,13 +42,21 @@ function run(cmd, args, cwd, env = process.env) {
 }
 
 /**
- * The environment npm runs in for the dry run: no token variable and an empty
- * user config, so no credential from ~/.npmrc can go along.
+ * The environment npm runs in for the dry run: no token variable and empty
+ * user and global configs, so no credential from ~/.npmrc or the global npmrc
+ * can go along (security review PL-I2).
  */
 function npmEnvWithoutCredentials(outDir) {
-  const empty = path.join(outDir, '.npmrc-empty');
-  writeFileSync(empty, '');
-  const env = { ...process.env, npm_config_userconfig: empty };
+  // Two files: npm 11 refuses one file loaded as both the user and the global config.
+  const emptyUser = path.join(outDir, '.npmrc-empty-user');
+  const emptyGlobal = path.join(outDir, '.npmrc-empty-global');
+  writeFileSync(emptyUser, '');
+  writeFileSync(emptyGlobal, '');
+  const env = {
+    ...process.env,
+    npm_config_userconfig: emptyUser,
+    npm_config_globalconfig: emptyGlobal,
+  };
   for (const key of Object.keys(env)) {
     if (
       /^(NODE_AUTH_TOKEN|NPM_TOKEN|GITHUB_TOKEN|GH_TOKEN)$/.test(key) ||
@@ -90,6 +98,29 @@ function main() {
       nativeTscEnv(),
     );
     if (tsc.status !== 0) fail(`${pkg}: compile failed\n${tsc.stdout}${tsc.stderr}`);
+    // tsconfig.publish.json emits the JavaScript without comments (internal
+    // decision notes stay out of the tarball, security review OO-4). The
+    // declarations keep their JSDoc, the API documentation of the package, so
+    // a second pass emits them alone with comments.
+    const types = run(
+      process.execPath,
+      [
+        nativeTsc().path,
+        '-p',
+        path.join(pkgDir, 'tsconfig.publish.json'),
+        '--outDir',
+        path.join(stage, 'dist'),
+        '--declaration',
+        '--emitDeclarationOnly',
+        '--removeComments',
+        'false',
+      ],
+      ROOT,
+      nativeTscEnv(),
+    );
+    if (types.status !== 0) {
+      fail(`${pkg}: declaration build failed\n${types.stdout}${types.stderr}`);
+    }
 
     const source = JSON.parse(readFileSync(path.join(pkgDir, 'package.json'), 'utf8'));
     const manifest = stagedManifest(source, rootVersion);

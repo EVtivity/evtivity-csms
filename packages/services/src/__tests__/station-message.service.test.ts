@@ -225,6 +225,8 @@ import {
   runStationRender,
   deliverStationMessageSlot,
   deliverStationMessageClear,
+  STATION_MESSAGE_DELIVERY_TIMEOUT_MS,
+  STATION_MESSAGE_REPUSH_CONCURRENCY,
   STATION_MESSAGE_RETRY_DELAYS_MS,
   STATION_MESSAGE_SLOT_IDLE,
   STATION_MESSAGE_SLOT_CHARGING,
@@ -321,6 +323,16 @@ describe('station-message.service', () => {
       expect(published.payload.vendorId).toBe('com.evtivity');
       expect(published.payload.messageId).toBe('PricingDisplay');
       expect(JSON.parse(published.payload.data)).toEqual({ pricing: 'rendered:available' });
+    });
+
+    it('sends no screen to a Local Controller, which has no display', async () => {
+      setupDbResults([{ ...STATION_ROW, kind: 'local_controller' }], [], [], []);
+
+      await pushAllStationMessages(STATION_OCPP_ID, INTERNAL_STATION_ID, 'ocpp2.1', mockLogger);
+
+      expect(mockPublish).not.toHaveBeenCalled();
+      expect(mockSendAndWait).not.toHaveBeenCalled();
+      expect(mockRenderStationMessage).not.toHaveBeenCalled();
     });
 
     it('skips protocols other than OCPP 1.6 and 2.x', async () => {
@@ -1571,6 +1583,55 @@ describe('station-message.service', () => {
       ).toBe(false);
     });
 
+    it('renders the next stations while a silent station waits (OO-1)', async () => {
+      const stations = Array.from({ length: STATION_MESSAGE_REPUSH_CONCURRENCY + 2 }, (_, i) => ({
+        id: `sta_${String(i)}`,
+        stationOcppId: `CS-${String(i)}`,
+        ocppProtocol: null,
+      }));
+      setupDbResults(stations);
+      let releaseSilent: () => void = () => undefined;
+      const silent = new Promise<void>((resolve) => {
+        releaseSilent = resolve;
+      });
+      const rendered: string[] = [];
+      const render = vi.fn(async (id: string) => {
+        if (id === 'sta_0') await silent;
+        rendered.push(id);
+      });
+      const done = pushAllMessagesToAllStations(mockLogger, {}, render);
+      // Every other station renders while the first one never answers.
+      await vi.waitFor(() => {
+        expect(rendered).toHaveLength(stations.length - 1);
+      });
+      expect(rendered).not.toContain('sta_0');
+      releaseSilent();
+      await done;
+      expect(rendered).toHaveLength(stations.length);
+      expect(render).toHaveBeenCalledTimes(stations.length);
+    });
+
+    it('renders at most the concurrency limit of stations at once (OO-1)', async () => {
+      const stations = Array.from({ length: STATION_MESSAGE_REPUSH_CONCURRENCY * 3 }, (_, i) => ({
+        id: `sta_${String(i)}`,
+        stationOcppId: `CS-${String(i)}`,
+        ocppProtocol: null,
+      }));
+      setupDbResults(stations);
+      let running = 0;
+      let peak = 0;
+      const render = vi.fn(async () => {
+        running++;
+        peak = Math.max(peak, running);
+        await Promise.resolve();
+        await Promise.resolve();
+        running--;
+      });
+      await pushAllMessagesToAllStations(mockLogger, {}, render);
+      expect(render).toHaveBeenCalledTimes(stations.length);
+      expect(peak).toBe(STATION_MESSAGE_REPUSH_CONCURRENCY);
+    });
+
     it('runs each station through the given render runner', async () => {
       setupDbResults(
         [{ id: INTERNAL_STATION_ID, stationOcppId: STATION_OCPP_ID, ocppProtocol: 'ocpp2.1' }],
@@ -1703,8 +1764,10 @@ describe('station message delivery rule', () => {
       'SetDisplayMessage',
       expect.objectContaining({ message: expect.objectContaining({ id: 9000 }) }),
       'ocpp2.1',
-      { noQueue: true },
+      { noQueue: true, timeoutMs: STATION_MESSAGE_DELIVERY_TIMEOUT_MS },
     );
+    // A display delivery never waits the 35 s command default (OO-1).
+    expect(STATION_MESSAGE_DELIVERY_TIMEOUT_MS).toBeLessThanOrEqual(10_000);
 
     for (const [answer, delivery] of [
       [answers.rejected, 'failed'],
@@ -1916,6 +1979,21 @@ describe('station message delivery rule', () => {
     }
     await expect(deliverStationMessageClear(STATION_OCPP_ID, 'ocpp1.6', 9001)).resolves.toBe(
       'unsupported',
+    );
+  });
+
+  it('waits the short display timeout for a clear too (OO-1)', async () => {
+    mockSendAndWait.mockReset();
+    mockSendAndWait.mockResolvedValue(answers.timedOut);
+    await expect(deliverStationMessageClear(STATION_OCPP_ID, 'ocpp2.1', 9001)).resolves.toBe(
+      'failed',
+    );
+    expect(mockSendAndWait).toHaveBeenCalledWith(
+      STATION_OCPP_ID,
+      'ClearDisplayMessage',
+      { id: 9001 },
+      'ocpp2.1',
+      { noQueue: true, timeoutMs: STATION_MESSAGE_DELIVERY_TIMEOUT_MS },
     );
   });
 

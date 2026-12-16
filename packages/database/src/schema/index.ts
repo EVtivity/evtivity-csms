@@ -52,3 +52,4 @@ export * from './sim.js';
 export * from './departures.js';
 export * from './depot-systems.js';
 export * from './station-limit-checks.js';
+export * from './local-controllers.js';

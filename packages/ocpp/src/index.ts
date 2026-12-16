@@ -15,6 +15,7 @@ export {
 export { MessageRouter } from './server/message-router.js';
 export type { ActionHandlerFn } from './server/message-router.js';
 export { MiddlewarePipeline } from './server/middleware/pipeline.js';
+export { localControllerCertificateMatch } from './server/middleware/authenticate.js';
 export type { HandlerContext, Middleware, NextFunction } from './server/middleware/pipeline.js';
 export { createSessionState } from './server/session-state.js';
 export type { SessionState } from './server/session-state.js';
@@ -27,3 +28,28 @@ export {
   parseLocalContractCa,
   type LocalContractCa,
 } from './services/pki/local-contract-ca.js';
+export {
+  LC_CERTIFICATE_CUSTOM_DATA,
+  isLcCertificateRequest,
+  lcCsrProblem,
+  lcSignedChainProblem,
+} from './services/pki/lc-certificate.js';
+export {
+  checkUploadedLcOperatorCa,
+  describeLcOperatorCa,
+  generateLcOperatorCa,
+  isUnderDnsSuffix,
+  lcDnsSuffixProblem,
+  lcOperatorCaBundleProblem,
+  parseLcOperatorCa,
+  readLcOperatorCa,
+  signLcCsrWithOperatorCa,
+  type LcOperatorCa,
+  type LcOperatorCaInfo,
+} from './services/pki/lc-operator-ca.js';
+export { autoSignLcCertificate, type LcAutoSignOutcome } from './services/pki/lc-auto-sign.js';
+export {
+  applyFirmwarePublicationStatus,
+  publishFirmwareCommandOutcome,
+  type FirmwarePublicationDeps,
+} from './server/firmware-publication.js';

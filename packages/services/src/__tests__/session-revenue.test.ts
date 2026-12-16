@@ -37,6 +37,7 @@ describe('aggregateRevenueRows', () => {
       billedOnAccountCents: 0,
       billedOnAccountCount: 0,
       billedOnAccountElectricityCostCents: 0,
+      sessionElectricityCostCents: 0,
       costMissingCount: 0,
       costMissingGrossCents: 0,
       costMissingNetCents: 0,
@@ -51,10 +52,36 @@ describe('aggregateRevenueRows', () => {
       billedOnAccountCents: 0,
       billedOnAccountCount: 0,
       billedOnAccountElectricityCostCents: 0,
+      sessionElectricityCostCents: 0,
       costMissingCount: 0,
       costMissingGrossCents: 0,
       costMissingNetCents: 0,
     });
+  });
+
+  it('totals the electricity cost of session items, not of fees or unpaid account sessions', () => {
+    const byKey = aggregateRevenueRows([
+      {
+        key: null,
+        taxRate: '0',
+        grossCents: 500,
+        source: 'session',
+        electricityCostCents: 120,
+        count: 2,
+      },
+      { key: null, taxRate: '0', grossCents: 300, source: 'fee', count: 1 },
+      {
+        key: null,
+        taxRate: '0',
+        grossCents: 900,
+        source: 'account',
+        electricityCostCents: 400,
+        count: 1,
+      },
+    ]);
+    const totals = byKey.get(null);
+    expect(totals?.sessionElectricityCostCents).toBe(120);
+    expect(totals?.billedOnAccountElectricityCostCents).toBe(400);
   });
 
   it('keeps unpaid account sessions out of revenue and totals them as billed on account', () => {
@@ -80,6 +107,7 @@ describe('aggregateRevenueRows', () => {
       billedOnAccountCents: 4760,
       billedOnAccountCount: 2,
       billedOnAccountElectricityCostCents: 0,
+      sessionElectricityCostCents: 0,
       costMissingCount: 0,
       costMissingGrossCents: 0,
       costMissingNetCents: 0,
@@ -125,6 +153,7 @@ describe('aggregateRevenueRows with stored splits', () => {
       billedOnAccountCents: 0,
       billedOnAccountCount: 0,
       billedOnAccountElectricityCostCents: 0,
+      sessionElectricityCostCents: 0,
       costMissingCount: 0,
       costMissingGrossCents: 0,
       costMissingNetCents: 0,
@@ -275,6 +304,7 @@ describe('sumRevenue', () => {
       billedOnAccountCents: 300,
       billedOnAccountCount: 1,
       billedOnAccountElectricityCostCents: 0,
+      sessionElectricityCostCents: 20,
       costMissingCount: 0,
       costMissingGrossCents: 0,
       costMissingNetCents: 0,
@@ -289,6 +319,7 @@ describe('sumRevenue', () => {
       billedOnAccountCents: 300,
       billedOnAccountCount: 1,
       billedOnAccountElectricityCostCents: 0,
+      sessionElectricityCostCents: 20,
       costMissingCount: 0,
       costMissingGrossCents: 0,
       costMissingNetCents: 0,

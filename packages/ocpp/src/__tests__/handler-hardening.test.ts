@@ -106,8 +106,8 @@ function makeCtx(
       drain: vi.fn(),
       track: vi.fn(),
     },
-    correlator: {} as HandlerContext['correlator'],
-    dispatcher: {} as HandlerContext['dispatcher'],
+    correlator: {} as unknown as HandlerContext['correlator'],
+    dispatcher: {} as unknown as HandlerContext['dispatcher'],
   };
 }
 

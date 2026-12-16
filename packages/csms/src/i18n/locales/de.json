@@ -139,6 +139,7 @@
   "status": {
     "online": "Online",
     "offline": "Offline",
+    "offlineViaLocalController": "Offline (über lokalen Controller)",
     "available": "Verfügbar",
     "unavailable": "Nicht verfügbar",
     "faulted": "Fehlerhaft",
@@ -217,7 +218,8 @@
     "aiInsights": "KI-Erkenntnisse",
     "paymentTerminals": "Zahlungsterminals",
     "invoices": "Rechnungen",
-    "payments": "Zahlungen"
+    "payments": "Zahlungen",
+    "localControllers": "Lokale Controller"
   },
   "roaming": {
     "partners": {
@@ -1710,7 +1712,6 @@
           "other": "Station: Das Lesen des Signals ist fehlgeschlagen."
         }
       },
-      "fromProviderTitle": "Vom Anbieter",
       "emptyNoIccid": "Diese Station hat keine ICCID. Geben Sie die ICCID ihrer SIM-Karte auf dem Tab Details ein oder warten Sie, bis die Station sie meldet.",
       "goToDetails": "Tab Details öffnen",
       "emptyNoProvider": "Kein SIM-Anbieter ist aktiviert.",
@@ -1793,7 +1794,9 @@
         "deviceModelChanged": "Gerätemodell geändert",
         "firstDevice": "Erstes Gerät",
         "signalLow": "Schwaches Signal",
-        "signalRestored": "Signal wiederhergestellt"
+        "signalRestored": "Signal wiederhergestellt",
+        "simAttached": "SIM zugeordnet",
+        "simDetached": "SIM getrennt"
       },
       "disconnectReason": {
         "serverShutdown": "Das CSMS wurde neu gestartet",
@@ -1807,7 +1810,6 @@
         "pending": "Ursache ausstehend",
         "unknown": "Ursache unbekannt"
       },
-      "sessionEnded": "beendet {{time}}",
       "cellIdValue": "Zelle {{cell}}",
       "sourceSim": "SIM",
       "sourceOcpp": "OCPP",
@@ -1869,6 +1871,23 @@
         "attachedElsewhere": "ICCID gespeichert. Ihre SIM ist einer anderen Station zugeordnet und wurde daher dieser Station nicht zugeordnet.",
         "simInactive": "ICCID gespeichert. Ihre SIM ist inaktiv und wurde daher dieser Station nicht zugeordnet. Aktivieren Sie sie auf ihrer SIM-Seite wieder.",
         "attachConflict": "ICCID gespeichert. Gleichzeitig liefen andere Änderungen an SIM-Zuordnungen, daher wurde die SIM nicht zugeordnet. Klicken Sie im Tab Konnektivität auf Aktualisieren, um sie zuzuordnen."
+      },
+      "changed": {
+        "title": "SIM gewechselt",
+        "text": "Die Station hat am {{time}} die SIM {{to}} anstelle der SIM {{from}} gemeldet.",
+        "unconfirmed": "Für die neue SIM wird nichts vom Anbieter abgerufen, bis ein Benutzer mit Zugriff auf alle Standorte sie bestätigt."
+      },
+      "history": {
+        "title": "SIM-Verlauf",
+        "empty": "Dieser Station wurde noch keine SIM zugeordnet.",
+        "unconfirmed": "Unbestätigt",
+        "columns": {
+          "sim": "SIM",
+          "from": "Von",
+          "to": "Bis",
+          "reason": "Grund",
+          "source": "Quelle"
+        }
       }
     },
     "simCoverage": {
@@ -1972,7 +1991,6 @@
       "deleteAttachedReason": "Heben Sie die Zuordnung der SIM auf, bevor Sie sie löschen.",
       "inactiveReason": "Diese SIM ist inaktiv. Reaktivieren Sie sie zuerst.",
       "noRecentAlerts": "Für diese SIM sind keine SIM-Warnungen gespeichert.",
-      "refreshTitle": "Anbieterdaten",
       "refreshHint": "Eine Aktualisierung liest nur den SIM-Anbieter und sendet nichts an eine Station. Das Öffnen dieser Seite ruft nichts ab.",
       "noProvider": "Für diese SIM ist noch kein SIM-Anbieter bekannt. Eine Aktualisierung sucht ihn.",
       "providerNotFound": "Kein aktivierter SIM-Anbieter kennt diese SIM.",
@@ -4795,12 +4813,31 @@
     "sessionsAtOnceHelp": "Gilt für jede RFID-Karte ohne eigenen Wert. Ein an einer Karte gesetzter Wert ersetzt ihn für diese Karte. Eine Prepaid-Karte führt immer nur einen Ladevorgang gleichzeitig aus. Geben Sie eine ganze Zahl von 1 bis {{max}} ein.",
     "sessionsAtOnceInvalid": "Geben Sie eine ganze Zahl von 1 bis {{max}} ein.",
     "sessionsAtOnceSaveFailed": "Speichern fehlgeschlagen. Bitte versuchen Sie es erneut.",
+    "listPageSize": {
+      "title": "Listen-Seitengröße",
+      "description": "Wie viele Zeilen jede seitenweise Liste im CSMS und im Fahrerportal pro Seite zeigt. Die Größe richtet sich nach der Bildschirmbreite.",
+      "desktop": "Desktop",
+      "desktopHelp": "Bildschirme ab 1280 Pixel Breite. Eine ganze Zahl von 5 bis 100.",
+      "tablet": "Tablet",
+      "tabletHelp": "Bildschirme von 768 bis 1279 Pixel Breite. Eine ganze Zahl von 5 bis 100.",
+      "mobile": "Mobilgerät",
+      "mobileHelp": "Bildschirme schmaler als 768 Pixel. Eine ganze Zahl von 5 bis 100.",
+      "invalid": "Geben Sie eine ganze Zahl von {{min}} bis {{max}} ein.",
+      "saveFailed": "Die Listen-Seitengröße wurde nicht gespeichert."
+    },
     "updateCheck": {
       "title": "Update-Prüfung",
       "description": "Admins informieren, wenn eine neuere EVtivity CSMS-Version erschienen ist.",
       "enabled": "Nach neuen Versionen suchen",
       "enabledDesc": "Der Server liest einmal am Tag die neueste Versionsnummer von evtivity.com, und Admins sehen auf dem Dashboard einen Hinweis, wenn eine neuere Version erschienen ist. Nur die IP-Adresse des Servers erreicht evtivity.com. Browser kontaktieren die Seite nie. Solange diese Einstellung aus ist, wird nichts gesendet.",
       "offEffect": "Der Server liest die neueste Version nicht mehr von evtivity.com, und Admins sehen keinen Hinweis mehr, wenn eine neuere Version erschienen ist."
+    },
+    "localController": {
+      "title": "Lokale Controller",
+      "description": "Standort-Gateways, die Ladestationen an das CSMS weiterleiten und die Leistung weiter verteilen, wenn die Verbindung unterbrochen ist.",
+      "enabled": "Lokale Controller aktivieren",
+      "enabledDesc": "Zeigt die Seite Lokale Controller im Menü und lässt Ladestationen über einen registrierten lokalen Controller verbinden. Solange diese Einstellung aus ist, übernimmt das CSMS keine Aufgaben für lokale Controller und behandelt eine Ladestation, die sich als Controller meldet, wie eine normale Ladestation.",
+      "offEffect": "Die Seite Lokale Controller verschwindet aus dem Menü, ihre Aktionen werden abgelehnt, und das CSMS sendet keine Mitgliederlisten, Zertifikate oder Warnungen für Controller mehr."
     },
     "station": {
       "title": "Ladestation",
@@ -4844,6 +4881,32 @@
       "defaultMaxPower": "Standardmäßige Maximalleistung des Fahrzeugs (W)",
       "defaultMaxPowerHelp": "Die Leistungsgrenze des Fahrzeugs, die ein Profil annimmt, wenn das Fahrzeug keine meldet. Die Maximalleistung des Steckers gilt weiterhin.",
       "defaultMaxPowerRange": "Geben Sie eine ganze Zahl an Watt von {{min}} bis {{max}} ein."
+    },
+    "localControllerCa": {
+      "title": "Local-Controller-CA",
+      "description": "Die CA, mit der das CSMS Serverzertifikate lokaler Controller automatisch signiert. Ladestationen müssen ihrem Zertifikat vertrauen. Ohne sie signieren Sie jede Anforderung auf der Controller-Seite.",
+      "configured": "Eingerichtet",
+      "notConfigured": "Nicht eingerichtet",
+      "generate": "CA erzeugen",
+      "upload": "CA hochladen",
+      "generateDescription": "Erzeugt eine neue ECDSA-P-256-CA mit 10 Jahren Gültigkeit. Ihr privater Schlüssel bleibt verschlüsselt im CSMS und wird nie angezeigt.",
+      "uploadDescription": "Speichert Ihr eigenes CA-Zertifikat und seinen privaten Schlüssel. Das Zertifikat muss eine CA sein, die Zertifikate signieren darf, und noch mindestens 90 Tage gültig bleiben. Der Schlüssel wird verschlüsselt gespeichert und nie angezeigt.",
+      "replaceWarning": "Dies ersetzt die gespeicherte CA. Installieren Sie das neue CA-Zertifikat auf Ihren Ladestationen und ersetzen Sie dann jedes Controller-Zertifikat. Von der alten CA signierte Zertifikate bleiben bis zu ihrem Ablauf gültig.",
+      "subject": "Subjekt",
+      "source": "Herkunft",
+      "sourceGenerated": "Vom CSMS erzeugt",
+      "sourceUploaded": "Hochgeladen",
+      "validTo": "Gültig bis",
+      "certificate": "CA-Zertifikat",
+      "certificatePem": "CA-Zertifikat (PEM)",
+      "privateKeyPem": "Privater Schlüssel (PEM)",
+      "privateKeyHelp": "Ein unverschlüsselter PEM-Schlüssel: ECDSA P-256, P-384, P-521 oder RSA mit mindestens 2048 Bit.",
+      "proofHint": "Bestätigen Sie Ihre Identität, um die CA zu ändern.",
+      "trustHint": "Ladestationen müssen dieser CA vertrauen, um ein Controller-Zertifikat zu akzeptieren: Installieren Sie sie als CSMS-Stammzertifikat mit CA auf Mitgliedern installieren auf der Controller-Seite oder an der Ladestation.",
+      "saved": "Local-Controller-CA gespeichert.",
+      "dnsSuffix": "Controller-Domänensuffix",
+      "dnsSuffixHelp": "Das CSMS signiert nur Controller-Namen unter dieser Domäne, zum Beispiel lc.example.com für lc01.lc.example.com. Geben Sie sie ohne führenden Punkt ein. Eine erzeugte CA ist darauf beschränkt, sodass Ladestationen Zertifikate für andere Namen ablehnen.",
+      "noDnsSuffix": "Nicht gesetzt: Richten Sie die CA erneut ein, um automatisch zu signieren"
     }
   },
   "pnc": {
@@ -4883,7 +4946,13 @@
     "pending": "Ausstehend",
     "submitted": "Eingereicht",
     "signed": "Signiert",
-    "rejected": "Abgelehnt"
+    "rejected": "Abgelehnt",
+    "certificateTypes": {
+      "V2GRootCertificate": "V2G-Stammzertifikat",
+      "MORootCertificate": "MO-Stammzertifikat",
+      "CSMSRootCertificate": "CSMS-Stammzertifikat",
+      "ManufacturerRootCertificate": "Hersteller-Stammzertifikat"
+    }
   },
   "notifications": {
     "title": "Benachrichtigungen",
@@ -4953,6 +5022,7 @@
     "sessionAlertEvents": "Ladevorgangswarnungen",
     "paymentTerminalAlertEvents": "Zahlungsterminal-Warnungen",
     "loadManagementAlertEvents": "Lastmanagement-Warnungen",
+    "localControllerAlertEvents": "Warnungen zu lokalen Controllern",
     "siteHostEvents": "Standortbetreiber",
     "mfaEvents": "Mehrfaktor-Authentifizierung",
     "tokenEvents": "Token",
@@ -4990,6 +5060,10 @@
       "session.EndRequestFailed": "Beenden des Ladevorgangs fehlgeschlagen",
       "paymentTerminal.Offline": "Zahlungsterminal offline",
       "loadManagement.StationHeldCharging": "Ladestation ohne Lastmanagement",
+      "localController.CertificateExpiring": "Zertifikat des lokalen Controllers läuft ab",
+      "localController.Unregistered": "Nicht registrierter lokaler Controller",
+      "localController.Offline": "Lokaler Controller offline",
+      "localController.Online": "Lokaler Controller wieder online",
       "site.PayoutOnboarding": "Einrichtung der Standortauszahlungen",
       "driver.PasswordChanged": "Passwort geändert",
       "driver.MfaDisabled": "Zwei-Faktor-Authentifizierung deaktiviert",
@@ -5255,7 +5329,6 @@
     "DOWNTIME_NOT_FOUND": "Ausgeschlossener Ausfallzeitraum nicht gefunden",
     "DRIVER_AI_NOTICE_OUTDATED": "Der KI-Hinweis wurde geändert. Lesen Sie ihn und wählen Sie erneut",
     "DRIVER_ALREADY_IN_FLEET": "Fahrer ist bereits in dieser Flotte",
-    "DRIVER_CREATE_FAILED": "Fahrer konnte nicht erstellt werden",
     "DRIVER_NOT_FOUND": "Fahrer nicht gefunden",
     "DRIVER_ERASED": "Die Daten des Fahrers wurden gelöscht",
     "DRIVER_HAS_ACTIVE_SESSION": "Der Fahrer hat einen aktiven Ladevorgang",
@@ -5515,6 +5588,7 @@
     "VEHICLE_NOT_FOUND": "Fahrzeug nicht gefunden",
     "VENDOR_NOT_FOUND": "Anbieter nicht gefunden",
     "WEAK_PASSWORD": "Passwort erfüllt die Komplexitätsanforderungen nicht",
+    "WEBHOOK_AUTH_INVALID": "Ungültige Zugangsdaten",
     "WEBHOOK_NOT_CONFIGURED": "Webhook nicht konfiguriert",
     "WEBHOOK_SIGNATURE_INVALID": "Ungültige Signatur",
     "WEBHOOK_SIGNATURE_MISSING": "Webhook-Signatur oder Zugangsdaten fehlen",
@@ -5694,7 +5768,18 @@
     "PAYMENT_ALLOCATION_EXISTS": "Die Zahlung ist dieser Rechnung bereits zugeordnet",
     "PROVIDER_PAYMENT_LOCKED": "Eine von einem Zahlungsanbieter eingezogene Zahlung kann nicht von Hand zugeordnet, freigegeben, storniert oder erstattet werden",
     "PAYMENT_ALLOCATION_ALREADY_RELEASED": "Die Zuordnung wurde bereits aufgehoben",
-    "RECEIVED_PAYMENT_NOT_FOUND": "Zahlungseingang nicht gefunden"
+    "RECEIVED_PAYMENT_NOT_FOUND": "Zahlungseingang nicht gefunden",
+    "LOCAL_CONTROLLER_NOT_FOUND": "Lokaler Controller nicht gefunden",
+    "LOCAL_CONTROLLER_DNS_NAME_TAKEN": "Ein anderer lokaler Controller verwendet diesen DNS-Namen",
+    "LOCAL_CONTROLLER_IN_USE": "Entfernen Sie zuerst die Mitglieder und den delegierten Verteiler dieses lokalen Controllers",
+    "LOCAL_CONTROLLER_MEMBER_INVALID": "Diese Ladestation kann dem lokalen Controller nicht beitreten",
+    "LOCAL_CONTROLLER_CIRCUIT_INVALID": "Die Ladestation kann dort nicht platziert werden: Das widerspricht einem Verteiler, der einem lokalen Controller übertragen ist",
+    "LOCAL_CONTROLLER_DELEGATION_INVALID": "Der Verteiler kann diesem lokalen Controller nicht übertragen werden",
+    "LOCAL_CONTROLLER_DISABLED": "Lokale Controller sind in den Einstellungen ausgeschaltet",
+    "LOCAL_CONTROLLER_STRATEGY_UNSUPPORTED": "Lokale Controller unterstützen nur gleichmäßige Verteilung und Ladestationspriorität",
+    "LOCAL_CONTROLLER_VERSION_UNSUPPORTED": "Aktualisieren Sie den lokalen Controller auf eine kompatible Version",
+    "LOCAL_CONTROLLER_CA_NOT_CONFIGURED": "Richten Sie zuerst die Local-Controller-CA in den Einstellungen ein",
+    "LOCAL_LIST_PUSH_IN_PROGRESS": "Eine andere Übertragung an diese Ladestation läuft gerade. Versuchen Sie es gleich erneut."
   },
   "logs": {
     "title": "Protokolle",
@@ -6224,7 +6309,31 @@
     "invalidRetryInterval": "Geben Sie eine ganze Zahl an Sekunden von 1 bis {{max}} ein",
     "installInPast": "Geben Sie eine Zeit in der Zukunft ein",
     "stationDecides": "Ladestation entscheidet",
-    "afterDownload": "Nach dem Download"
+    "afterDownload": "Nach dem Download",
+    "serveFromLocalController": "Über lokalen Controller bereitstellen",
+    "serveFromLocalControllerHelp": "Aktivieren Sie dies, damit jeder lokale Controller die Firmware einmal herunterlädt und sie seinen Mitgliedsstationen über seine eigene TLS-Adresse bereitstellt. Stationen, die keinem lokalen Controller angehören, laden wie bisher von der Firmware-URL.",
+    "firmwareChecksum": "MD5-Prüfsumme der Firmware",
+    "firmwareChecksumHelp": "Die MD5-Prüfsumme der gesamten Firmware-Datei, 32 Hexadezimalzeichen. Jeder lokale Controller prüft die heruntergeladene Datei damit, bevor er sie bereitstellt.",
+    "invalidChecksum": "Geben Sie die MD5-Prüfsumme als 32 Hexadezimalzeichen ein.",
+    "servedFromLocalControllers": "Ja, MD5 {{checksum}}",
+    "publicationsTitle": "Lokale Controller",
+    "publicationsDescription": "Jeder lokale Controller lädt die Firmware einmal herunter und stellt sie seinen Mitgliedsstationen bereit. Seine Mitglieder erhalten das Update, sobald sie bereitgestellt ist, und schlagen fehl, wenn er die Datei nicht bereitstellen kann.",
+    "publicationController": "Lokaler Controller",
+    "publicationLocation": "Download-Adresse",
+    "publicationStatuses": {
+      "Pending": "Ausstehend",
+      "DownloadScheduled": "Download Geplant",
+      "Downloading": "Wird Heruntergeladen",
+      "Downloaded": "Heruntergeladen",
+      "DownloadPaused": "Download Pausiert",
+      "ChecksumVerified": "Prüfsumme Bestätigt",
+      "Published": "Bereitgestellt",
+      "DownloadFailed": "Download Fehlgeschlagen",
+      "InvalidChecksum": "Ungültige Prüfsumme",
+      "PublishFailed": "Bereitstellung Fehlgeschlagen",
+      "Rejected": "Abgelehnt",
+      "CommandFailed": "Nicht Gesendet"
+    }
   },
   "smartCharging": {
     "title": "Smart Charging",
@@ -6799,6 +6908,8 @@
     "autoSaved": "Automatisch gespeichert",
     "limitUnitHint": "So wählt das Lastmanagement die Einheit: Es sendet A, wenn die Station Stromlimits meldet, und auch an eine Station mit einem AC-EVSE, die keine Einheiten meldet; diese erhält W erst, nachdem sie ein A-Limit abgelehnt hat. Eine Station, die Einheiten ohne Strom meldet, erhält W, ebenso eine Station ohne bekannten AC-EVSE, die nichts meldet. Eine Station, die bereits ein A-Limit angenommen hat, behält A. Ein A-Limit begrenzt den Strom jeder Phase, ein W-Limit nur die Gesamtleistung.",
     "kindTransformer": "Transformator",
+    "localControllerZone": "Lokaler Controller",
+    "managedByLocalController": "Verwaltet vom lokalen Controller {{name}}",
     "kindPanel": "Schalttafel",
     "kindCircuit": "Stromkreis",
     "kindUnit": "Einheit",
@@ -7233,13 +7344,13 @@
     "eventMessageTtlSeconds": "Ereignis-Nachricht TTL (Sekunden)",
     "eventMessageTtlSecondsDesc": "Wie lange ereignisbasierte Einmal-Nachrichten (Zahlungsfehler, Autorisierung erforderlich) auf dem Stationsbildschirm verbleiben, bevor sie automatisch verschwinden. Wird als endDateTime für OCPP 2.x und als prozessinternes Fallback-Clear für OCPP 1.6 verwendet.",
     "brandLine": "Markenzeile",
-    "brandLineDesc": "Optionaler Text für die Variable brandLine. Leer verwendet den Firmennamen.",
+    "brandLineDesc": "Optionaler Text für die Variable brandLine. Leer zeigt nichts an, und die Zeile entfällt.",
     "displayLanguage": "Anzeigesprache",
     "displayLanguageDesc": "Standardsprache der Stationsanzeigen: bestimmt die Vorlagensprache und das Format von Preisen, Zahlen und Steuersatz. Ein Standort kann auf seinem Tab Details eine eigene festlegen.",
     "templateLanguage": "Vorlagensprache",
     "templateLanguageDesc": "Jeder Zustand hat eine Vorlage pro Sprache. Stationen zeigen die Vorlagen in der Anzeigesprache.",
     "varCompanyName": "Firmenname aus den Einstellungen",
-    "varBrandLine": "Markenzeile aus den Einstellungen, leer der Firmenname",
+    "varBrandLine": "Markenzeile aus den Einstellungen. Leer zeigt nichts an",
     "varStationOcppId": "OCPP-ID der Station",
     "varSupportPhone": "Support-Telefon aus den Einstellungen",
     "varPricingDisplay": "Preisübersicht in der Anzeigesprache. Preise sind netto oder brutto gemäß der Preisanzeige unter Einstellungen > Unternehmen.",
@@ -9931,6 +10042,206 @@
       "refundReference": "Erstattungsreferenz",
       "refundOver": "Höchstens {{amount}}.",
       "refundSuccess": "Erstattung erfasst"
+    }
+  },
+  "localControllers": {
+    "title": "Lokale Controller",
+    "subtitle": "Standort-Gateways, die Ihre Ladestationen weiterleiten und einen Standort weiterbetreiben, wenn das CSMS nicht erreichbar ist.",
+    "create": "Lokalen Controller registrieren",
+    "search": "Suchen",
+    "searchPlaceholder": "Nach Kennung, DNS-Name oder Standort suchen",
+    "noControllers": "Keine lokalen Controller registriert.",
+    "online": "Online",
+    "offline": "Offline",
+    "versionUnsupported": "Nicht unterstützte Version",
+    "filters": {
+      "site": "Standort",
+      "allSites": "Alle Standorte"
+    },
+    "columns": {
+      "identity": "Kennung",
+      "site": "Standort",
+      "dnsName": "DNS-Name",
+      "status": "Status",
+      "version": "Version",
+      "members": "Mitglieder"
+    },
+    "fields": {
+      "identity": "OCPP-Kennung",
+      "site": "Standort",
+      "dnsName": "DNS-Name",
+      "securityProfile": "Sicherheitsprofil",
+      "password": "Passwort",
+      "version": "Version",
+      "lastMessage": "Letzte Nachricht",
+      "stationUrl": "Ladestations-URL",
+      "functions": "Funktionen",
+      "connection": "Eigene Verbindung"
+    },
+    "new": {
+      "title": "Lokalen Controller registrieren",
+      "controllerTitle": "Lokaler Controller",
+      "identityHelp": "Die Kennung, die der Controller auf seiner eigenen Verbindung zum CSMS verwendet.",
+      "identityInvalid": "Verwenden Sie 1 bis 128 Buchstaben, Ziffern und * - _ = : + | @ .",
+      "dnsHelp": "Der eindeutige Name, unter dem die Ladestationen den Controller erreichen. Sein Serverzertifikat wird nur für diesen Namen signiert.",
+      "dnsInvalid": "Geben Sie einen Hostnamen wie lc01.site.example ein. Platzhalter und IP-Adressen sind nicht erlaubt.",
+      "selectSite": "Standort wählen",
+      "profile2": "Profil 2: TLS mit Passwort",
+      "profile3": "Profil 3: TLS mit Client-Zertifikat",
+      "passwordHelp": "Das Inbetriebnahme-Passwort aus der Startdatei des Controllers, 16 bis 40 Zeichen.",
+      "passwordInvalid": "Verwenden Sie 16 bis 40 Buchstaben, Ziffern und * - _ = : + | @ .",
+      "profile3Help": "Installieren Sie das Client-Zertifikat des Controllers auf seiner Ladestationsseite, bevor er sich verbindet.",
+      "submit": "Lokalen Controller registrieren"
+    },
+    "detail": {
+      "notFound": "Lokaler Controller nicht gefunden.",
+      "tabs": {
+        "members": "Mitglieder",
+        "loadManagement": "Lastmanagement"
+      },
+      "delete": "Lokalen Controller löschen",
+      "deleteTitle": "Lokalen Controller löschen",
+      "deleteDescription": "Der Controller und sein Verbindungseintrag werden gelöscht. Entfernen Sie zuerst seine Mitglieder und seinen delegierten Verteiler.",
+      "updateVersion": "Aktualisieren Sie den lokalen Controller auf eine Version in {{range}}. Bis dahin kann ihm kein Verteiler übertragen werden.",
+      "openConnection": "Verbindung, Protokolle und Befehle öffnen"
+    },
+    "memberList": {
+      "title": "Mitgliederliste",
+      "description": "Der Controller lässt nur die Ladestationen dieser Liste zu. Das CSMS sendet sie nach jeder Änderung der Mitglieder und beim Start des Controllers.",
+      "send": "Erneut senden",
+      "current": "Aktuell",
+      "notCurrent": "Nicht aktuell",
+      "acceptedAt": "Zuletzt angenommen {{time}}",
+      "accepted": "Der Controller hat die Mitgliederliste angenommen.",
+      "rejected": "Der Controller hat die Mitgliederliste abgelehnt.",
+      "unreachable": "Der Controller war nicht erreichbar. Er erhält die Liste, sobald er sich verbindet."
+    },
+    "certificate": {
+      "title": "Serverzertifikat",
+      "description": "Das Zertifikat, das Ladestationen beim Verbinden mit dem Controller prüfen. Der Controller fordert es an, und Sie signieren es mit der CA, der Ihre Ladestationen vertrauen, höchstens 90 Tage gültig.",
+      "expires": "Läuft ab",
+      "none": "Noch kein Zertifikat signiert",
+      "customization": "Zertifikatsanforderungen unterstützt",
+      "pendingRequest": "Anforderung wartet auf Signatur, empfangen {{time}}",
+      "sign": "Zertifikat signieren",
+      "signTitle": "Serverzertifikat signieren",
+      "signDescription": "Fügen Sie die von der CA Ihrer Ladestationen signierte PEM-Kette ein, das Endzertifikat zuerst. Sie darf nur {{dns}} nennen und höchstens 90 Tage gültig sein.",
+      "chain": "Zertifikatskette (PEM)",
+      "signed": "Zertifikat an den Controller gesendet.",
+      "daysLeft_one": "Noch {{count}} Tag",
+      "daysLeft_other": "Noch {{count}} Tage",
+      "descriptionAutomatic": "Das Zertifikat, das Ladestationen beim Verbinden mit dem Controller prüfen. Der Controller fordert es an, und das CSMS signiert es sofort mit der Local-Controller-CA, 90 Tage gültig.",
+      "signWithCaDescription": "Signieren Sie die wartende Anforderung mit der Local-Controller-CA. Das Zertifikat nennt nur {{dns}} und ist 90 Tage gültig.",
+      "replace": {
+        "action": "Zertifikat ersetzen",
+        "title": "Serverzertifikat ersetzen",
+        "description": "Fordert den Controller auf, jetzt ein neues Serverzertifikat anzufordern. Die neue Anforderung wird wie jede andere geprüft und signiert; das aktuelle Zertifikat bleibt in Gebrauch, bis das neue installiert ist.",
+        "accepted": "Der Controller fordert ein neues Zertifikat an.",
+        "rejected": "Der Controller hat die Anforderung eines neuen Zertifikats abgelehnt.",
+        "unreachable": "Der Controller ist nicht verbunden."
+      },
+      "installCa": {
+        "action": "CA auf Mitgliedern installieren",
+        "title": "Local-Controller-CA installieren",
+        "description": "Sendet das Zertifikat der Local-Controller-CA an jede verbundene Mitgliedsstation als CSMS-Stammzertifikat, damit die Ladestationen dem Serverzertifikat des Controllers vertrauen. Offline-Mitglieder werden übersprungen.",
+        "result": "CA-Zertifikat auf {{accepted}} Mitgliedern installiert, von {{rejected}} abgelehnt, nicht erreicht: {{unreachable}}."
+      },
+      "heldAfterRename": "Der DNS-Name oder die Local-Controller-CA wurde geändert: Die nächste Zertifikatsanforderung wartet, bis Sie sie einmal mit Zertifikat signieren signieren; danach wird wieder automatisch signiert."
+    },
+    "members": {
+      "description": "Ladestationen, die sich über diesen Controller verbinden. Eine Ladestation verlässt ihn auf ihrer eigenen Seite.",
+      "station": "Ladestation",
+      "selectStation": "Ladestation wählen",
+      "noEligible": "Keine Ladestation dieses Standorts kann beitreten",
+      "add": "Mitglied hinzufügen",
+      "none": "Noch keine Mitglieder.",
+      "columns": {
+        "station": "Ladestation",
+        "status": "Status",
+        "protocol": "OCPP-Version",
+        "securityProfile": "Sicherheitsprofil"
+      }
+    },
+    "delegation": {
+      "description": "Der Verteiler, dessen Ladestationen der Controller verwaltet. Das CSMS sendet dem Controller dann ein Budget für diesen Verteiler.",
+      "panel": "Delegierter Verteiler",
+      "help": "Jede Ladestation unter dem Verteiler muss Mitglied sein, und der Standort muss gleichmäßige Verteilung oder Ladestationspriorität verwenden.",
+      "none": "Kein delegierter Verteiler"
+    },
+    "station": {
+      "join": "Über lokalen Controller verbinden",
+      "joinTitle": "Über lokalen Controller verbinden",
+      "joinDescription": "Die Ladestation tritt dem Controller bei. Eine verbundene OCPP-2.x-Ladestation erhält die Adresse des Controllers und startet im Leerlauf neu. Bei einer OCPP-1.6- oder Offline-Ladestation geben Sie die Adresse von Hand ein.",
+      "leave": "Direkt verbinden",
+      "leaveTitle": "Direkt mit dem CSMS verbinden",
+      "leaveDescription": "Die Ladestation verlässt ihren Controller. Eine verbundene OCPP-2.x-Ladestation erhält die CSMS-Adresse und startet im Leerlauf neu. Bei einer OCPP-1.6- oder Offline-Ladestation geben Sie die Adresse von Hand ein.",
+      "controller": "Lokaler Controller",
+      "selectController": "Lokalen Controller wählen",
+      "noController": "Kein lokaler Controller an diesem Standort",
+      "interface": "Netzwerkschnittstelle",
+      "selectInterface": "Schnittstelle wählen",
+      "sent": "Die Ladestation hat die neue Adresse erhalten und verbindet sich dort im Leerlauf.",
+      "manual": "Geben Sie diese Adresse an der Ladestation ein: {{url}}",
+      "passwordChangeRequired": "Das Stationspasswort konnte nicht geändert werden (die Station ist offline oder hat es abgelehnt). Der Controller hat das alte Passwort weitergeleitet: Ändern Sie es unter Sicherheit auf der Stationsseite.",
+      "memberOf": "Diese Ladestation verbindet sich über den lokalen Controller",
+      "unregisteredTitle": "Nicht registrierter lokaler Controller",
+      "unregisteredDescription": "Diese Ladestation hat sich als lokaler Controller gemeldet. Ihre Starts werden abgelehnt, bis sie als lokaler Controller registriert ist. Löschen Sie diese Ladestation und registrieren Sie den Controller unter Lokale Controller. Ist es eine gewöhnliche Ladestation, heben Sie die Markierung auf.",
+      "clearFlag": "Markierung aufheben",
+      "clearFlagTitle": "Markierung als lokaler Controller aufheben",
+      "clearFlagDescription": "Die Ladestation startet wieder als gewöhnliche Ladestation, und spätere Meldungen markieren sie nie wieder. Die Änderung wird protokolliert.",
+      "flagCleared": "Markierung als lokaler Controller aufgehoben"
+    },
+    "functions": {
+      "title": "Funktionen",
+      "description": "Was der Controller für seine Mitglieder übernimmt. Das CSMS setzt sie mit SetVariables, wenn sie von den gemeldeten Funktionen abweichen.",
+      "edit": "Funktionen bearbeiten",
+      "editTitle": "Funktionen bearbeiten",
+      "editDescription": "Wählen Sie, was der Controller übernimmt. Proxy leitet nur Nachrichten weiter und lässt sich nicht mit anderen Funktionen kombinieren. Ein Controller, der offline ist, erhält die Änderung beim nächsten Start.",
+      "configured": "Vom CSMS gesetzt",
+      "reported": "Vom Controller gemeldet",
+      "differs": "Der Controller meldet andere Funktionen, als das CSMS gesetzt hat. Er erhält sie beim nächsten Start erneut, oder speichern Sie sie erneut.",
+      "invalid": "Wählen Sie mindestens eine Funktion. Proxy lässt sich nicht mit anderen Funktionen kombinieren.",
+      "accepted": "Der Controller hat die Funktionen übernommen",
+      "rejected": "Der Controller hat die Funktionen abgelehnt",
+      "unreachable": "Der Controller hat nicht geantwortet",
+      "offline": "Gespeichert. Der Controller erhält sie beim nächsten Start.",
+      "names": {
+        "AuthorizationCache": "Autorisierungs-Cache",
+        "LocalAuthorizationList": "Lokale Autorisierungsliste",
+        "LocalLoadBalancing": "Lokales Lastmanagement",
+        "Proxy": "Proxy"
+      }
+    },
+    "held": {
+      "title_one": "{{count}} Transaktionsnachricht im Controller zurückgehalten",
+      "title_other": "{{count}} Transaktionsnachrichten im Controller zurückgehalten",
+      "description": "Das CSMS hat diese Transaktionsnachrichten nach drei Versuchen abgelehnt. Der Controller behält sie und sendet sie erst wieder, wenn Sie es erneut versuchen. Prüfen Sie die Ladestationsprotokolle und versuchen Sie es dann erneut.",
+      "entry_one": "{{station}}: {{count}} Nachricht seit {{time}}",
+      "entry_other": "{{station}}: {{count}} Nachrichten seit {{time}}",
+      "notMember": "(kein Mitglied mehr)",
+      "retry": "Zurückgehaltene Nachrichten erneut senden",
+      "retryTitle": "Zurückgehaltene Nachrichten erneut senden",
+      "retryDescription": "Der Controller sendet die zurückgehaltenen Transaktionsnachrichten erneut an das CSMS.",
+      "accepted_one": "Der Controller sendet {{count}} Nachricht erneut",
+      "accepted_other": "Der Controller sendet {{count}} Nachrichten erneut",
+      "rejected": "Der Controller hat den erneuten Versuch abgelehnt",
+      "unreachable": "Der Controller hat nicht geantwortet"
+    },
+    "update": {
+      "title": "Controller-Software",
+      "description": "Die Software, die der lokale Controller ausführt. Ein Update installiert ein Controller-Image, das über seinen Digest benannt ist; der Controller wartet, bis kein Mitglied mehr lädt, sofern Sie nichts anderes wählen, und kehrt zum vorherigen Image zurück, wenn das neue seine Integritätsprüfung nicht innerhalb von 10 Minuten besteht.",
+      "action": "Controller aktualisieren",
+      "currentVersion": "Aktuelle Version",
+      "dialogTitle": "Controller aktualisieren",
+      "dialogDescription": "Der Controller installiert nur ein Image aus seinem konfigurierten Repository, das über seinen Digest benannt ist, und lehnt jeden anderen Ort ab. Der Fortschritt erscheint auf der Registerkarte Firmware-Updates der Stationsseite des Controllers.",
+      "imageReference": "Controller-Image",
+      "imageReferenceHelp": "Das Controller-Image mit seinem Digest, etwa ghcr.io/evtivity/evtivity-local-controller@sha256: gefolgt von 64 Hexadezimalzeichen.",
+      "installWhileCharging": "Auch während laufender Sitzungen installieren",
+      "installWhileChargingHelp": "Aktivieren Sie dies, um sofort zu installieren, auch während Mitgliedsstationen laden. Der Neustart des Controllers trennt ihre Verbindungen kurz; ihre Sitzungen laufen mit ihren eigenen Grenzwerten weiter. Lassen Sie es deaktiviert, um zu installieren, sobald kein Mitglied mehr lädt.",
+      "invalidImage": "Geben Sie das Image als <repository>@sha256: gefolgt von 64 kleingeschriebenen Hexadezimalzeichen ein.",
+      "accepted": "Der Controller hat das Update angenommen.",
+      "rejected": "Der Controller hat das Update abgelehnt.",
+      "unreachable": "Der Controller ist nicht verbunden."
     }
   }
 }

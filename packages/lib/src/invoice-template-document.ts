@@ -294,7 +294,7 @@ const descriptionSchema = z
       .array(z.enum(INVOICE_DESCRIPTION_PARTS))
       .min(1)
       .refine((parts) => new Set(parts).size === parts.length, {
-        message: 'Each part appears once',
+        error: 'Each part appears once',
       }),
     separator: z.string().max(INVOICE_DESCRIPTION_SEPARATOR_MAX_LENGTH),
   })
@@ -311,14 +311,14 @@ const versionOneShape = {
     .array(z.object({ type: z.enum(INVOICE_BLOCKS), visible: z.boolean() }).strict())
     .length(INVOICE_BLOCKS.length)
     .refine((blocks) => new Set(blocks.map((b) => b.type)).size === blocks.length, {
-      message: 'Each block appears once',
+      error: 'Each block appears once',
     }),
   columns: z
     .array(z.enum(SESSION_TABLE_COLUMNS))
     .min(MIN_VERSION_ONE_COLUMNS)
     .max(MAX_SESSION_TABLE_COLUMNS)
     .refine((columns) => new Set(columns).size === columns.length, {
-      message: 'Each column appears once',
+      error: 'Each column appears once',
     }),
   labels: z.record(z.enum(INVOICE_LANGUAGES), labelsSchema),
   texts: z.record(z.enum(INVOICE_LANGUAGES), textsSchema),
@@ -349,18 +349,18 @@ export const invoiceTemplateDocumentSchema = z
           .strict(),
       )
       .length(INVOICE_SELLER_FIELDS.length)
-      .refine(eachOnce, { message: 'Each seller field appears once' }),
+      .refine(eachOnce, { error: 'Each seller field appears once' }),
     recipientFields: z
       .array(z.object({ field: z.enum(INVOICE_RECIPIENT_FIELDS), visible: z.boolean() }).strict())
       .length(INVOICE_RECIPIENT_FIELDS.length)
-      .refine(eachOnce, { message: 'Each recipient field appears once' }),
+      .refine(eachOnce, { error: 'Each recipient field appears once' }),
     numbering: invoiceNumberingSchema,
     columns: z
       .array(z.union([standardColumnSchema, customColumnSchema]))
       .min(MIN_SESSION_TABLE_COLUMNS)
       .max(MAX_SESSION_TABLE_COLUMNS)
       .refine((columns) => new Set(columns.map((c) => c.key)).size === columns.length, {
-        message: 'Each column appears once',
+        error: 'Each column appears once',
       }),
     description: descriptionSchema,
     rulesProfile: z.enum(INVOICE_RULES_CHOICES),

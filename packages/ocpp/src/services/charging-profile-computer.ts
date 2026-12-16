@@ -14,6 +14,7 @@ import {
 } from '@evtivity/database';
 import {
   iso15118SendDecision,
+  loadManagedStation,
   type Iso15118ScheduleInput,
   type Iso15118SendDecision,
 } from '@evtivity/services/iso15118-send-decision';
@@ -214,6 +215,36 @@ export async function renegotiateChargingNeedsProfile(
   pubsub: PubSubClient,
   input: { stationUuid: string; stationOcppId: string; evseId: number },
 ): Promise<boolean> {
+  // The send decision of the first send applies again (security review
+  // OO-L2): a station that load management manages now, or whose panel a
+  // Local Controller took over mid-session, takes no CSMS TxProfile.
+  const stationRows = await sql`
+    SELECT st.circuit_id IS NOT NULL AS managed,
+      COALESCE(slm.is_enabled, false) AS enabled,
+      st.load_limit_method,
+      EXISTS (SELECT 1 FROM panels p WHERE p.local_controller_id = st.local_controller_id)
+        AS zone_member
+    FROM charging_stations st
+    LEFT JOIN site_load_management slm ON slm.site_id = st.site_id
+    WHERE st.id = ${input.stationUuid}
+    LIMIT 1
+  `;
+  const stationRow = stationRows[0];
+  if (
+    stationRow != null &&
+    loadManagedStation({
+      managed: stationRow.managed === true,
+      loadManagementEnabled: stationRow.enabled === true,
+      loadLimitMethod: (stationRow.load_limit_method as string | null) ?? null,
+      ...(stationRow.zone_member === true ? { zoneMember: true } : {}),
+    })
+  ) {
+    logger.info(
+      { stationId: input.stationOcppId, evseId: input.evseId },
+      'No renegotiated TxProfile for a load managed station or a Local Controller zone member',
+    );
+    return false;
+  }
   const rows = await sql`
     UPDATE ev_charging_needs
     SET csms_charging_profile = jsonb_set(

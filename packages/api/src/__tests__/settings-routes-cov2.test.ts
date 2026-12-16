@@ -18,6 +18,7 @@ const { state, rec, mocks } = vi.hoisted(() => ({
     isSupportEnabled: vi.fn(),
     isDriverRfidSelfServiceEnabled: vi.fn(),
     isStationUnitsFeatureEnabled: vi.fn(),
+    isLocalControllerEnabled: vi.fn(),
     clearStationUnitsFeatureCache: vi.fn(),
     writeStationUnitsSetting: vi.fn(),
     isRoamingEnabled: vi.fn(),
@@ -103,8 +104,12 @@ vi.mock('@evtivity/database', () => ({
   RFID_SELF_SERVICE_SETTING_KEY: 'portal.rfidSelfServiceEnabled',
   SESSIONS_AT_ONCE_SETTING_KEY: 'rfid.sessionsAtOncePerCard',
   clearSessionsAtOnceCache: mocks.clearSessionsAtOnceCache,
+  getListPageSizes: vi.fn(() => Promise.resolve({ desktop: 10, tablet: 10, mobile: 10 })),
+  clearListPageSizeCache: vi.fn(),
   STATION_UNITS_SETTING_KEY: 'stationUnits.enabled',
   isStationUnitsFeatureEnabled: mocks.isStationUnitsFeatureEnabled,
+  isLocalControllerEnabled: mocks.isLocalControllerEnabled,
+  clearLocalControllerSettingCache: vi.fn(),
   clearStationUnitsFeatureCache: mocks.clearStationUnitsFeatureCache,
   writeStationUnitsSetting: mocks.writeStationUnitsSetting,
   isRoamingEnabled: mocks.isRoamingEnabled,
@@ -323,6 +328,7 @@ describe('settings routes (cov2)', () => {
     mocks.assertWritable.mockResolvedValue(undefined);
     mocks.readSimSettings.mockResolvedValue(simSettings(false, false));
     mocks.isStationUnitsFeatureEnabled.mockResolvedValue(false);
+    mocks.isLocalControllerEnabled.mockResolvedValue(false);
   });
 
   it('GET /portal/features answers the public feature flags and reservation limits', async () => {
@@ -338,6 +344,7 @@ describe('settings routes (cov2)', () => {
     mocks.isChatbotAiEnabled.mockResolvedValue(true);
     mocks.isAiInsightsEnabled.mockResolvedValue(false);
     mocks.isStationUnitsFeatureEnabled.mockResolvedValue(true);
+    mocks.isLocalControllerEnabled.mockResolvedValue(true);
     mocks.getReservationSettings.mockResolvedValue({
       cancellationFeeCents: 250,
       cancellationWindowMinutes: 15,
@@ -353,6 +360,7 @@ describe('settings routes (cov2)', () => {
       pncEnabled: false,
       fleetEnabled: true,
       stationUnitsEnabled: true,
+      localControllerEnabled: true,
       fleetChargingEnabled: true,
       guestChargingEnabled: false,
       registrationEnabled: true,
@@ -368,6 +376,7 @@ describe('settings routes (cov2)', () => {
       currency: 'EUR',
       avatarUploadEnabled: false,
       fileStorageEnabled: false,
+      listPageSize: { desktop: 10, tablet: 10, mobile: 10 },
     });
   });
 

@@ -10,6 +10,11 @@ const { sendMock, setCalls, deleteCalls, state } = vi.hoisted(() => ({
   state: { failPushUpdate: 0, failStationUpdate: false },
 }));
 
+// No station here is a member of a Local Controller zone (controller-zone-member.test.ts covers it).
+vi.mock('../lib/controller-zone-member.js', () => ({
+  isControllerZoneMemberIdentity: vi.fn(() => Promise.resolve(false)),
+  controllerZoneMessage: () => 'controller zone',
+}));
 vi.mock('../lib/charging-profile-id.js', async () => {
   const actual = await vi.importActual<typeof import('../lib/charging-profile-id.js')>(
     '../lib/charging-profile-id.js',

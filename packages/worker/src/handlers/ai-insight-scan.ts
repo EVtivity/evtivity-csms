@@ -42,6 +42,7 @@
 import {
   client,
   getInsightAiSettings,
+  isLocalControllerEnabled,
   stationAvailabilitySql,
   siteInsightsInScope,
   stationIdsInInsightScope,
@@ -51,6 +52,7 @@ import {
 } from '@evtivity/database';
 import type { Logger, PubSubClient } from '@evtivity/lib';
 import type { AiSettings } from '@evtivity/lib/ai-config';
+import { LOCAL_CONTROLLER_OFFLINE_GROUP_WINDOW_MS } from '@evtivity/lib/local-controller';
 import {
   AUTHORIZATION_EXPIRE_OUTCOMES,
   INSIGHT_EXPIRE_KINDS,
@@ -85,6 +87,8 @@ const ID_WINDOW = 2000;
 const SESSION_BATCH = 500;
 /** An analyzing insight this much older than the debounce gets its job again. */
 const STUCK_MARGIN_MINUTES = 10;
+/** The grouped offline alert window, in seconds for SQL. */
+const LOCAL_CONTROLLER_GROUP_SECONDS = LOCAL_CONTROLLER_OFFLINE_GROUP_WINDOW_MS / 1000;
 /** Sessions with the same stop reason at a site group within this window. */
 const SESSION_GROUP_MINUTES = 60;
 /** Reservation no-shows at a site group within this window (decision E17). */
@@ -177,6 +181,9 @@ async function offlineCandidates(
 ): Promise<Candidate[]> {
   const window = await serialWindow('connection_logs', 'connection_logs');
   if (window == null) return [];
+  // A Local Controller's own connection raises the controller-level insight
+  // its members' offline insights are grouped under (groupLocalControllerMembers).
+  const controllersOn = on && (await isLocalControllerEnabled());
   const rows = on
     ? await client<{ id: number; station_id: string; site_id: string | null }[]>`
         SELECT l.id, l.station_id, cs.site_id
@@ -186,7 +193,8 @@ async function offlineCandidates(
           AND (l.metadata ->> 'reason') IS DISTINCT FROM ${SERVER_SHUTDOWN_DISCONNECT_REASON}
           AND ${client.unsafe(stationInsightsInScopeSql('cs'))}
           AND NOT ${client.unsafe(stationInsightsSuppressedSql('cs'))}
-          AND ${client.unsafe(operatorStationSql('cs'))}
+          AND (${client.unsafe(operatorStationSql('cs'))}
+            OR (${controllersOn} AND cs.kind = 'local_controller' AND cs.is_conformance = false))
         ORDER BY l.id
       `
     : [];
@@ -546,6 +554,48 @@ async function sessionGroupParent(insight: NewInsight): Promise<string | null> {
 }
 
 /**
+ * Offline insights of Local Controller members grouped under their
+ * controller's offline insight, like the grouped offline alerts: a member
+ * whose disconnect lies within LOCAL_CONTROLLER_OFFLINE_GROUP_WINDOW_MS of
+ * its controller's own disconnect, in either order, joins the controller's
+ * open insight (`superseded`, no model call of its own). A member still
+ * analyzing is caught whichever drop the scan saw first, so one controller
+ * outage gives one insight. Returns how many members were grouped.
+ */
+async function groupLocalControllerMembers(): Promise<number> {
+  if (!(await isLocalControllerEnabled())) return 0;
+  const pairs = await client<{ member_id: string; parent_id: string }[]>`
+    SELECT m.id AS member_id, p.id AS parent_id
+    FROM ai_insights m
+    JOIN charging_stations ms ON ms.id = m.station_id AND ms.local_controller_id IS NOT NULL
+    JOIN connection_logs ml
+      ON ml.id = split_part(m.trigger_key, ':', 3)::bigint AND ml.station_id = ms.id
+    JOIN ai_insights p
+      ON p.station_id = ms.local_controller_id AND p.kind = 'station_offline'
+        AND p.status IN ('analyzing', 'open', 'pending') AND p.parent_insight_id IS NULL
+        AND p.trigger_key ~ '^station_offline:[^:]+:[0-9]+$'
+    JOIN connection_logs pl
+      ON pl.id = split_part(p.trigger_key, ':', 3)::bigint AND pl.station_id = p.station_id
+    WHERE m.kind = 'station_offline' AND m.status = 'analyzing' AND m.parent_insight_id IS NULL
+      AND m.trigger_key ~ '^station_offline:[^:]+:[0-9]+$'
+      AND ml.created_at BETWEEN pl.created_at - make_interval(secs => ${LOCAL_CONTROLLER_GROUP_SECONDS})
+        AND pl.created_at + make_interval(secs => ${LOCAL_CONTROLLER_GROUP_SECONDS})
+    ORDER BY m.id
+  `;
+  const byParent = new Map<string, string[]>();
+  for (const pair of pairs) {
+    const members = byParent.get(pair.parent_id) ?? [];
+    members.push(pair.member_id);
+    byParent.set(pair.parent_id, members);
+  }
+  let grouped = 0;
+  for (const [parentId, members] of byParent) {
+    grouped += (await attachToIncident(members, parentId)).length;
+  }
+  return grouped;
+}
+
+/**
  * Site incidents for the sites that got new offline or faulted station
  * insights: an open incident takes the new members; otherwise one is made
  * when enough stations of the site are analyzing inside the debounce window.
@@ -895,6 +945,8 @@ export async function runAiInsightScan(
     await enqueueOrWarn(deps, { kind: 'generate', insightId: id }, debounceMs, log);
   for (const mark of marks) await mark();
 
+  // Members first: a member grouped under its controller is no site incident member.
+  if (enabled) await groupLocalControllerMembers();
   const incidents = enabled ? await groupIncidents([...incidentSites], settings, deps, log) : 0;
   const requeued = enabled ? await requeueStuck(settings, deps, log) : 0;
   const resolved = await resolveCleared(deps);
