@@ -441,14 +441,18 @@ describe('settings routes (cov2)', () => {
     expect(off['registrationEnabled']).toBe(false);
     expect(off).not.toHaveProperty('simEnabled');
     expect(off).not.toHaveProperty('simStationSignalEnabled');
+    expect(off).not.toHaveProperty('simProviderEnabled');
     mocks.readSimSettings.mockResolvedValue(simSettings(true, false));
     const provider = await keys();
     expect(provider['simEnabled']).toBe(true);
+    expect(provider['simProviderEnabled']).toBe(true);
     expect(provider).not.toHaveProperty('simStationSignalEnabled');
     mocks.readSimSettings.mockResolvedValue(simSettings(false, true));
     const signal = await keys();
     expect(signal['simEnabled']).toBe(true);
     expect(signal['simStationSignalEnabled']).toBe(true);
+    // Station signal reads alone are no SIM provider: no Dashboard SIM charts.
+    expect(signal).not.toHaveProperty('simProviderEnabled');
   });
 
   it('GET /settings leaves out server-managed settings', async () => {

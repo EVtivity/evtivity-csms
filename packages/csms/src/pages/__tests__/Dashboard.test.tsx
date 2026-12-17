@@ -65,10 +65,20 @@ vi.mock('@/lib/api', async (importOriginal) => {
     },
   };
 });
-const featureFlagsState = vi.hoisted(() => ({ isLoading: false, fleetEnabled: false }));
+const featureFlagsState = vi.hoisted(() => ({
+  isLoading: false,
+  fleetEnabled: false,
+  localControllerEnabled: false,
+  simProviderEnabled: false,
+}));
 vi.mock('@/hooks/use-feature-flags', () => ({
   useFeatureFlags: () => ({
-    flags: { aiInsightsEnabled: true, fleetEnabled: featureFlagsState.fleetEnabled },
+    flags: {
+      aiInsightsEnabled: true,
+      fleetEnabled: featureFlagsState.fleetEnabled,
+      localControllerEnabled: featureFlagsState.localControllerEnabled,
+      simProviderEnabled: featureFlagsState.simProviderEnabled,
+    },
     isLoading: featureFlagsState.isLoading,
     isLoaded: !featureFlagsState.isLoading,
   }),
@@ -84,6 +94,29 @@ vi.mock('@/components/charts/PlugAndChargeChart', () => ({
 }));
 vi.mock('@/components/charts/FreeVendChart', () => ({
   FreeVendChart: () => <div data-testid="chart-free-vend" />,
+}));
+// The Local Controller charts have their own tests (LocalControllerCharts.test.tsx).
+vi.mock('@/components/charts/LocalControllerStatusChart', () => ({
+  LocalControllerStatusChart: () => <div data-testid="chart-lc-status" />,
+}));
+vi.mock('@/components/charts/LocalControllerHeldMessagesChart', () => ({
+  LocalControllerHeldMessagesChart: () => <div data-testid="chart-lc-held" />,
+}));
+vi.mock('@/components/charts/LocalControllerBudgetChart', () => ({
+  LocalControllerBudgetChart: () => <div data-testid="chart-lc-budget" />,
+}));
+// The SIM charts have their own tests (SimCharts.test.tsx).
+vi.mock('@/components/charts/SimStatesChart', () => ({
+  SimStatesChart: () => <div data-testid="chart-sim-states" />,
+}));
+vi.mock('@/components/charts/SimDataLimitChart', () => ({
+  SimDataLimitChart: () => <div data-testid="chart-sim-limit" />,
+}));
+vi.mock('@/components/charts/SimDataUsageChart', () => ({
+  SimDataUsageChart: () => <div data-testid="chart-sim-usage" />,
+}));
+vi.mock('@/components/charts/SimAlertsChart', () => ({
+  SimAlertsChart: () => <div data-testid="chart-sim-alerts" />,
 }));
 vi.mock('@/hooks/use-update-check', () => ({ useUpdateCheck: () => undefined }));
 vi.mock('@/components/ai/insights/ActiveInsightsWidget', () => ({
@@ -216,6 +249,8 @@ afterEach(() => {
   cleanup();
   featureFlagsState.isLoading = false;
   featureFlagsState.fleetEnabled = false;
+  featureFlagsState.localControllerEnabled = false;
+  featureFlagsState.simProviderEnabled = false;
   useAuth.setState({ accessScope: 'sites', fleetIds: [] });
   answers.clear();
   requested.length = 0;
@@ -772,6 +807,20 @@ describe('Dashboard layout customizing', () => {
     expect(screen.getByRole('button', { name: 'dashboard.customize' })).toBeTruthy();
     fireEvent.click(screen.getByRole('radio', { name: 'dashboard.trend' }));
     expect(screen.queryByRole('button', { name: 'dashboard.customize' })).toBeNull();
+  });
+
+  it('puts Customize on the title row and the mode toggle in the actions row under it', async () => {
+    await renderDashboard('admin');
+    const iconActions = screen.getByTestId('list-page-icon-actions');
+    expect(within(iconActions).getByRole('button', { name: 'dashboard.customize' })).toBeTruthy();
+    expect(within(iconActions).queryByRole('radiogroup')).toBeNull();
+    const actions = screen.getByTestId('list-page-actions');
+    expect(within(actions).getByRole('radiogroup', { name: 'dashboard.title' })).toBeTruthy();
+    expect(within(actions).queryByRole('button', { name: 'dashboard.customize' })).toBeNull();
+    // DOM order: title, Customize, mode toggle.
+    expect(
+      iconActions.compareDocumentPosition(actions) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
   });
 });
 
@@ -2092,5 +2141,167 @@ describe('every Dashboard card of a row has one height (owner 2026-12-12)', () =
       expect(grid.className).not.toMatch(/(^|\s)(\w+:)?items-(start|center|end|baseline)\b/);
     }
     Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1024 });
+  });
+});
+
+describe('Dashboard Local Controller charts', () => {
+  const LC_IDS = [
+    'chart.localControllerStatus',
+    'chart.localControllerHeldMessages',
+    'chart.localControllerBudget',
+  ];
+  const LC_NAMES = [
+    'dashboard.localControllers.statusTitle',
+    'dashboard.localControllers.heldMessagesTitle',
+    'dashboard.localControllers.budgetTitle',
+  ];
+  const LC_TEST_IDS = ['chart-lc-status', 'chart-lc-held', 'chart-lc-budget'];
+  const LC_PATH = '/v1/local-controllers/dashboard';
+
+  /** The layout the API answers: the switch decides whether the items are in it. */
+  function layoutReply(switchOn: boolean, shown: boolean): void {
+    const layout = resolveDashboardLayout(null, { localControllersEnabled: switchOn });
+    answers.set(LAYOUT_PATH, () =>
+      Promise.resolve({
+        layout: {
+          ...layout,
+          charts: layout.charts.map((c) => (LC_IDS.includes(c.id) ? { ...c, hidden: !shown } : c)),
+        },
+        customized: shown,
+      }),
+    );
+  }
+
+  const offered = (): string[] => {
+    fireEvent.click(screen.getByRole('button', { name: 'dashboard.customize' }));
+    return screen
+      .getAllByRole('button', { name: 'dashboard.showWidget' })
+      .map((b) => b.textContent);
+  };
+
+  it('renders, offers and fetches nothing while Local Controllers are off, whatever the layout lists', async () => {
+    // A layout saved while the switch was on lists them shown.
+    layoutReply(true, true);
+    await renderDashboard('admin', ['dashboard:read', 'stations:read']);
+    for (const id of LC_TEST_IDS) expect(screen.queryByTestId(id)).toBeNull();
+    const offeredNames = offered();
+    for (const name of LC_NAMES) expect(offeredNames).not.toContain(name);
+    expect(requested.some((p) => p.startsWith(LC_PATH))).toBe(false);
+  });
+
+  it('hides them by default while on, offers them under Customize and fetches nothing yet', async () => {
+    featureFlagsState.localControllerEnabled = true;
+    layoutReply(true, false);
+    await renderDashboard('admin', ['dashboard:read', 'stations:read']);
+    for (const id of LC_TEST_IDS) expect(screen.queryByTestId(id)).toBeNull();
+    expect(offered()).toEqual(expect.arrayContaining(LC_NAMES));
+    expect(requested.some((p) => p.startsWith(LC_PATH))).toBe(false);
+  });
+
+  it('renders the shown charts and asks for the state now and the held messages period', async () => {
+    featureFlagsState.localControllerEnabled = true;
+    layoutReply(true, true);
+    await renderDashboard('admin', ['dashboard:read', 'stations:read']);
+    const charts = screen.getByTestId('dashboard-charts');
+    for (const id of LC_TEST_IDS) expect(within(charts).getByTestId(id)).toBeTruthy();
+    await waitFor(() => {
+      expect(requested).toEqual(expect.arrayContaining([LC_PATH, `${LC_PATH}?days=7`]));
+    });
+  });
+
+  it('shows and offers them only with stations:read', async () => {
+    featureFlagsState.localControllerEnabled = true;
+    layoutReply(true, true);
+    await renderDashboard('viewer', ['dashboard:read']);
+    for (const id of LC_TEST_IDS) expect(screen.queryByTestId(id)).toBeNull();
+    expect(requested.some((p) => p.startsWith(LC_PATH))).toBe(false);
+  });
+});
+
+describe('Dashboard SIM charts', () => {
+  const SIM_IDS = [
+    'chart.simStates',
+    'chart.simDataLimit',
+    'chart.simDataUsage',
+    'chart.simAlerts',
+  ];
+  const SIM_NAMES = [
+    'dashboard.sims.statesTitle',
+    'dashboard.sims.dataLimitTitle',
+    'dashboard.sims.dataUsageTitle',
+    'dashboard.sims.alertsTitle',
+  ];
+  const SIM_TEST_IDS = [
+    'chart-sim-states',
+    'chart-sim-limit',
+    'chart-sim-usage',
+    'chart-sim-alerts',
+  ];
+  const SIM_PATH = '/v1/sims/dashboard';
+
+  /** The layout the API answers: the provider switches decide whether the items are in it. */
+  function layoutReply(switchOn: boolean, shown: boolean): void {
+    const layout = resolveDashboardLayout(null, { simProvidersEnabled: switchOn });
+    answers.set(LAYOUT_PATH, () =>
+      Promise.resolve({
+        layout: {
+          ...layout,
+          charts: layout.charts.map((c) => (SIM_IDS.includes(c.id) ? { ...c, hidden: !shown } : c)),
+        },
+        customized: shown,
+      }),
+    );
+  }
+
+  const offered = (): string[] => {
+    fireEvent.click(screen.getByRole('button', { name: 'dashboard.customize' }));
+    return screen
+      .getAllByRole('button', { name: 'dashboard.showWidget' })
+      .map((b) => b.textContent);
+  };
+
+  it('renders, offers and fetches nothing while no SIM provider is on, whatever the layout lists', async () => {
+    layoutReply(true, true);
+    await renderDashboard('admin', ['dashboard:read', 'sims:read']);
+    for (const id of SIM_TEST_IDS) expect(screen.queryByTestId(id)).toBeNull();
+    const offeredNames = offered();
+    for (const name of SIM_NAMES) expect(offeredNames).not.toContain(name);
+    expect(requested.some((p) => p.startsWith(SIM_PATH))).toBe(false);
+  });
+
+  it('hides them by default while on, offers them under Customize and fetches nothing yet', async () => {
+    featureFlagsState.simProviderEnabled = true;
+    layoutReply(true, false);
+    await renderDashboard('admin', ['dashboard:read', 'sims:read']);
+    for (const id of SIM_TEST_IDS) expect(screen.queryByTestId(id)).toBeNull();
+    expect(offered()).toEqual(expect.arrayContaining(SIM_NAMES));
+    expect(requested.some((p) => p.startsWith(SIM_PATH))).toBe(false);
+  });
+
+  it('renders the shown charts and asks each request for only the parts its charts show', async () => {
+    featureFlagsState.simProviderEnabled = true;
+    layoutReply(true, true);
+    await renderDashboard('admin', ['dashboard:read', 'sims:read']);
+    const charts = screen.getByTestId('dashboard-charts');
+    for (const id of SIM_TEST_IDS) expect(within(charts).getByTestId(id)).toBeTruthy();
+    await waitFor(() => {
+      expect(requested).toEqual(
+        expect.arrayContaining([
+          `${SIM_PATH}?parts=states,limit`,
+          `${SIM_PATH}?parts=usage&days=7`,
+          `${SIM_PATH}?parts=alerts&days=7`,
+        ]),
+      );
+    });
+  });
+
+  it('shows and offers them only with sims:read', async () => {
+    featureFlagsState.simProviderEnabled = true;
+    layoutReply(true, true);
+    await renderDashboard('admin', ['dashboard:read', 'stations:read']);
+    for (const id of SIM_TEST_IDS) expect(screen.queryByTestId(id)).toBeNull();
+    const offeredNames = offered();
+    for (const name of SIM_NAMES) expect(offeredNames).not.toContain(name);
+    expect(requested.some((p) => p.startsWith(SIM_PATH))).toBe(false);
   });
 });

@@ -63,7 +63,7 @@ import { getAuditActor } from '../lib/audit-actor.js';
 import { getUserSiteIds } from '../lib/site-access.js';
 import { siteInScope } from '../lib/site-scope.js';
 import { paymentContext, terminalRegistry } from '../lib/payments.js';
-import { config } from '../lib/config.js';
+import { portalUrl } from '../lib/portal-url.js';
 import type { JwtPayload } from '../plugins/auth.js';
 
 export const PAYMENT_TERMINAL_NOT_FOUND = {
@@ -1136,7 +1136,7 @@ export function paymentTerminalRoutes(app: FastifyInstance): void {
         {
           payments: paymentContext(request.log, getAuditActor(request)),
           logger: request.log,
-          portalUrl: config.PORTAL_URL,
+          portalUrl,
         },
       );
       if (

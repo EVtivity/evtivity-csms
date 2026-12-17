@@ -38,6 +38,33 @@ describe('ListPageHeader', () => {
     expect(screen.getByRole('heading', { level: 1, name: 'Reports' })).toBeTruthy();
     expect(screen.queryByTestId('list-page-actions')).toBeNull();
     expect(screen.getByTestId('list-page-header').querySelector('p')).toBeNull();
+    expect(screen.queryByTestId('list-page-icon-actions')).toBeNull();
+  });
+
+  it('keeps icon actions on the title row on phones and wraps the actions under it', () => {
+    render(
+      <ListPageHeader
+        title="Dashboard"
+        iconActions={<button type="button">Customize</button>}
+        actions={<button type="button">Live</button>}
+      />,
+    );
+    const header = screen.getByTestId('list-page-header');
+    // One wrapping row on phones: the title grows, the icon actions keep their size beside it,
+    // and the full-width actions wrap to the next line. One row from sm.
+    expect(header.className).toContain('flex-wrap');
+    expect(header.className).toContain('sm:flex-nowrap');
+    expect(header.className).not.toContain('flex-col');
+    const title = screen.getByRole('heading', { level: 1, name: 'Dashboard' }).parentElement;
+    expect(title?.className).toContain('flex-1');
+    const iconActions = screen.getByTestId('list-page-icon-actions');
+    expect(iconActions.className).toContain('shrink-0');
+    expect(iconActions.className).toContain('sm:ml-auto');
+    expect(iconActions.textContent).toBe('Customize');
+    const actions = screen.getByTestId('list-page-actions');
+    expect(actions.className).toContain('w-full');
+    expect(actions.className).toContain('sm:w-auto');
+    expect([...header.children]).toEqual([title, iconActions, actions]);
   });
 });
 

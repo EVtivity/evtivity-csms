@@ -125,6 +125,7 @@ import {
 import { ERROR_CODES } from '../lib/error-codes.generated.js';
 import { requireAllSiteAccess } from '../lib/site-access.js';
 import { config as apiConfig } from '../lib/config.js';
+import { portalUrls } from '../lib/portal-url.js';
 import { authorize, requestHasPermission } from '../middleware/rbac.js';
 import { getAuditActor } from '../lib/audit-actor.js';
 import { notificationListSort } from '../lib/sorts/notification-list-sort.js';
@@ -500,7 +501,7 @@ async function securityTemplateProblems(
     subject: draft.subject,
     bodyHtml: draft.bodyHtml,
     shippedBody: await loadShippedTemplate(draft.eventType, draft.channel, draft.language, log),
-    trustedUrls: [apiConfig.CSMS_URL, apiConfig.PORTAL_URL],
+    trustedUrls: [apiConfig.CSMS_URL, ...(await portalUrls())],
   });
 }
 

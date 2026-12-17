@@ -36,6 +36,11 @@ const HELPER =
 const BY_ID_ONLY = new Set([
   // Local controllers and their members, by the controller id (kind checked).
   'api/src/services/local-controller.service.ts',
+  // The Dashboard controllers (kind checked) and their members by the controller id; the
+  // members' draw goes through controllerMembersLiveDrawKwSql, which applies the helper.
+  'api/src/routes/local-controller-dashboard.ts',
+  // The Dashboard SIM data limit list: the station of a SIM's open attachment, by its id.
+  'api/src/routes/sim-dashboard.ts',
   // Zone membership of one station, by its OCPP id (a conformance station is never a member).
   'api/src/lib/controller-zone-member.ts',
   // The station of one local list send, by its OCPP id.

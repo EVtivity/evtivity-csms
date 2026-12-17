@@ -4,9 +4,12 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
+import { AlertTriangle, Info } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Select } from '@/components/ui/select';
 import { Badge } from '@/components/ui/badge';
+import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { useToast } from '@/components/ui/toast';
@@ -15,6 +18,7 @@ import { useHasPermission } from '@/lib/auth';
 import { getErrorMessage } from '@/lib/error-message';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import { isOcpp21 } from '@evtivity/lib/ocpp-version';
+import { QR_CODE_QUALITIES, type QrCodeQuality } from '@evtivity/lib/web-payment-settings';
 import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
 import { DescriptionItem, DescriptionList } from '@/components/ui/description-list';
 import { FormField } from '@/components/ui/form-field';
@@ -49,6 +53,10 @@ export interface WebPaymentSupport {
   source: 'station' | 'device_model' | 'none';
   stationEnabled: boolean | null;
   checkedAt: string | null;
+  /** WebPaymentsCtrlr.URLParameters the station fills in; null when not reported. */
+  urlParameters: string[] | null;
+  /** Whether the station has WebPaymentsCtrlr.QRCodeQuality; null when not known. */
+  qrCodeQualityAvailable: boolean | null;
 }
 
 export interface WebPaymentConfig {
@@ -57,6 +65,26 @@ export interface WebPaymentConfig {
   totpLength: number | null;
   totpVersion: string | null;
   urlTemplate: string | null;
+  /** The URLTemplate Enable or Rotate would send now (the resolved portal URL). */
+  currentUrlTemplate: string;
+  /** The portal URL is localhost or a loopback address phones cannot open. */
+  portalUrlLoopback: boolean;
+  /** WebPaymentsCtrlr.QRCodeQuality the station accepted, null when none. */
+  qrCodeQuality: string | null;
+  /** The company defaults of Settings > Payment > Dynamic QR Codes; absent from an older API. */
+  defaults?: { validitySeconds: number; totpLength: number; qrCodeQuality: QrCodeQuality | null };
+  /** Only on an Enable or Rotate answer: what the station did with QRCodeQuality. */
+  qrCodeQualityStatus?: 'accepted' | 'not_sent' | 'not_supported' | 'rejected';
+}
+
+interface EnableBody {
+  validitySeconds: number;
+  totpLength: number;
+  qrCodeQuality: QrCodeQuality | null;
+}
+
+function isQrCodeQuality(value: string): value is QrCodeQuality {
+  return (QR_CODE_QUALITIES as readonly string[]).includes(value);
 }
 
 export interface StationWebPaymentsCardProps {
@@ -85,10 +113,13 @@ export function StationWebPaymentsCard({
   const queryClient = useQueryClient();
   const canWrite = useHasPermission('stations:write');
   const timezone = useUserTimezone();
-  const [validity, setValidity] = useState('60');
-  const [length, setLength] = useState('8');
+  // Unedited fields show the company defaults the configuration answer carries.
+  const [validityEdit, setValidity] = useState<string | null>(null);
+  const [lengthEdit, setLength] = useState<string | null>(null);
+  const [qualityEdit, setQuality] = useState<string | null>(null);
   const [hasSubmitted, setHasSubmitted] = useState(false);
   const [disableOpen, setDisableOpen] = useState(false);
+  const [qualityNotTaken, setQualityNotTaken] = useState(false);
 
   const queryKey = ['stations', stationId, 'web-payments'];
   const { data } = useQuery({
@@ -106,10 +137,13 @@ export function StationWebPaymentsCard({
   const onSuccess = (config: WebPaymentConfig): void => {
     queryClient.setQueryData(queryKey, config);
     setHasSubmitted(false);
+    setQualityNotTaken(
+      config.qrCodeQualityStatus === 'not_supported' || config.qrCodeQualityStatus === 'rejected',
+    );
   };
 
   const enableMutation = useMutation({
-    mutationFn: (body: { validitySeconds: number; totpLength: number }) =>
+    mutationFn: (body: EnableBody) =>
       api.put<WebPaymentConfig>(`/v1/stations/${stationId}/web-payments`, body),
     onSuccess,
     onError,
@@ -144,16 +178,26 @@ export function StationWebPaymentsCard({
     },
   });
 
+  const validity = validityEdit ?? String(data?.defaults?.validitySeconds ?? 60);
+  const length = lengthEdit ?? String(data?.defaults?.totpLength ?? 8);
+  const quality = qualityEdit ?? data?.defaults?.qrCodeQuality ?? '';
+  // A station that answered UnknownVariable for QRCodeQuality gets none.
+  const qualityUnavailable = support?.qrCodeQualityAvailable === false;
   const validitySeconds = parseIntInRange(validity, 6, 3600);
   const totpLength = parseIntInRange(length, 6, 32);
   const notSupported = support?.status === 'not_supported';
   const supportBadge = support != null ? SUPPORT_BADGE[support.status] : null;
+  const templateOutdated =
+    data?.enabled === true &&
+    data.urlTemplate != null &&
+    data.urlTemplate !== data.currentUrlTemplate;
 
   function handleEnable(e: React.SyntheticEvent): void {
     e.preventDefault();
     setHasSubmitted(true);
     if (validitySeconds == null || totpLength == null) return;
-    enableMutation.mutate({ validitySeconds, totpLength });
+    const qrCodeQuality = !qualityUnavailable && isQrCodeQuality(quality) ? quality : null;
+    enableMutation.mutate({ validitySeconds, totpLength, qrCodeQuality });
   }
 
   return (
@@ -175,6 +219,20 @@ export function StationWebPaymentsCard({
           <p className="text-sm text-muted-foreground">{t('stations.dynamicQrOcpp21Only')}</p>
         ) : (
           <>
+            {data?.portalUrlLoopback === true && (
+              <Alert variant="warning" data-testid="dynamic-qr-loopback">
+                <AlertTriangle className="h-4 w-4" />
+                <AlertDescription>{t('stations.dynamicQrPortalLoopback')}</AlertDescription>
+              </Alert>
+            )}
+            {templateOutdated && (
+              <Alert variant="info" data-testid="dynamic-qr-template-outdated">
+                <Info className="h-4 w-4" />
+                <AlertDescription>
+                  {t('stations.dynamicQrTemplateOutdated', { url: data.currentUrlTemplate })}
+                </AlertDescription>
+              </Alert>
+            )}
             <div className="flex flex-wrap items-start justify-between gap-2 rounded-md border p-3">
               <div className="space-y-1 text-sm">
                 <div className="flex flex-wrap items-center gap-2">
@@ -185,6 +243,24 @@ export function StationWebPaymentsCard({
                 </div>
                 {support != null && (
                   <p className="text-muted-foreground">{t(SUPPORT_REASON[support.reason])}</p>
+                )}
+                {support != null && support.status !== 'not_supported' && (
+                  <DescriptionList layout="inline" className="pt-1">
+                    <DescriptionItem label={t('stations.dynamicQrUrlParameters')}>
+                      {support.urlParameters == null
+                        ? t('stations.dynamicQrNotReported')
+                        : support.urlParameters.length === 0
+                          ? t('stations.dynamicQrUrlParametersNone')
+                          : support.urlParameters.join(', ')}
+                    </DescriptionItem>
+                    <DescriptionItem label={t('stations.dynamicQrQualitySupport')}>
+                      {support.qrCodeQualityAvailable == null
+                        ? t('stations.dynamicQrNotReported')
+                        : support.qrCodeQualityAvailable
+                          ? t('stations.dynamicQrQualityAvailable')
+                          : t('stations.dynamicQrQualityNotAvailable')}
+                    </DescriptionItem>
+                  </DescriptionList>
                 )}
                 {support?.checkedAt != null && (
                   <p className="text-xs text-muted-foreground">
@@ -222,6 +298,9 @@ export function StationWebPaymentsCard({
                 <DescriptionItem label={t('stations.dynamicQrLength')}>
                   {data.totpLength}
                 </DescriptionItem>
+                <DescriptionItem label={t('stations.dynamicQrQuality')}>
+                  {data.qrCodeQuality ?? t('stations.dynamicQrQualityUnknown')}
+                </DescriptionItem>
                 <DescriptionItem
                   label={t('stations.dynamicQrUrlTemplate')}
                   span={2}
@@ -231,9 +310,18 @@ export function StationWebPaymentsCard({
                 </DescriptionItem>
               </DescriptionList>
             )}
+            {qualityNotTaken && data?.enabled === true && (
+              <Alert variant="info" data-testid="dynamic-qr-quality-not-taken">
+                <Info className="h-4 w-4" />
+                <AlertDescription>{t('stations.dynamicQrQualityNotTaken')}</AlertDescription>
+              </Alert>
+            )}
             {canWrite && (
               <form onSubmit={handleEnable} noValidate className="space-y-4">
-                <div className="grid grid-cols-1 gap-4 md:grid-cols-2 items-start">
+                <p className="text-sm text-muted-foreground">
+                  {t('stations.dynamicQrDefaultsNote')}
+                </p>
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-3 items-start">
                   <FormField
                     id="dynamic-qr-validity"
                     label={t('stations.dynamicQrValidity')}
@@ -269,6 +357,31 @@ export function StationWebPaymentsCard({
                         setLength(e.target.value);
                       }}
                     />
+                  </FormField>
+                  <FormField
+                    id="dynamic-qr-quality"
+                    label={t('stations.dynamicQrQuality')}
+                    help={
+                      qualityUnavailable
+                        ? t('stations.dynamicQrQualityUnavailable')
+                        : t('stations.dynamicQrQualityHelp')
+                    }
+                  >
+                    <Select
+                      id="dynamic-qr-quality"
+                      value={qualityUnavailable ? '' : quality}
+                      disabled={qualityUnavailable}
+                      onChange={(e) => {
+                        setQuality(e.target.value);
+                      }}
+                    >
+                      <option value="">{t('settings.webPayments.qualityStationDefault')}</option>
+                      {QR_CODE_QUALITIES.map((q) => (
+                        <option key={q} value={q}>
+                          {t(`settings.webPayments.quality${q}`)}
+                        </option>
+                      ))}
+                    </Select>
                   </FormField>
                 </div>
                 <div className="flex flex-wrap justify-end gap-2">

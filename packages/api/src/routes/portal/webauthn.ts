@@ -20,6 +20,7 @@ import { ALL_TEMPLATES_DIRS } from '@evtivity/services/template-dirs';
 import type { DriverJwtPayload } from '../../plugins/auth.js';
 import type { AuthFailureReason } from '../../plugins/metrics.js';
 import { config as apiConfig } from '../../lib/config.js';
+import { portalUrl } from '../../lib/portal-url.js';
 import { zodSchema } from '../../lib/zod-schema.js';
 import { arrayResponse, errorWith, itemResponse } from '../../lib/response-schemas.js';
 import { ERROR_CODES } from '../../lib/error-codes.generated.js';
@@ -956,11 +957,7 @@ export function portalWebauthnRoutes(app: FastifyInstance): void {
           method: 'webauthn',
           reason: mobileMfaUnsupportedAuditReason(enrollment.mobileMfaUnsupported),
         });
-        await sendMobileMfaUnsupported(
-          reply,
-          enrollment.mobileMfaUnsupported,
-          apiConfig.PORTAL_URL,
-        );
+        await sendMobileMfaUnsupported(reply, enrollment.mobileMfaUnsupported, await portalUrl());
         return;
       }
       if (enrollment != null) return enrollment;

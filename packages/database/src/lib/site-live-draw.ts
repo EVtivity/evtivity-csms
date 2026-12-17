@@ -21,6 +21,20 @@ export const SITE_LIVE_DRAW_WINDOW_SECONDS = 60;
  * unit (W or none) is divided by 1000.
  */
 export function siteLiveDrawKwSql(siteIdSql: string): string {
+  return liveDrawKwSql(`cs.site_id = ${siteIdSql}`);
+}
+
+/**
+ * SQL text: the live power draw in kW of the members of the Local Controller
+ * whose station row id `controllerIdSql` names (a column reference), never
+ * null. The same reading rule as {@link siteLiveDrawKwSql}, over the stations
+ * whose `local_controller_id` is that controller.
+ */
+export function controllerMembersLiveDrawKwSql(controllerIdSql: string): string {
+  return liveDrawKwSql(`cs.local_controller_id = ${controllerIdSql}`);
+}
+
+function liveDrawKwSql(stationCondition: string): string {
   return `coalesce((
     SELECT sum(latest.kw)
     FROM (
@@ -30,7 +44,7 @@ export function siteLiveDrawKwSql(siteIdSql: string): string {
         CASE WHEN mv.unit = 'kW' THEN mv.value::numeric ELSE mv.value::numeric / 1000 END AS kw
       FROM meter_values mv
       INNER JOIN charging_stations cs ON cs.id = mv.station_id
-      WHERE cs.site_id = ${siteIdSql}
+      WHERE ${stationCondition}
         AND ${operatorStationSql('cs')}
         AND mv.measurand = 'Power.Active.Import'
         AND mv.phase IS NULL

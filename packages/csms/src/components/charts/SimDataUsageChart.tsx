@@ -1,0 +1,93 @@
+// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// SPDX-License-Identifier: BUSL-1.1
+
+import { useMemo } from 'react';
+import ReactApexChart from 'react-apexcharts';
+import type { ApexOptions } from 'apexcharts';
+import { useTranslation } from 'react-i18next';
+import { useAuth } from '@/lib/auth';
+import {
+  CHART_COLORS,
+  categoryChartResponsive,
+  formatChartDateLabel,
+  getGridColor,
+} from '@/lib/chart-theme';
+import { formatDataBytes } from '@/components/sim/sim-connectivity';
+import { CHART_HEIGHT, ChartBody, type QueryState } from './ChartBody';
+import { ChartCard } from './ChartCard';
+import type { SimDashboardData } from './sim-dashboard-data';
+
+/**
+ * The cellular data of the stored SIM sessions per day of the chosen period,
+ * by the day each session ended.
+ */
+export function SimDataUsageChart({
+  data,
+  actions,
+  info,
+  state,
+}: {
+  data: SimDashboardData | undefined;
+  actions?: React.ReactNode;
+  info?: string | undefined;
+  state?: QueryState | undefined;
+}): React.JSX.Element {
+  const { t, i18n } = useTranslation();
+  const isDark = useAuth((s) => s.theme) === 'dark';
+  const usage = data?.usage;
+  const days = useMemo(() => usage?.days ?? [], [usage]);
+
+  const options = useMemo<ApexOptions>(
+    () => ({
+      chart: {
+        type: 'bar',
+        toolbar: { show: false },
+        fontFamily: 'inherit',
+        background: 'transparent',
+      },
+      theme: { mode: isDark ? 'dark' : 'light' },
+      grid: { borderColor: getGridColor(isDark) },
+      plotOptions: { bar: { borderRadius: 4, columnWidth: '60%' } },
+      dataLabels: { enabled: false },
+      xaxis: {
+        categories: days.map((d) => d.date),
+        labels: { formatter: formatChartDateLabel },
+      },
+      yaxis: { labels: { formatter: (val: number) => formatDataBytes(Math.round(val)) } },
+      tooltip: { y: { formatter: (val: number) => formatDataBytes(Math.round(val)) } },
+      colors: [CHART_COLORS.primary],
+      responsive: categoryChartResponsive(days.length),
+    }),
+    [isDark, days, i18n.language],
+  );
+
+  const series = useMemo(
+    () => [{ name: t('dashboard.sims.dataUsed'), data: days.map((d) => d.bytes) }],
+    [t, days],
+  );
+
+  return (
+    <ChartCard
+      title={t('dashboard.sims.dataUsageTitle')}
+      info={info}
+      actions={actions}
+      description={
+        usage == null
+          ? undefined
+          : t('dashboard.sims.usageSummary', {
+              amount: formatDataBytes(usage.totalBytes),
+              count: usage.sessions,
+            })
+      }
+      testId="sim-data-usage-chart"
+    >
+      <ChartBody
+        state={state}
+        isEmpty={(usage?.sessions ?? 0) === 0}
+        emptyText={t('dashboard.sims.noSessions')}
+      >
+        <ReactApexChart options={options} series={series} type="bar" height={CHART_HEIGHT} />
+      </ChartBody>
+    </ChartCard>
+  );
+}

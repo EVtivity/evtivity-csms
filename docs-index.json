@@ -407,7 +407,7 @@
   {
     "path": "/docs/getting-started/quick-start",
     "title": "Quick Start",
-    "description": "Run EVtivity CSMS locally with Docker in under 5 minutes."
+    "description": "Run the latest stable EVtivity CSMS release on one machine with Docker Compose."
   },
   {
     "path": "/docs/guides/audit-logs",

@@ -42,7 +42,17 @@ function makeChain(): Record<string, unknown> {
 }
 
 const writeAudit = vi.fn();
+const webSettings = vi.hoisted(() => ({
+  value: {
+    holdEnabled: false,
+    holdSeconds: 600,
+    qrValiditySeconds: 60,
+    qrLength: 8,
+    qrCodeQuality: null as string | null,
+  },
+}));
 vi.mock('@evtivity/database', () => ({
+  getWebPaymentSettings: () => Promise.resolve({ ...webSettings.value }),
   db: {
     select: vi.fn(() => makeChain()),
     insert: vi.fn(() => makeChain()),
@@ -62,6 +72,11 @@ vi.mock('@evtivity/database', () => ({
 vi.mock('drizzle-orm', () => ({ eq: vi.fn(), and: vi.fn(), gte: vi.fn(), isNull: vi.fn() }));
 vi.mock('../lib/public-station.js', () => ({ qrCheckableStation: () => 'QR_CHECKABLE_STATION' }));
 
+const resetHolds = vi.fn(() => Promise.resolve());
+vi.mock('../services/web-payment-hold.service.js', () => ({
+  resetWebPaymentHoldCodes: (...args: unknown[]) => resetHolds(...(args as [])),
+}));
+
 const sendOcppCommandAndWait = vi.fn();
 vi.mock('@evtivity/services/ocpp-command', () => ({
   sendOcppCommandAndWait: (...args: unknown[]) => sendOcppCommandAndWait(...args),
@@ -72,7 +87,9 @@ import {
   disableWebPayments,
   validateQrCodeUrl,
   qrUrlTemplate,
+  getWebPaymentConfig,
   checkWebPaymentSupport,
+  checkQrCodeUrl,
 } from '../services/web-payment.service.js';
 
 const ctx = {
@@ -109,10 +126,19 @@ const ALL_VARIABLES = [
   'Enabled',
 ];
 
+const DEFAULTS_VIEW = { validitySeconds: 60, totpLength: 8, qrCodeQuality: null };
+
 beforeEach(() => {
   vi.clearAllMocks();
   dbResults = [];
   dbCallIndex = 0;
+  webSettings.value = {
+    holdEnabled: false,
+    holdSeconds: 600,
+    qrValiditySeconds: 60,
+    qrLength: 8,
+    qrCodeQuality: null,
+  };
 });
 
 describe('enableWebPayments', () => {
@@ -121,6 +147,7 @@ describe('enableWebPayments', () => {
     dbResults = [
       [STATION], // loadStation
       [], // stored support (none reported)
+      [], // no earlier configuration
       [], // upsert
       [STATION], // getWebPaymentConfig: loadStation
       [
@@ -128,7 +155,8 @@ describe('enableWebPayments', () => {
           validitySeconds: 30,
           totpLength: 8,
           totpVersion: 'v1',
-          urlTemplate: qrUrlTemplate(),
+          urlTemplate: await qrUrlTemplate(),
+          qrCodeQuality: null,
         },
       ],
     ];
@@ -141,6 +169,12 @@ describe('enableWebPayments', () => {
       totpLength: 8,
       totpVersion: 'v1',
       urlTemplate: 'https://portal.example.com/qr/{chargingstationid}/{evse}/{totp}/{version}',
+      currentUrlTemplate:
+        'https://portal.example.com/qr/{chargingstationid}/{evse}/{totp}/{version}',
+      portalUrlLoopback: false,
+      qrCodeQuality: null,
+      defaults: DEFAULTS_VIEW,
+      qrCodeQualityStatus: 'not_sent',
     });
     const payload = sendOcppCommandAndWait.mock.calls[0]?.[2] as {
       setVariableData: { variable: { name: string }; attributeValue: string }[];
@@ -160,6 +194,232 @@ describe('enableWebPayments', () => {
     expect(stored['sharedSecretEnc']).not.toBe(values['SharedSecret']);
     expect(stored).toMatchObject({ stationId: 'sta_1', validitySeconds: 30, totpLength: 8 });
     expect(writeAudit).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports the template the station would get now and a loopback portal address', async () => {
+    const { portalUrl } = await import('../lib/portal-url.js');
+    vi.mocked(portalUrl).mockResolvedValueOnce('http://localhost:7101');
+    dbResults = [
+      [STATION],
+      [
+        {
+          validitySeconds: 30,
+          totpLength: 8,
+          totpVersion: 'v1',
+          urlTemplate: 'https://old.example.com/qr/{chargingstationid}/{evse}/{totp}/{version}',
+        },
+      ],
+    ];
+    const view = await getWebPaymentConfig('sta_1');
+    expect(view.urlTemplate).toBe(
+      'https://old.example.com/qr/{chargingstationid}/{evse}/{totp}/{version}',
+    );
+    expect(view.currentUrlTemplate).toBe(
+      'http://localhost:7101/qr/{chargingstationid}/{evse}/{totp}/{version}',
+    );
+    expect(view.portalUrlLoopback).toBe(true);
+  });
+
+  it('takes the company defaults when the body names no values', async () => {
+    webSettings.value = { ...webSettings.value, qrValiditySeconds: 45, qrLength: 10 };
+    sendOcppCommandAndWait.mockResolvedValue(accepted(ALL_VARIABLES));
+    dbResults = [[STATION], [], [], [], [STATION], []];
+    await enableWebPayments('sta_1', {}, ctx);
+    const payload = sendOcppCommandAndWait.mock.calls[0]?.[2] as {
+      setVariableData: { variable: { name: string }; attributeValue: string }[];
+    };
+    const names = payload.setVariableData.map((d) => d.variable.name);
+    expect(names).not.toContain('QRCodeQuality');
+    const values = Object.fromEntries(
+      payload.setVariableData.map((d) => [d.variable.name, d.attributeValue]),
+    );
+    expect(values).toMatchObject({ ValidityTime: '45', Length: '10' });
+    expect(insertValues.mock.calls[0]?.[0]).toMatchObject({
+      validitySeconds: 45,
+      totpLength: 10,
+      qrCodeQuality: null,
+    });
+  });
+
+  it('sends the QR code quality and stores it when the station accepts it', async () => {
+    webSettings.value = { ...webSettings.value, qrCodeQuality: 'High' };
+    sendOcppCommandAndWait.mockResolvedValue(accepted([...ALL_VARIABLES, 'QRCodeQuality']));
+    dbResults = [[STATION], [], [], [], [STATION], []];
+    const view = await enableWebPayments('sta_1', {}, ctx);
+    const payload = sendOcppCommandAndWait.mock.calls[0]?.[2] as {
+      setVariableData: { variable: { name: string }; attributeValue: string }[];
+    };
+    expect(payload.setVariableData).toContainEqual(
+      expect.objectContaining({ variable: { name: 'QRCodeQuality' }, attributeValue: 'High' }),
+    );
+    expect(insertValues.mock.calls[0]?.[0]).toMatchObject({ qrCodeQuality: 'High' });
+    expect(view.qrCodeQualityStatus).toBe('accepted');
+  });
+
+  it.each([
+    ['UnknownVariable', 'not_supported'],
+    ['NotSupportedAttributeType', 'not_supported'],
+    ['Rejected', 'rejected'],
+  ])(
+    'enables without the QR code quality when the station answers %s for it',
+    async (status, expected) => {
+      const response = accepted([...ALL_VARIABLES, 'QRCodeQuality']);
+      (response.response.setVariableResult[6] as { attributeStatus: string }).attributeStatus =
+        status;
+      sendOcppCommandAndWait.mockResolvedValue(response);
+      dbResults = [[STATION], [], [], [], [STATION], []];
+      const view = await enableWebPayments('sta_1', { qrCodeQuality: 'Low' }, ctx);
+      expect(view.qrCodeQualityStatus).toBe(expected);
+      expect(insertValues).toHaveBeenCalledTimes(1);
+      expect(insertValues.mock.calls[0]?.[0]).toMatchObject({ qrCodeQuality: null });
+      expect(ctx.log.warn).toHaveBeenCalled();
+    },
+  );
+
+  it('still refuses when a required variable is unknown next to an accepted QR code quality', async () => {
+    const response = accepted([...ALL_VARIABLES, 'QRCodeQuality']);
+    (response.response.setVariableResult[3] as { attributeStatus: string }).attributeStatus =
+      'UnknownVariable';
+    sendOcppCommandAndWait.mockResolvedValue(response);
+    dbResults = [[STATION], []];
+    await expect(enableWebPayments('sta_1', { qrCodeQuality: 'Low' }, ctx)).rejects.toMatchObject({
+      code: 'WEB_PAYMENTS_NOT_SUPPORTED',
+    });
+    expect(insertValues).not.toHaveBeenCalled();
+  });
+
+  it('sends no QR code quality when the body sets it to null over a company default', async () => {
+    webSettings.value = { ...webSettings.value, qrCodeQuality: 'High' };
+    sendOcppCommandAndWait.mockResolvedValue(accepted(ALL_VARIABLES));
+    dbResults = [[STATION], [], [], [], [STATION], []];
+    const view = await enableWebPayments('sta_1', { qrCodeQuality: null }, ctx);
+    const payload = sendOcppCommandAndWait.mock.calls[0]?.[2] as {
+      setVariableData: { variable: { name: string } }[];
+    };
+    expect(payload.setVariableData.map((d) => d.variable.name)).not.toContain('QRCodeQuality');
+    expect(view.qrCodeQualityStatus).toBe('not_sent');
+  });
+
+  it('restarts the hold code order of the station on every enable and rotate', async () => {
+    sendOcppCommandAndWait.mockResolvedValue(accepted(ALL_VARIABLES));
+    dbResults = [[STATION], [], [], [], [STATION], []];
+    await enableWebPayments('sta_1', {}, ctx);
+    expect(resetHolds).toHaveBeenCalledWith('sta_1');
+  });
+
+  it('keeps the QR code quality the station held when none is sent or it is refused', async () => {
+    const previous = {
+      stationId: 'sta_1',
+      sharedSecretEnc: encryptString('old-shared-secret', KEY),
+      validitySeconds: 60,
+      totpLength: 8,
+      totpVersion: 'v1',
+      urlTemplate: 'https://portal.example.com/qr/{chargingstationid}/{evse}/{totp}/{version}',
+      qrCodeQuality: 'High',
+    };
+    sendOcppCommandAndWait.mockResolvedValue(accepted(ALL_VARIABLES));
+    dbResults = [[STATION], [], [previous], [], [STATION], []];
+    await enableWebPayments('sta_1', { qrCodeQuality: null }, ctx);
+    expect(insertValues.mock.calls[0]?.[0]).toMatchObject({ qrCodeQuality: 'High' });
+
+    const refused = accepted([...ALL_VARIABLES, 'QRCodeQuality']);
+    (refused.response.setVariableResult[6] as { attributeStatus: string }).attributeStatus =
+      'Rejected';
+    sendOcppCommandAndWait.mockResolvedValue(refused);
+    dbResults = [[STATION], [], [previous], [], [STATION], []];
+    dbCallIndex = 0;
+    await enableWebPayments('sta_1', { qrCodeQuality: 'Low' }, ctx);
+    expect(insertValues.mock.calls[1]?.[0]).toMatchObject({ qrCodeQuality: 'High' });
+  });
+
+  describe('a change the station takes only in part', () => {
+    const previous = {
+      stationId: 'sta_1',
+      sharedSecretEnc: encryptString('old-shared-secret', KEY),
+      validitySeconds: 60,
+      totpLength: 8,
+      totpVersion: 'v1',
+      urlTemplate: 'https://portal.example.com/qr/{chargingstationid}/{evse}/{totp}/{version}',
+      qrCodeQuality: null,
+    };
+    const secretRefused = () => {
+      const response = accepted(ALL_VARIABLES);
+      (response.response.setVariableResult[4] as { attributeStatus: string }).attributeStatus =
+        'Rejected';
+      return response;
+    };
+    const sentValues = (call: number) =>
+      Object.fromEntries(
+        (
+          sendOcppCommandAndWait.mock.calls[call]?.[2] as {
+            setVariableData: { variable: { name: string }; attributeValue: string }[];
+          }
+        ).setVariableData.map((d) => [d.variable.name, d.attributeValue]),
+      );
+
+    it('sends the stored configuration back, its secret included, and keeps the row', async () => {
+      sendOcppCommandAndWait
+        .mockResolvedValueOnce(secretRefused())
+        .mockResolvedValueOnce(accepted(ALL_VARIABLES));
+      dbResults = [[STATION], [], [previous]];
+      await expect(
+        enableWebPayments('sta_1', { validitySeconds: 30, totpLength: 10 }, ctx),
+      ).rejects.toMatchObject({
+        code: 'STATION_SECURITY_CHANGE_REJECTED',
+        message: expect.stringContaining('sent back'),
+      });
+      expect(sentValues(1)).toEqual({
+        URLTemplate: previous.urlTemplate,
+        TOTPVersion: 'v1',
+        ValidityTime: '60',
+        Length: '8',
+        SharedSecret: 'old-shared-secret',
+        Enabled: 'true',
+      });
+      expect(insertValues).not.toHaveBeenCalled();
+      expect(sendOcppCommandAndWait).toHaveBeenCalledTimes(2);
+    });
+
+    it('turns dynamic QR codes off when the station does not take the stored configuration back', async () => {
+      sendOcppCommandAndWait
+        .mockResolvedValueOnce(secretRefused())
+        .mockResolvedValueOnce(secretRefused())
+        .mockResolvedValueOnce(accepted(['Enabled']));
+      dbResults = [[STATION], [], [previous], [], [{ stationId: 'sta_1' }]];
+      await expect(enableWebPayments('sta_1', {}, ctx)).rejects.toMatchObject({
+        code: 'STATION_SECURITY_CHANGE_REJECTED',
+        message: expect.stringContaining('turned off'),
+      });
+      expect(sentValues(2)).toEqual({ Enabled: 'false' });
+      const { db } = await import('@evtivity/database');
+      expect(db.delete).toHaveBeenCalled();
+      expect(insertValues).not.toHaveBeenCalled();
+    });
+
+    it('turns the station off when it had no earlier configuration', async () => {
+      sendOcppCommandAndWait
+        .mockResolvedValueOnce(secretRefused())
+        .mockResolvedValueOnce(accepted(['Enabled']));
+      dbResults = [[STATION], [], [], []];
+      await expect(enableWebPayments('sta_1', {}, ctx)).rejects.toMatchObject({
+        code: 'STATION_SECURITY_CHANGE_REJECTED',
+      });
+      expect(sentValues(1)).toEqual({ Enabled: 'false' });
+      expect(insertValues).not.toHaveBeenCalled();
+    });
+
+    it('changes nothing more when the station took none of the variables', async () => {
+      const response = accepted(ALL_VARIABLES);
+      for (const r of response.response.setVariableResult) {
+        (r as { attributeStatus: string }).attributeStatus = 'Rejected';
+      }
+      sendOcppCommandAndWait.mockResolvedValue(response);
+      dbResults = [[STATION], [], [previous]];
+      await expect(enableWebPayments('sta_1', {}, ctx)).rejects.toMatchObject({
+        code: 'STATION_SECURITY_CHANGE_REJECTED',
+      });
+      expect(sendOcppCommandAndWait).toHaveBeenCalledTimes(1);
+    });
   });
 
   it('stores nothing when the station refuses a variable', async () => {
@@ -293,6 +553,29 @@ describe('validateQrCodeUrl', () => {
     });
   });
 
+  it('gives the hold the start of the scanned code interval, the same for a repeated scan', async () => {
+    const totp = totpV1(params, NOW);
+    const intervalStart = Math.floor(NOW / 1000 / 30) * 30 * 1000;
+    dbResults = [[{ ...config, ocppProtocol: 'ocpp2.1' }], [{ id: 'evs_1' }]];
+    const first = await checkQrCodeUrl(url(`/qr/CS-1/2/${totp}/v1`), NOW);
+    expect(first.scan).toEqual({
+      stationDbId: 'sta_1',
+      stationOcppId: 'CS-1',
+      ocppProtocol: 'ocpp2.1',
+      evseId: 2,
+      codeStartedAt: new Date(intervalStart),
+    });
+    // The same code scanned again in the next interval keeps its own start.
+    dbResults = [[{ ...config, ocppProtocol: 'ocpp2.1' }], [{ id: 'evs_1' }]];
+    dbCallIndex = 0;
+    const again = await checkQrCodeUrl(url(`/qr/CS-1/2/${totp}/v1`), NOW + 30_000);
+    expect(again.scan?.codeStartedAt).toEqual(new Date(intervalStart));
+    // An invalid URL gives no scan.
+    dbResults = [[{ ...config, ocppProtocol: 'ocpp2.1' }]];
+    dbCallIndex = 0;
+    expect((await checkQrCodeUrl(url('/qr/CS-1/2/AAAAAAAA/v1'), NOW)).scan).toBeNull();
+  });
+
   it('accepts the previous interval and refuses an older one', async () => {
     dbResults = [[config], [{ id: 'evs_1' }]];
     expect(
@@ -393,6 +676,8 @@ describe('checkWebPaymentSupport', () => {
       source: 'station',
       stationEnabled: false,
       checkedAt: '2026-10-09T12:00:00.000Z',
+      urlParameters: null,
+      qrCodeQualityAvailable: null,
     });
     const [stationId, action, payload] = sendOcppCommandAndWait.mock.calls[0] as [
       string,
@@ -405,7 +690,41 @@ describe('checkWebPaymentSupport', () => {
       'TOTPVersion',
       'Enabled',
       'Available',
+      'URLParameters',
+      'QRCodeQuality',
     ]);
+  });
+
+  it('reports the URL parameters and whether QR code quality is available', async () => {
+    dbResults = [[STATION]];
+    sendOcppCommandAndWait.mockResolvedValue(
+      getResult({
+        TOTPVersion: ['Accepted', 'v1'],
+        Enabled: ['Accepted', 'true'],
+        URLParameters: ['Accepted', 'maxcost, MaxTime,bogus'],
+        QRCodeQuality: ['Accepted', 'Medium'],
+      }),
+    );
+    expect(await checkWebPaymentSupport('sta_1', live, NOW)).toMatchObject({
+      status: 'supported',
+      urlParameters: ['maxtime', 'maxcost'],
+      qrCodeQualityAvailable: true,
+    });
+
+    dbResults = [[STATION]];
+    dbCallIndex = 0;
+    sendOcppCommandAndWait.mockResolvedValue(
+      getResult({
+        TOTPVersion: ['Accepted', 'v1'],
+        URLParameters: ['UnknownVariable'],
+        QRCodeQuality: ['UnknownVariable'],
+      }),
+    );
+    expect(await checkWebPaymentSupport('sta_1', live, NOW)).toMatchObject({
+      status: 'supported',
+      urlParameters: [],
+      qrCodeQualityAvailable: false,
+    });
   });
 
   it('reports not supported for UnknownComponent, UnknownVariable and Available false', async () => {
@@ -478,6 +797,8 @@ describe('checkWebPaymentSupport', () => {
       source: 'none',
       stationEnabled: null,
       checkedAt: null,
+      urlParameters: null,
+      qrCodeQualityAvailable: null,
     });
     expect(sendOcppCommandAndWait).not.toHaveBeenCalled();
   });
@@ -497,6 +818,8 @@ describe('checkWebPaymentSupport', () => {
       source: 'device_model',
       stationEnabled: true,
       checkedAt: reportedAt.toISOString(),
+      urlParameters: null,
+      qrCodeQualityAvailable: null,
     });
 
     dbResults = [[STATION], [{ variable: 'Available', value: 'false', updatedAt: reportedAt }]];

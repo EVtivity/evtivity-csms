@@ -34,6 +34,10 @@ const DISABLED = {
   totpLength: null,
   totpVersion: null,
   urlTemplate: null,
+  currentUrlTemplate: 'https://portal.example.com/qr/{chargingstationid}/{evse}/{totp}/{version}',
+  portalUrlLoopback: false,
+  qrCodeQuality: null as string | null,
+  defaults: { validitySeconds: 60, totpLength: 8, qrCodeQuality: null as string | null },
 };
 const ENABLED = {
   enabled: true,
@@ -41,6 +45,10 @@ const ENABLED = {
   totpLength: 8,
   totpVersion: 'v1',
   urlTemplate: 'https://portal.example.com/qr/{chargingstationid}/{evse}/{totp}/{version}',
+  currentUrlTemplate: 'https://portal.example.com/qr/{chargingstationid}/{evse}/{totp}/{version}',
+  portalUrlLoopback: false,
+  qrCodeQuality: null as string | null,
+  defaults: { validitySeconds: 60, totpLength: 8, qrCodeQuality: null as string | null },
 };
 
 const NOT_CHECKED = {
@@ -49,6 +57,8 @@ const NOT_CHECKED = {
   source: 'none',
   stationEnabled: null,
   checkedAt: null,
+  urlParameters: null,
+  qrCodeQualityAvailable: null,
 };
 const SUPPORTED_LIVE = {
   status: 'supported',
@@ -56,6 +66,8 @@ const SUPPORTED_LIVE = {
   source: 'station',
   stationEnabled: false,
   checkedAt: '2026-10-09T12:00:00.000Z',
+  urlParameters: ['maxtime', 'maxcost'],
+  qrCodeQualityAvailable: true,
 };
 const NOT_SUPPORTED_LIVE = {
   status: 'not_supported',
@@ -93,6 +105,39 @@ afterEach(() => {
 });
 
 describe('StationWebPaymentsCard', () => {
+  it('shows no portal note while the station holds the current template', async () => {
+    mockGet(ENABLED);
+    renderCard();
+    expect(await screen.findByText(ENABLED.urlTemplate)).toBeTruthy();
+    expect(screen.queryByTestId('dynamic-qr-template-outdated')).toBeNull();
+    expect(screen.queryByTestId('dynamic-qr-loopback')).toBeNull();
+  });
+
+  it('shows the template the station holds and asks to send the new portal address', async () => {
+    mockGet({
+      ...ENABLED,
+      currentUrlTemplate: 'https://new.example.com/qr/{chargingstationid}/{evse}/{totp}/{version}',
+    });
+    renderCard();
+    expect(await screen.findByTestId('dynamic-qr-template-outdated')).toBeTruthy();
+    expect(screen.getByText('stations.dynamicQrTemplateOutdated')).toBeTruthy();
+    expect(screen.getByText(ENABLED.urlTemplate)).toBeTruthy();
+  });
+
+  it('shows no template note while dynamic QR codes are off', async () => {
+    mockGet({ ...DISABLED, currentUrlTemplate: 'https://new.example.com/qr/x' });
+    renderCard();
+    expect(await screen.findByText('stations.dynamicQrEnable')).toBeTruthy();
+    expect(screen.queryByTestId('dynamic-qr-template-outdated')).toBeNull();
+  });
+
+  it('warns that phones cannot open a localhost portal address', async () => {
+    mockGet({ ...DISABLED, portalUrlLoopback: true });
+    renderCard();
+    expect(await screen.findByTestId('dynamic-qr-loopback')).toBeTruthy();
+    expect(screen.getByText('stations.dynamicQrPortalLoopback')).toBeTruthy();
+  });
+
   it.each(['ocpp1.6', 'ocpp2.0.1'])(
     'explains that %s stations are not supported (OCPP 2.1 only)',
     async (protocol) => {
@@ -117,9 +162,87 @@ describe('StationWebPaymentsCard', () => {
       expect(putMock).toHaveBeenCalledWith('/v1/stations/sta_1/web-payments', {
         validitySeconds: 30,
         totpLength: 8,
+        qrCodeQuality: null,
       });
     });
     expect(await screen.findByText(ENABLED.urlTemplate)).toBeTruthy();
+  });
+
+  it('starts from the company defaults and sends their QR code quality', async () => {
+    mockGet({
+      ...DISABLED,
+      defaults: { validitySeconds: 45, totpLength: 10, qrCodeQuality: 'High' },
+    });
+    putMock.mockResolvedValue({
+      ...ENABLED,
+      qrCodeQuality: 'High',
+      qrCodeQualityStatus: 'accepted',
+    });
+    renderCard();
+
+    await waitFor(() => {
+      expect(screen.getByLabelText<HTMLInputElement>('stations.dynamicQrValidity').value).toBe(
+        '45',
+      );
+    });
+    expect(screen.getByLabelText<HTMLInputElement>('stations.dynamicQrLength').value).toBe('10');
+    expect(screen.getByLabelText<HTMLSelectElement>('stations.dynamicQrQuality').value).toBe(
+      'High',
+    );
+    fireEvent.click(screen.getByText('stations.dynamicQrEnable'));
+    await waitFor(() => {
+      expect(putMock).toHaveBeenCalledWith('/v1/stations/sta_1/web-payments', {
+        validitySeconds: 45,
+        totpLength: 10,
+        qrCodeQuality: 'High',
+      });
+    });
+    expect(screen.queryByTestId('dynamic-qr-quality-not-taken')).toBeNull();
+  });
+
+  it('sends no QR code quality to a station that reported it does not have one', async () => {
+    mockGet(
+      { ...DISABLED, defaults: { validitySeconds: 60, totpLength: 8, qrCodeQuality: 'High' } },
+      { ...SUPPORTED_LIVE, source: 'device_model', qrCodeQualityAvailable: false },
+    );
+    putMock.mockResolvedValue(ENABLED);
+    renderCard();
+
+    expect(await screen.findByText('stations.dynamicQrQualityUnavailable')).toBeTruthy();
+    expect(screen.getByLabelText<HTMLSelectElement>('stations.dynamicQrQuality').disabled).toBe(
+      true,
+    );
+    fireEvent.click(screen.getByText('stations.dynamicQrEnable'));
+    await waitFor(() => {
+      expect(putMock).toHaveBeenCalledWith('/v1/stations/sta_1/web-payments', {
+        validitySeconds: 60,
+        totpLength: 8,
+        qrCodeQuality: null,
+      });
+    });
+  });
+
+  it('says when the station did not take the QR code quality', async () => {
+    mockGet(DISABLED);
+    putMock.mockResolvedValue({ ...ENABLED, qrCodeQualityStatus: 'not_supported' });
+    renderCard();
+    fireEvent.change(await screen.findByLabelText('stations.dynamicQrQuality'), {
+      target: { value: 'Low' },
+    });
+    fireEvent.click(screen.getByText('stations.dynamicQrEnable'));
+    expect(await screen.findByTestId('dynamic-qr-quality-not-taken')).toBeTruthy();
+    expect(putMock).toHaveBeenCalledWith(
+      '/v1/stations/sta_1/web-payments',
+      expect.objectContaining({ qrCodeQuality: 'Low' }),
+    );
+  });
+
+  it('shows the URL parameters and QR code quality support the station reported', async () => {
+    mockGet(ENABLED);
+    renderCard();
+    fireEvent.click(await screen.findByText('stations.dynamicQrCheckSupport'));
+    expect(await screen.findByText('maxtime, maxcost')).toBeTruthy();
+    expect(screen.getByText('stations.dynamicQrQualityAvailable')).toBeTruthy();
   });
 
   it('copies the dynamic QR code URL template', async () => {

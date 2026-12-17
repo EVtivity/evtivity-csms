@@ -25,4 +25,11 @@ describe('Chinese terms (CSMS)', () => {
     expect(entries.find(([key]) => key === 'nav.stations')?.[1]).toContain(station);
     expect(entries.find(([key]) => key === 'nav.sites')?.[1]).toContain(site);
   });
+  it.each([
+    ['zh', zh, '司机'],
+    ['zh-TW', zhTW, '駕駛人'],
+  ] as const)('%s calls a driver by the standard term, never %s', (_lang, locale, old) => {
+    const entries = flatten(locale);
+    expect(entries.filter(([, text]) => text.includes(old)).map(([key]) => key)).toEqual([]);
+  });
 });

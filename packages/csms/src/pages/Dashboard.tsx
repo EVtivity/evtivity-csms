@@ -68,6 +68,18 @@ import {
 } from '@/components/charts/EvsesByConnectorTypeChart';
 import { PlugAndChargeChart, type PlugAndChargeData } from '@/components/charts/PlugAndChargeChart';
 import { FreeVendChart, type FreeVendData } from '@/components/charts/FreeVendChart';
+import { LocalControllerStatusChart } from '@/components/charts/LocalControllerStatusChart';
+import { LocalControllerBudgetChart } from '@/components/charts/LocalControllerBudgetChart';
+import { LocalControllerHeldMessagesChart } from '@/components/charts/LocalControllerHeldMessagesChart';
+import {
+  LOCAL_CONTROLLER_DASHBOARD_KEY,
+  type LocalControllerDashboardData,
+} from '@/components/charts/local-controller-dashboard-data';
+import { SimStatesChart } from '@/components/charts/SimStatesChart';
+import { SimDataLimitChart } from '@/components/charts/SimDataLimitChart';
+import { SimDataUsageChart } from '@/components/charts/SimDataUsageChart';
+import { SimAlertsChart } from '@/components/charts/SimAlertsChart';
+import { SIM_DASHBOARD_KEY, type SimDashboardData } from '@/components/charts/sim-dashboard-data';
 import { arrayMove } from '@dnd-kit/sortable';
 import {
   dashboardWidget,
@@ -457,6 +469,16 @@ function DashboardBody({
   const revenue = useDateRange();
   const pncRange = useDateRange();
   const freeVendRange = useDateRange();
+  const lcRange = useDateRange();
+  // The Local Controller charts: the controller routes' permission, while the switch is on.
+  const canReadStations = useHasPermission('stations:read');
+  const localControllerView =
+    operatorView && canReadStations && featureFlags.flags.localControllerEnabled;
+  const simUsageRange = useDateRange();
+  const simAlertsRange = useDateRange();
+  // The SIM charts: the SIM routes' permission, while a SIM provider is on.
+  const canReadSims = useHasPermission('sims:read');
+  const simView = operatorView && canReadSims && featureFlags.flags.simProviderEnabled;
 
   const statsQuery = useQuery({
     queryKey: ['dashboard', 'stats'],
@@ -569,6 +591,48 @@ function DashboardBody({
     queryFn: () => api.get<FreeVendData>(`/v1/dashboard/free-vend?${freeVendRange.dateQuery}`),
     refetchInterval: REFETCH_INTERVAL,
     enabled: operatorView && isChartShown('chart.freeVend'),
+  });
+
+  // The status and budget charts show the state now; the held messages chart its period.
+  const localControllerNow = useQuery({
+    queryKey: [...LOCAL_CONTROLLER_DASHBOARD_KEY, 'now'],
+    queryFn: () => api.get<LocalControllerDashboardData>('/v1/local-controllers/dashboard'),
+    refetchInterval: REFETCH_INTERVAL,
+    enabled:
+      localControllerView &&
+      (isChartShown('chart.localControllerStatus') || isChartShown('chart.localControllerBudget')),
+  });
+
+  const localControllerPeriod = useQuery({
+    queryKey: [...LOCAL_CONTROLLER_DASHBOARD_KEY, lcRange.dateQuery],
+    queryFn: () =>
+      api.get<LocalControllerDashboardData>(`/v1/local-controllers/dashboard?${lcRange.dateQuery}`),
+    refetchInterval: REFETCH_INTERVAL,
+    enabled: localControllerView && isChartShown('chart.localControllerHeldMessages'),
+  });
+
+  // The states and data limit charts show the state now; the usage and alerts charts their period.
+  const simNow = useQuery({
+    queryKey: [...SIM_DASHBOARD_KEY, 'now'],
+    queryFn: () => api.get<SimDashboardData>('/v1/sims/dashboard?parts=states,limit'),
+    refetchInterval: REFETCH_INTERVAL,
+    enabled: simView && (isChartShown('chart.simStates') || isChartShown('chart.simDataLimit')),
+  });
+
+  const simUsage = useQuery({
+    queryKey: [...SIM_DASHBOARD_KEY, 'usage', simUsageRange.dateQuery],
+    queryFn: () =>
+      api.get<SimDashboardData>(`/v1/sims/dashboard?parts=usage&${simUsageRange.dateQuery}`),
+    refetchInterval: REFETCH_INTERVAL,
+    enabled: simView && isChartShown('chart.simDataUsage'),
+  });
+
+  const simAlerts = useQuery({
+    queryKey: [...SIM_DASHBOARD_KEY, 'alerts', simAlertsRange.dateQuery],
+    queryFn: () =>
+      api.get<SimDashboardData>(`/v1/sims/dashboard?parts=alerts&${simAlertsRange.dateQuery}`),
+    refetchInterval: REFETCH_INTERVAL,
+    enabled: simView && isChartShown('chart.simAlerts'),
   });
 
   const {
@@ -1740,6 +1804,86 @@ function DashboardBody({
       visible: financeView && canSeeMoney,
       render: () => <FinancePaymentsToAssignWidget />,
     },
+    'chart.localControllerStatus': {
+      name: t('dashboard.localControllers.statusTitle'),
+      visible: localControllerView,
+      render: () => (
+        <LocalControllerStatusChart
+          data={localControllerNow.data}
+          info={t('dashboard.localControllers.statusInfo')}
+          state={queryState(localControllerNow)}
+        />
+      ),
+    },
+    'chart.localControllerHeldMessages': {
+      name: t('dashboard.localControllers.heldMessagesTitle'),
+      visible: localControllerView,
+      render: () => (
+        <LocalControllerHeldMessagesChart
+          data={localControllerPeriod.data}
+          actions={dateControl(lcRange)}
+          info={t('dashboard.localControllers.heldMessagesInfo')}
+          state={queryState(localControllerPeriod)}
+        />
+      ),
+    },
+    'chart.localControllerBudget': {
+      name: t('dashboard.localControllers.budgetTitle'),
+      visible: localControllerView,
+      render: () => (
+        <LocalControllerBudgetChart
+          data={localControllerNow.data}
+          info={t('dashboard.localControllers.budgetInfo')}
+          state={queryState(localControllerNow)}
+        />
+      ),
+    },
+    'chart.simStates': {
+      name: t('dashboard.sims.statesTitle'),
+      visible: simView,
+      render: () => (
+        <SimStatesChart
+          data={simNow.data}
+          info={t('dashboard.sims.statesInfo')}
+          state={queryState(simNow)}
+        />
+      ),
+    },
+    'chart.simDataLimit': {
+      name: t('dashboard.sims.dataLimitTitle'),
+      visible: simView,
+      render: () => (
+        <SimDataLimitChart
+          data={simNow.data}
+          info={t('dashboard.sims.dataLimitInfo')}
+          state={queryState(simNow)}
+        />
+      ),
+    },
+    'chart.simDataUsage': {
+      name: t('dashboard.sims.dataUsageTitle'),
+      visible: simView,
+      render: () => (
+        <SimDataUsageChart
+          data={simUsage.data}
+          actions={dateControl(simUsageRange)}
+          info={t('dashboard.sims.dataUsageInfo')}
+          state={queryState(simUsage)}
+        />
+      ),
+    },
+    'chart.simAlerts': {
+      name: t('dashboard.sims.alertsTitle'),
+      visible: simView,
+      render: () => (
+        <SimAlertsChart
+          data={simAlerts.data}
+          actions={dateControl(simAlertsRange)}
+          info={t('dashboard.sims.alertsInfo')}
+          state={queryState(simAlerts)}
+        />
+      ),
+    },
     'chart.fleetChargingSessions': {
       name: t('dashboard.fleet.chargingSessions'),
       // A fleet user's fleets only: operators keep the Active Sessions item.
@@ -1843,23 +1987,23 @@ export function Dashboard(): React.JSX.Element {
     <div className="space-y-6">
       <ListPageHeader
         title={t('dashboard.title')}
+        iconActions={
+          mode === 'live' && (chartsAvailable || showFinance) ? (
+            <DashboardCustomizeButton editing={editing} onEditingChange={setEditing} />
+          ) : null
+        }
         actions={
-          <>
-            {mode === 'live' && (chartsAvailable || showFinance) && (
-              <DashboardCustomizeButton editing={editing} onEditingChange={setEditing} />
-            )}
-            {operatorView && (
-              <ModeToggle
-                mode={mode}
-                onModeChange={(next) => {
-                  setMode(next);
-                  // Customizing applies to the Live view only.
-                  if (next !== 'live') setEditing(false);
-                }}
-                range={historical}
-              />
-            )}
-          </>
+          operatorView ? (
+            <ModeToggle
+              mode={mode}
+              onModeChange={(next) => {
+                setMode(next);
+                // Customizing applies to the Live view only.
+                if (next !== 'live') setEditing(false);
+              }}
+              range={historical}
+            />
+          ) : null
         }
       />
       <DashboardBody

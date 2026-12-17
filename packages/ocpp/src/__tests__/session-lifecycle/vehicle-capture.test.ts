@@ -7,7 +7,7 @@ import type postgres from 'postgres';
 const h = vi.hoisted(() => ({
   findAutochargeVehicle: vi.fn(),
   isAutochargeEnabledForStation: vi.fn(),
-  getCompanyPortalUrl: vi.fn(),
+  resolvePortalUrl: vi.fn(),
 }));
 
 vi.mock('@evtivity/database', () => h);
@@ -150,7 +150,7 @@ describe('session links', () => {
 describe('autochargeNoticeVariables', () => {
   it('names the vehicle by year, make and model and links the portal vehicles page', async () => {
     const { sql } = fakeSql([[{ year: '2024', make: 'VW', model: ' ', license_plate: 'B-1' }]]);
-    h.getCompanyPortalUrl.mockResolvedValueOnce('https://portal.example');
+    h.resolvePortalUrl.mockResolvedValueOnce('https://portal.example');
     expect(await autochargeNoticeVariables(sql, 'veh_1')).toEqual({
       vehicleName: '2024 VW',
       vehiclesUrl: 'https://portal.example/vehicles',
@@ -159,7 +159,7 @@ describe('autochargeNoticeVariables', () => {
 
   it('falls back to the plate, then empty, and leaves the link out without a portal URL', async () => {
     const plate = fakeSql([[{ year: null, make: '', model: null, license_plate: 'B-1' }]]);
-    h.getCompanyPortalUrl.mockResolvedValue(null);
+    h.resolvePortalUrl.mockResolvedValue('');
     expect(await autochargeNoticeVariables(plate.sql, 'veh_1')).toEqual({
       vehicleName: 'B-1',
       vehiclesUrl: '',

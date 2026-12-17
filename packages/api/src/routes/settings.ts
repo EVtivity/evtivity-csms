@@ -7,7 +7,9 @@ import type { FastifyBaseLogger, FastifyInstance, FastifyReply, FastifyRequest }
 import { z } from 'zod';
 import { AI_INSIGHT_SCOPE_SETTING_KEY } from '@evtivity/lib/ai-insights';
 import { isSessionsAtOnceValue } from '@evtivity/lib/sessions-at-once';
+import { COMPANY_PORTAL_URL_KEY, normalizePortalUrl } from '@evtivity/lib/portal-url';
 import { isListPageSizeSettingKey } from '@evtivity/lib/list-page-size';
+import { isWebPaymentSettingKey } from '@evtivity/lib/web-payment-settings';
 import { R2_REGION, effectiveStorageRegion } from '@evtivity/lib/object-storage-region';
 import {
   EINVOICE_FORMATS,
@@ -30,6 +32,7 @@ import {
   SESSIONS_AT_ONCE_SETTING_KEY,
   clearSessionsAtOnceCache,
   clearListPageSizeCache,
+  clearWebPaymentSettingsCache,
   getListPageSizes,
   STATION_UNITS_SETTING_KEY,
   clearStationUnitsFeatureCache,
@@ -358,11 +361,12 @@ import {
 } from '../lib/operational-settings.js';
 import { isAllSiteUser, requireAllSiteAccess } from '../lib/site-access.js';
 import { config as apiConfig } from '../lib/config.js';
+import { portalUrl } from '../lib/portal-url.js';
 import { storedSystemPrompt } from '../services/ai/engine/prompt-defaults.js';
 import { getAuditActor } from '../lib/audit-actor.js';
 import { publishOcpiTariffSettingChange } from '../lib/ocpi-tariff-push.js';
 import { readDriverAiAvailability } from '../lib/driver-ai-availability.js';
-import { isSimFeatureOn, readSimSettings } from '../lib/sim.js';
+import { anySimProviderEnabled, isSimFeatureOn, readSimSettings } from '../lib/sim.js';
 import { DRIVER_AI_NOTICE_VERSION } from '@evtivity/lib/driver-ai';
 import {
   encryptForWrite,
@@ -468,6 +472,11 @@ function normalizeSettingValue(key: string, value: unknown): { value: unknown } 
     return code != null ? { value: code } : null;
   }
   if (key === COMPANY_WEEK_START_KEY) return isWeekStart(value) ? { value } : null;
+  // The portal address every portal link is built from; empty falls back to PORTAL_URL.
+  if (key === COMPANY_PORTAL_URL_KEY) {
+    const url = normalizePortalUrl(value, { httpsOnly: apiConfig.NODE_ENV === 'production' });
+    return url != null ? { value: url } : null;
+  }
   // The defaults of new drivers (Settings > Company).
   if (key === SYSTEM_TIMEZONE_KEY) {
     return typeof value === 'string' && value !== '' && isValidTimezone(value) ? { value } : null;
@@ -922,6 +931,15 @@ function invalidSettingError(key: string, value?: unknown): { error: string; cod
   if (key === COMPANY_WEEK_START_KEY) {
     return { error: `${key} must be one of: ${WEEK_STARTS.join(', ')}`, code: 'VALIDATION_ERROR' };
   }
+  if (key === COMPANY_PORTAL_URL_KEY) {
+    return {
+      error:
+        apiConfig.NODE_ENV === 'production'
+          ? `${key} must be empty or an absolute https URL (origin, optionally with a path) without a query or fragment; http only on localhost, 127.0.0.1 or ::1`
+          : `${key} must be empty or an absolute http or https URL (origin, optionally with a path) without a query or fragment`,
+      code: 'VALIDATION_ERROR',
+    };
+  }
   if (isChargerPlateColorKey(key)) {
     return { error: `${key} must be empty or a #rrggbb hex color`, code: 'VALIDATION_ERROR' };
   }
@@ -1005,6 +1023,8 @@ function clearCachesForKey(key: string): void {
   if (key === UPDATE_CHECK_SETTING_KEY) clearCsmsUpdateCheckSettingCache();
   // A display preference: other API processes take it within the 60 s TTL.
   if (isListPageSizeSettingKey(key)) clearListPageSizeCache();
+  // Other API processes take a change within the 60 s TTL.
+  if (isWebPaymentSettingKey(key)) clearWebPaymentSettingsCache();
   if (key === RFID_SELF_SERVICE_SETTING_KEY) announceRfidSelfServiceSwitch();
   if (key === SESSIONS_AT_ONCE_SETTING_KEY) announceSessionsAtOnceChange();
   if (key === STATION_UNITS_SETTING_KEY) announceStationUnitsSwitch();
@@ -1016,7 +1036,7 @@ function clearCachesForKey(key: string): void {
   if (key === GUEST_STARTS_PER_IP_PER_HOUR_KEY || key === GUEST_DECLINES_PER_IP_PER_HOUR_KEY) {
     clearGuestVelocityCache();
   }
-  if (key === 'company.portalUrl') clearCompanyPortalUrlCache();
+  if (key === COMPANY_PORTAL_URL_KEY) clearCompanyPortalUrlCache();
   if (isAiSettingKey(key)) announceAiSettingsChange();
   if (isDataPlanSettingKey(key)) clearDataPlanValuesCache();
 }
@@ -1363,7 +1383,7 @@ export function settingsRoutes(app: FastifyInstance): void {
       );
       // The driver portal address the mobile app links to: the operator's
       // company.portalUrl, else the PORTAL_URL this API runs with.
-      if ((result['portalUrl'] ?? '').trim() === '') result['portalUrl'] = apiConfig.PORTAL_URL;
+      result['portalUrl'] = await portalUrl();
       return result;
     },
   );
@@ -1513,6 +1533,12 @@ export function settingsRoutes(app: FastifyInstance): void {
                   .describe(
                     'Rows per page of every paged list in the CSMS and the driver portal by viewport width (Settings > System > List Page Size). 10 for a missing or invalid value',
                   ),
+                simProviderEnabled: z
+                  .literal(true)
+                  .optional()
+                  .describe(
+                    'Present (true) only while a SIM provider (Hologram or 1NCE) is on, so the CSMS offers the Dashboard SIM charts. Absent while every provider is off',
+                  ),
                 simStationSignalEnabled: z
                   .literal(true)
                   .optional()
@@ -1549,6 +1575,7 @@ export function settingsRoutes(app: FastifyInstance): void {
       // Left out while off, so the reply stays as it was before SIM providers existed.
       const simFlags = {
         ...(isSimFeatureOn(simSettings) ? { simEnabled: true as const } : {}),
+        ...(anySimProviderEnabled(simSettings) ? { simProviderEnabled: true as const } : {}),
         ...(simSettings.stationSignalEnabled ? { simStationSignalEnabled: true as const } : {}),
       };
       return {

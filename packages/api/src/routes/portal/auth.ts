@@ -94,6 +94,7 @@ import {
   sessionRefreshTokenDriverId,
 } from '../../services/refresh-token.service.js';
 import { config as apiConfig } from '../../lib/config.js';
+import { portalUrl } from '../../lib/portal-url.js';
 import { driverBillingSchema, toDriverBilling } from '../../lib/portal-billing.js';
 import { recordAuthAudit } from '../../lib/auth-audit.js';
 import { countAuthFailure } from '../../plugins/metrics.js';
@@ -316,6 +317,7 @@ function notifyRegistrationAttempt(
   request: FastifyRequest,
 ): void {
   if (driver.email == null) return;
+  // Sent with the token links, so it stays on PORTAL_URL (owner decision 2026-12-17).
   void dispatchSystemNotification(
     client,
     'driver.RegistrationAttempt',
@@ -867,7 +869,7 @@ export function portalAuthRoutes(app: FastifyInstance): void {
             method: 'password',
             reason: mobileMfaUnsupportedAuditReason(gated.mobileMfaUnsupported),
           });
-          await sendMobileMfaUnsupported(reply, gated.mobileMfaUnsupported, apiConfig.PORTAL_URL);
+          await sendMobileMfaUnsupported(reply, gated.mobileMfaUnsupported, await portalUrl());
           return;
         }
         // The MFA step, or the enrollment of required MFA: no session yet.
@@ -1429,11 +1431,7 @@ export function portalAuthRoutes(app: FastifyInstance): void {
           method: recoveryCode != null ? 'recovery_code' : 'mfa',
           reason: mobileMfaUnsupportedAuditReason(enrollment.mobileMfaUnsupported),
         });
-        await sendMobileMfaUnsupported(
-          reply,
-          enrollment.mobileMfaUnsupported,
-          apiConfig.PORTAL_URL,
-        );
+        await sendMobileMfaUnsupported(reply, enrollment.mobileMfaUnsupported, await portalUrl());
         return;
       }
       if (enrollment != null) {
@@ -1700,8 +1698,8 @@ export function portalAuthRoutes(app: FastifyInstance): void {
           });
 
           // Send email
-          const portalUrl = apiConfig.PORTAL_URL;
-          const resetUrl = `${portalUrl}/reset-password?token=${rawToken}`;
+          // Links that carry a one-time token stay on PORTAL_URL (owner decision 2026-12-17).
+          const resetUrl = `${apiConfig.PORTAL_URL}/reset-password?token=${rawToken}`;
 
           // Not awaited: waiting for the mail provider would make the answer
           // for a known email slower than for an unknown one. The response is

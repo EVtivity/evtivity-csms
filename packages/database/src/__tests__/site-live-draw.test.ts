@@ -3,7 +3,11 @@
 
 import { describe, expect, it } from 'vitest';
 import { operatorStationSql } from '../lib/conformance-stations.js';
-import { SITE_LIVE_DRAW_WINDOW_SECONDS, siteLiveDrawKwSql } from '../lib/site-live-draw.js';
+import {
+  SITE_LIVE_DRAW_WINDOW_SECONDS,
+  controllerMembersLiveDrawKwSql,
+  siteLiveDrawKwSql,
+} from '../lib/site-live-draw.js';
 
 describe('siteLiveDrawKwSql', () => {
   const sql = siteLiveDrawKwSql('sites.id');
@@ -38,5 +42,19 @@ describe('siteLiveDrawKwSql', () => {
     );
     expect(sql.startsWith('coalesce((')).toBe(true);
     expect(sql.trimEnd().endsWith('), 0)')).toBe(true);
+  });
+});
+
+describe('controllerMembersLiveDrawKwSql', () => {
+  const sql = controllerMembersLiveDrawKwSql('lc.id');
+
+  it('sums the members of the controller with the site reading rule', () => {
+    expect(sql).toContain('cs.local_controller_id = lc.id');
+    expect(sql).not.toContain('cs.site_id');
+    expect(sql).toContain(operatorStationSql('cs'));
+    // The same reading rule as the site draw, only the station filter differs.
+    expect(sql.replace('cs.local_controller_id = lc.id', 'X')).toBe(
+      siteLiveDrawKwSql('sites.id').replace('cs.site_id = sites.id', 'X'),
+    );
   });
 });

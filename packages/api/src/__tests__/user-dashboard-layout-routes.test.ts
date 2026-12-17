@@ -32,8 +32,26 @@ vi.mock('../lib/fleet-scope.js', () => ({
   isFleetUser: vi.fn((userId: string) => Promise.resolve(fleetState.fleetUsers.has(userId))),
 }));
 
+// The Local Controllers switch (off by default): its charts are in no layout while off.
+const lcState = vi.hoisted(() => ({ enabled: false }));
+
+// The SIM provider switches (off by default): the SIM charts are in no layout while off.
+const simState = vi.hoisted(() => ({ hologram: false, oneNce: false }));
+vi.mock('../lib/sim.js', () => ({
+  readSimSettings: vi.fn(() =>
+    Promise.resolve({
+      hologram: { enabled: simState.hologram },
+      '1nce': { enabled: simState.oneNce },
+      stationSignalEnabled: true,
+    }),
+  ),
+  anySimProviderEnabled: (s: { hologram: { enabled: boolean }; '1nce': { enabled: boolean } }) =>
+    s.hologram.enabled || s['1nce'].enabled,
+}));
+
 vi.mock('@evtivity/database', () => ({
   isFleetEnabled: vi.fn(() => Promise.resolve(fleetState.enabled)),
+  isLocalControllerEnabled: vi.fn(() => Promise.resolve(lcState.enabled)),
   anyLoadManagementSite: vi.fn((siteIds: readonly string[] | null) =>
     Promise.resolve(
       siteIds == null ? lmState.anySite : siteIds.some((id) => lmState.sites.has(id)),
@@ -157,7 +175,10 @@ describe('dashboard layout routes', () => {
     });
     expect(put.statusCode).toBe(200);
     expect(put.json().layout).toEqual(defaultDashboardLayout());
-    expect(store.get('usr_000000000001')).toEqual(defaultDashboardLayout());
+    // Stored with the Local Controller and SIM items while their switch is off, so they keep their place.
+    expect(store.get('usr_000000000001')).toEqual(
+      defaultDashboardLayout({ localControllersEnabled: true, simProvidersEnabled: true }),
+    );
 
     store.set('usr_000000000002', {
       version: 1,
@@ -379,6 +400,91 @@ describe('dashboard layout routes', () => {
     } finally {
       noLoadManagementRead.clear();
       lmState.sites.clear();
+    }
+  });
+
+  it('leaves the Local Controller charts out while the switch is off, stores them on PUT, and offers them hidden while on', async () => {
+    const lcIds = [
+      'chart.localControllerStatus',
+      'chart.localControllerHeldMessages',
+      'chart.localControllerBudget',
+    ];
+    const ids = (body: { layout: { charts: Array<{ id: string }> } }): string[] =>
+      body.layout.charts.map((c) => c.id);
+    try {
+      const off = (await send('GET')).json();
+      for (const id of lcIds) expect(ids(off)).not.toContain(id);
+
+      // A save while off is not refused and keeps the items' place for later.
+      const put = await send('PUT', token, {
+        version: 1,
+        charts: [
+          { id: 'chart.localControllerBudget', hidden: false },
+          { id: 'chart.energy', hidden: false },
+        ],
+      });
+      expect(put.statusCode, put.body).toBe(200);
+      for (const id of lcIds) expect(ids(put.json())).not.toContain(id);
+      expect(put.json().layout.charts[0]).toEqual({ id: 'chart.energy', hidden: false });
+
+      lcState.enabled = true;
+      const on = (await send('GET')).json();
+      expect(on.layout.charts[0]).toEqual({ id: 'chart.localControllerBudget', hidden: false });
+      // The two the user never placed enter hidden at the end.
+      expect(on.layout.charts.slice(-2)).toEqual([
+        { id: 'chart.localControllerStatus', hidden: true },
+        { id: 'chart.localControllerHeldMessages', hidden: true },
+      ]);
+
+      // The default layout while on: all three, hidden, at the end.
+      const reset = (await send('DELETE')).json();
+      expect(reset.layout.charts.slice(-3)).toEqual(lcIds.map((id) => ({ id, hidden: true })));
+    } finally {
+      lcState.enabled = false;
+    }
+  });
+  it('leaves the SIM charts out while no SIM provider is on (station signal reads alone included), stores them on PUT, and offers them hidden while one is on', async () => {
+    const simIds = [
+      'chart.simStates',
+      'chart.simDataLimit',
+      'chart.simDataUsage',
+      'chart.simAlerts',
+    ];
+    const ids = (body: { layout: { charts: Array<{ id: string }> } }): string[] =>
+      body.layout.charts.map((c) => c.id);
+    try {
+      const off = (await send('GET')).json();
+      for (const id of simIds) expect(ids(off)).not.toContain(id);
+
+      const put = await send('PUT', token, {
+        version: 1,
+        charts: [
+          { id: 'chart.simAlerts', hidden: false },
+          { id: 'chart.energy', hidden: false },
+        ],
+      });
+      expect(put.statusCode, put.body).toBe(200);
+      for (const id of simIds) expect(ids(put.json())).not.toContain(id);
+      expect(put.json().layout.charts[0]).toEqual({ id: 'chart.energy', hidden: false });
+
+      // 1NCE alone switches them on.
+      simState.oneNce = true;
+      const on = (await send('GET')).json();
+      expect(on.layout.charts[0]).toEqual({ id: 'chart.simAlerts', hidden: false });
+      expect(on.layout.charts.slice(-3)).toEqual(
+        ['chart.simStates', 'chart.simDataLimit', 'chart.simDataUsage'].map((id) => ({
+          id,
+          hidden: true,
+        })),
+      );
+
+      simState.oneNce = false;
+      simState.hologram = true;
+      const reset = (await send('DELETE')).json();
+      expect(reset.layout.charts.slice(-4)).toEqual(simIds.map((id) => ({ id, hidden: true })));
+    } finally {
+      simState.hologram = false;
+      simState.oneNce = false;
     }
   });
 });

@@ -665,6 +665,12 @@ async function seed(): Promise<void> {
     'sustainability.avgMpg': '25.4',
     'idling.gracePeriodMinutes': 30,
     'prepaid.lowCreditThresholdCents': 500,
+    // Dynamic QR codes: EVSE hold after a valid scan (on) and new setup defaults.
+    'webPayments.holdEvse.enabled': true,
+    'webPayments.holdEvse.seconds': 180,
+    'webPayments.qr.validitySeconds': 60,
+    'webPayments.qr.length': 8,
+    'webPayments.qr.codeQuality': '',
     'invoice.paymentTermsDays': 30,
     'invoice.epcQrEnabled': true,
     'invoice.paymentQrFallback': '',

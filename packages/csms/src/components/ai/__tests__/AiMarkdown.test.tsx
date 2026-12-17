@@ -8,12 +8,27 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
 vi.mock('@/lib/config', () => ({ PORTAL_BASE_URL: 'https://portal.example.com' }));
+vi.mock('@/hooks/use-portal-base-url', () => ({
+  usePortalBaseUrl: () => 'https://charge.example.com',
+}));
 
 import { AiMarkdown } from '../AiMarkdown';
 
 afterEach(cleanup);
 
 describe('AiMarkdown', () => {
+  it('links the Company Portal URL and the portal address the page was built with', () => {
+    render(
+      <AiMarkdown
+        content={'[a](https://charge.example.com/charge/CS-1/1) [b](https://portal.example.com/x)'}
+      />,
+    );
+    expect(screen.getByRole('link', { name: 'a' }).getAttribute('href')).toBe(
+      'https://charge.example.com/charge/CS-1/1',
+    );
+    expect(screen.getByRole('link', { name: 'b' })).toBeTruthy();
+  });
+
   it('renders GitHub-flavored markdown tables inside a scroll wrapper', () => {
     render(<AiMarkdown content={'| Site | kWh |\n|---|---|\n| North | 12 |'} />);
     const table = screen.getByRole('table');

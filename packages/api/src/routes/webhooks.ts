@@ -19,7 +19,7 @@ import { paymentContext } from '../lib/payments.js';
 import { getPubSub } from '@evtivity/lib/pubsub-instance';
 import { ALL_TEMPLATES_DIRS } from '@evtivity/services/template-dirs';
 import { zodSchema } from '../lib/zod-schema.js';
-import { config as apiConfig } from '../lib/config.js';
+import { portalUrl } from '../lib/portal-url.js';
 
 const stripeAck = itemResponse(
   z
@@ -218,7 +218,7 @@ function registerTerminalWebhookRoute(app: FastifyInstance): void {
           actorLabel: 'terminal-webhook:idtech',
         }),
         logger: request.log,
-        portalUrl: apiConfig.PORTAL_URL,
+        portalUrl,
       };
       let result;
       try {

@@ -503,6 +503,7 @@ export const AI_TOOL_POLICY: Readonly<Record<string, ToolPolicy>> = {
   // Local controllers: station credentials, membership and certificates (never through AI).
   listLocalControllers: N,
   getLocalController: N,
+  getLocalControllerDashboard: N,
   getLocalControllerNeighbors: N,
   listLocalControllerEligibleStations: N,
   createLocalController: N,
@@ -1191,6 +1192,7 @@ export const AI_TOOL_POLICY: Readonly<Record<string, ToolPolicy>> = {
   importSims: N,
   listSimAttachments: N,
   listSims: N,
+  getSimDashboard: N,
   reactivateSim: N,
   refreshSim: N,
   resetSimNetwork: N,

@@ -115,6 +115,7 @@ export {
   LIVENESS_WRITE_INTERVAL_SECONDS,
   MIN_HEARTBEAT_TIMEOUT_MS,
   OFFLINE_SWEEP_SLACK_MS,
+  SERVER_SHUTDOWN_DISCONNECT_REASON,
   heartbeatTimeoutFor,
   offlineSweepThresholdMs,
   shouldMarkStationOffline,
@@ -407,7 +408,13 @@ export {
   buildCampaignUpdateFirmware,
 } from './firmware-campaign.js';
 export type { FirmwareCampaignCommandSource } from './firmware-campaign.js';
-export { TOTP_VERSION_V1, totpV1, totpV1ForInterval, verifyTotpV1 } from './web-payment-totp.js';
+export {
+  TOTP_VERSION_V1,
+  matchTotpV1Interval,
+  totpV1,
+  totpV1ForInterval,
+  verifyTotpV1,
+} from './web-payment-totp.js';
 export type { TotpParameters } from './web-payment-totp.js';
 export {
   calculateSessionCost,

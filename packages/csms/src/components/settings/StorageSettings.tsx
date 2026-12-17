@@ -19,7 +19,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Collapsible } from '@/components/ui/collapsible';
 import { CopyButton } from '@/components/ui/copy-button';
 import { api, ApiError } from '@/lib/api';
-import { PORTAL_BASE_URL } from '@/lib/config';
+import { usePortalBaseUrl } from '@/hooks/use-portal-base-url';
 import {
   R2_SETUP_DOCS_URL,
   S3_COMPATIBLE_SETUP_DOCS_URL,
@@ -753,6 +753,7 @@ interface StorageSetupGuideProps {
 function StorageSetupGuide({ tab, imageOrigin }: StorageSetupGuideProps): React.JSX.Element {
   const { t } = useTranslation();
   const csmsOrigin = window.location.origin;
+  const portalBaseUrl = usePortalBaseUrl();
 
   const imageOriginNote =
     imageOrigin != null ? (
@@ -792,7 +793,7 @@ function StorageSetupGuide({ tab, imageOrigin }: StorageSetupGuideProps): React.
               className="overflow-x-auto rounded-md bg-muted p-4 text-xs"
               data-testid="storage-cors-example"
             >
-              {buildS3CorsExample(csmsOrigin, PORTAL_BASE_URL)}
+              {buildS3CorsExample(csmsOrigin, portalBaseUrl)}
             </pre>
           </div>
         </Collapsible>
@@ -811,7 +812,7 @@ function StorageSetupGuide({ tab, imageOrigin }: StorageSetupGuideProps): React.
           className="overflow-x-auto rounded-md bg-muted p-4 text-xs"
           data-testid="storage-cors-example"
         >
-          {buildS3CorsExample(csmsOrigin, PORTAL_BASE_URL, 'PUT')}
+          {buildS3CorsExample(csmsOrigin, portalBaseUrl, 'PUT')}
         </pre>
         <p className="text-sm text-muted-foreground">{t('settings.storage.bucketPrivateNote')}</p>
         {imageOriginNote}
@@ -844,7 +845,7 @@ function StorageSetupGuide({ tab, imageOrigin }: StorageSetupGuideProps): React.
       </ul>
       <p className="text-sm text-muted-foreground">{t('settings.storage.setupCors')}</p>
       <ul className="space-y-1" data-testid="storage-cors-origins">
-        {storageBrowserOrigins(csmsOrigin, PORTAL_BASE_URL).map(({ origin, placeholder }) => (
+        {storageBrowserOrigins(csmsOrigin, portalBaseUrl).map(({ origin, placeholder }) => (
           <li key={origin} className="flex min-w-0 items-center gap-2">
             <code className="min-w-0 rounded-sm bg-muted px-1 py-0.5 text-xs wrap-anywhere">
               {origin}

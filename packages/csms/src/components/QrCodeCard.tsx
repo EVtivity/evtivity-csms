@@ -6,6 +6,7 @@ import { QRCodeSVG } from 'qrcode.react';
 import { useQrIcon } from '@/hooks/use-qr-icon';
 import { DownloadButton } from '@/components/download-button';
 import { guestChargeUrl } from '@/lib/guest-charge-url';
+import { usePortalBaseUrl } from '@/hooks/use-portal-base-url';
 import { CardSection } from '@/components/ui/card-section';
 import { CopyButton } from '@/components/ui/copy-button';
 
@@ -27,7 +28,7 @@ export function QrCodeCard({
   const { t } = useTranslation();
   const { svgDataUri: qrIconSrc } = useQrIcon();
 
-  const portalUrl = guestChargeUrl(stationOcppId, evseId);
+  const portalUrl = guestChargeUrl(usePortalBaseUrl(), stationOcppId, evseId);
   const svgId = `${svgIdPrefix}-${stationOcppId}-${String(evseId)}`;
 
   return (

@@ -4,7 +4,7 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { sql, type SQL } from 'drizzle-orm';
 import { sims } from '@evtivity/database';
-import { isSimFeatureOn, readSimSettings } from './sim.js';
+import { anySimProviderEnabled, isSimFeatureOn, readSimSettings } from './sim.js';
 
 /** The 404 body of every SIM route: unknown SIMs and SIMs out of scope look the same. */
 export const SIM_NOT_FOUND = { error: 'SIM not found', code: 'SIM_NOT_FOUND' } as const;
@@ -95,4 +95,21 @@ export async function simFeatureOnRequest(
   reply: FastifyReply,
 ): Promise<FastifyReply | undefined> {
   return (await requireSimFeature(reply)) ? undefined : reply;
+}
+
+/**
+ * The Dashboard SIM charts follow the provider switches only: their data
+ * comes from the providers. An onRequest hook after `authorize` that answers
+ * 400 SIM_PROVIDER_NOT_CONFIGURED while no SIM provider is switched on (station
+ * signal reads alone count as off), before anything else is read.
+ */
+export async function simProviderOnRequest(
+  _request: FastifyRequest,
+  reply: FastifyReply,
+): Promise<FastifyReply | undefined> {
+  if (anySimProviderEnabled(await readSimSettings())) return undefined;
+  await reply
+    .status(400)
+    .send({ error: 'No SIM provider is turned on', code: 'SIM_PROVIDER_NOT_CONFIGURED' });
+  return reply;
 }

@@ -45,6 +45,7 @@ import {
 import { ERROR_CODES } from '../../lib/error-codes.generated.js';
 import type { DriverJwtPayload } from '../../plugins/auth.js';
 import { config as apiConfig } from '../../lib/config.js';
+import { portalUrl } from '../../lib/portal-url.js';
 import { endDriverSessions } from '../../services/refresh-token.service.js';
 import {
   isMobileSession,
@@ -1237,11 +1238,12 @@ export function portalDriverRoutes(app: FastifyInstance): void {
       // The mobile app sends only the password, which no longer turns MFA off while the
       // driver holds a factor: point it at the portal, which asks for the factor.
       if (proof == null && isMobileSession(request)) {
-        const error = `Turn off two-factor authentication in the driver portal at ${apiConfig.PORTAL_URL}`;
+        const portal = await portalUrl();
+        const error = `Turn off two-factor authentication in the driver portal at ${portal}`;
         await reply.status(400).send({
           error,
           code: 'VALIDATION_ERROR',
-          portalUrl: apiConfig.PORTAL_URL,
+          portalUrl: portal,
         });
         return;
       }

@@ -40,6 +40,8 @@ describe('ListFilterBar', () => {
     expect(within(phone).getByLabelText('search')).toBeDefined();
     expect(within(phone).getByRole('button', { name: 'common.filters' })).toBeDefined();
     expect(within(phone).getByRole('button', { name: 'columns' })).toBeDefined();
+    // The filter button always ends the phone row, after the column toggle.
+    expect(phone.lastElementChild?.getAttribute('aria-label')).toBe('common.filters');
     const desktop = phone.nextElementSibling as HTMLElement;
     expect(desktop.className).toContain('hidden');
     expect(desktop.className).toContain('md:flex');
@@ -97,5 +99,12 @@ describe('ListFilterBar', () => {
     expect(desktop.className).toContain('md:flex');
     expect(within(desktop).queryByText('Search')).toBeNull();
     expect(within(desktop).getByLabelText('search')).toBeDefined();
+  });
+
+  it('right-aligns the filter button on its own phone row without a search', () => {
+    renderBar({ search: undefined, columns: undefined });
+    const phone = screen.getByTestId('filter-bar-phone');
+    expect(phone.className).toContain('justify-end');
+    expect(phone.lastElementChild?.getAttribute('aria-label')).toBe('common.filters');
   });
 });

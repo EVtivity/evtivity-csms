@@ -6,7 +6,7 @@ import { useTranslation } from 'react-i18next';
 import { useListSort } from '@/hooks/use-list-sort';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
 import { Badge } from '@/components/ui/badge';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { TabsContent } from '@/components/ui/tabs';
 import { Select } from '@/components/ui/select';
 import { Table, TableBody, TableCell, TableHeader, TableRow } from '@/components/ui/table';
@@ -74,9 +74,10 @@ export function StationCertificatesTab(): React.JSX.Element {
   return (
     <TabsContent value="station">
       <Card>
-        <CardHeader>
-          <div className="flex flex-row items-center justify-between gap-2">
-            <CardTitle>{t('pnc.stationCertificates')}</CardTitle>
+        <CardHeader
+          variant="actions"
+          title={t('pnc.stationCertificates')}
+          filterBar={
             <ListFilterBar
               layout="inline"
               filters={
@@ -96,8 +97,8 @@ export function StationCertificatesTab(): React.JSX.Element {
               }
               activeCount={stationCertStatusFilter ? 1 : 0}
             />
-          </div>
-        </CardHeader>
+          }
+        />
         <CardContent>
           {stationCerts == null || stationCerts.length === 0 ? (
             <EmptyState>{t('pnc.noStationCertificates')}</EmptyState>

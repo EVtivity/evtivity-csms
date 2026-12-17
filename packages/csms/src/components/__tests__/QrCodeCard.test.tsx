@@ -8,6 +8,9 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
 vi.mock('@/hooks/use-qr-icon', () => ({ useQrIcon: () => ({ svgDataUri: null }) }));
+vi.mock('@/hooks/use-portal-base-url', () => ({
+  usePortalBaseUrl: () => 'https://portal.example.com',
+}));
 
 import { QrCodeCard } from '../QrCodeCard';
 import { guestChargeUrl } from '@/lib/guest-charge-url';
@@ -21,7 +24,7 @@ describe('QrCodeCard', () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.assign(navigator, { clipboard: { writeText } });
     render(<QrCodeCard stationOcppId="CS/1" evseId={2} guestChargingEnabled />);
-    const url = guestChargeUrl('CS/1', 2);
+    const url = guestChargeUrl('https://portal.example.com', 'CS/1', 2);
     expect(screen.getByRole('link', { name: url }).getAttribute('href')).toBe(url);
     fireEvent.click(screen.getByRole('button', { name: 'common.copy' }));
     await waitFor(() => {

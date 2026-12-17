@@ -84,7 +84,9 @@ export function SimCoverageStrip({
   return (
     <div className="min-w-0 space-y-2">
       <div className="max-w-full overflow-x-auto pb-1" data-testid="sim-coverage-scroll">
-        <ul className="flex w-max gap-1" aria-label={t('stations.simCoverage.title')}>
+        {/* Every wrapper down to the cell stretches to the row height, so a two-line label
+            never makes one day taller than the rest. */}
+        <ul className="flex w-max items-stretch gap-1" aria-label={t('stations.simCoverage.title')}>
           {days.map((day) => {
             const style = LABEL_STYLE[day.label];
             const Icon = style.icon;
@@ -99,13 +101,13 @@ export function SimCoverageStrip({
               </>
             );
             const cellClass = cn(
-              'flex w-20 flex-col items-center gap-1 rounded-md border px-1 py-2 text-center text-foreground',
+              'flex w-20 flex-col items-center gap-1 self-stretch rounded-md border px-1 py-2 text-center text-foreground',
               style.box,
             );
             const fetchable = onSelectDay != null && isFetchableDay(day.label);
             if (fetchable && disabledReason != null) {
               return (
-                <li key={day.date} data-testid={`sim-coverage-day-${day.date}`}>
+                <li key={day.date} className="flex" data-testid={`sim-coverage-day-${day.date}`}>
                   <DisabledWithReason reason={disabledReason}>
                     <Button type="button" variant="ghost" size="cell" aria-label={name} disabled>
                       <span data-testid="sim-coverage-cell" className={cellClass}>
@@ -117,7 +119,7 @@ export function SimCoverageStrip({
               );
             }
             return (
-              <li key={day.date} data-testid={`sim-coverage-day-${day.date}`}>
+              <li key={day.date} className="flex" data-testid={`sim-coverage-day-${day.date}`}>
                 <Tooltip content={name}>
                   {fetchable ? (
                     <Button

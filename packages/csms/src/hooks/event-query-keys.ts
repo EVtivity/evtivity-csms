@@ -35,6 +35,8 @@ export function getQueryKeysForEvent(event: CsmsEvent): string[][] {
     case 'station.status':
       keys.push(['dashboard', 'stats']);
       keys.push(['dashboard', 'load-management']);
+      // The Local Controller charts: a controller or member went online or offline.
+      keys.push(['dashboard', 'local-controllers']);
       keys.push(['dashboard', 'station-status']);
       keys.push(['dashboard', 'uptime']);
       keys.push(['dashboard', 'ocpp-health']);
@@ -107,6 +109,7 @@ export function getQueryKeysForEvent(event: CsmsEvent): string[][] {
     case 'meter.values':
       keys.push(['dashboard', 'financial-stats']);
       keys.push(['dashboard', 'load-management']);
+      keys.push(['dashboard', 'local-controllers']);
       keys.push(['dashboard', 'revenue-history']);
       if (stationId != null) {
         keys.push(['stations', stationId, 'meter-values']);
@@ -136,6 +139,7 @@ export function getQueryKeysForEvent(event: CsmsEvent): string[][] {
 
     case 'load.updated':
       keys.push(['dashboard', 'load-management']);
+      keys.push(['dashboard', 'local-controllers']);
       if (siteId != null) {
         keys.push(['sites', siteId, 'load-management']);
       }

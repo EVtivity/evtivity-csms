@@ -59,7 +59,11 @@ export function useDashboardLayout(): DashboardLayoutState {
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const fleetUser = useIsFleetUser();
-  const fleetsEnabled = useFeatureFlags().flags.fleetEnabled;
+  const {
+    fleetEnabled: fleetsEnabled,
+    localControllerEnabled: localControllersEnabled,
+    simProviderEnabled: simProvidersEnabled,
+  } = useFeatureFlags().flags;
 
   const query = useQuery({
     queryKey: DASHBOARD_LAYOUT_QUERY_KEY,
@@ -109,7 +113,14 @@ export function useDashboardLayout(): DashboardLayoutState {
 
   const layout =
     query.data?.layout ??
-    (query.isError ? defaultDashboardLayout({ fleetUser, fleetsEnabled }) : null);
+    (query.isError
+      ? defaultDashboardLayout({
+          fleetUser,
+          fleetsEnabled,
+          localControllersEnabled,
+          simProvidersEnabled,
+        })
+      : null);
   return {
     layout,
     customized: query.data?.customized ?? false,

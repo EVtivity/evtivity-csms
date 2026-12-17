@@ -5,7 +5,7 @@ import type { FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { client } from '@evtivity/database';
 import { verifyMfaChallenge } from '@evtivity/lib';
-import { config } from './config.js';
+import { portalUrl } from './portal-url.js';
 import {
   checkFactorProof,
   factorProofKindsOf,
@@ -96,14 +96,15 @@ export async function checkPhoneChange(
   if (!holdsFactor(factorProofKindsOf(proofAccount))) return null;
 
   if (change.mobileSession === true && change.proof == null && change.verification == null) {
-    const error = `Changing the phone number of an account with two-factor authentication needs a confirmation this app cannot give yet. Change it in the driver portal at ${config.PORTAL_URL}.`;
+    const portal = await portalUrl();
+    const error = `Changing the phone number of an account with two-factor authentication needs a confirmation this app cannot give yet. Change it in the driver portal at ${portal}.`;
     return {
       status: 400,
       body: {
         error,
         code: 'VALIDATION_ERROR',
         details: { phone: error },
-        portalUrl: config.PORTAL_URL,
+        portalUrl: portal,
       },
     };
   }

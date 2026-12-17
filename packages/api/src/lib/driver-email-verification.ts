@@ -57,6 +57,7 @@ export async function sendDriverEmailVerification(
       firstName: driver.firstName,
       lastName: driver.lastName,
       email: driver.email,
+      // Links that carry a one-time token stay on PORTAL_URL (owner decision 2026-12-17).
       verifyUrl: `${config.PORTAL_URL}/verify-email?token=${raw}`,
     },
     ALL_TEMPLATES_DIRS,

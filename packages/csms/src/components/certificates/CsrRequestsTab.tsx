@@ -8,7 +8,7 @@ import { SortableTableHead } from '@/components/ui/sortable-table-head';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { TabsContent } from '@/components/ui/tabs';
 import { Select } from '@/components/ui/select';
 import {
@@ -98,9 +98,10 @@ export function CsrRequestsTab(): React.JSX.Element {
     <>
       <TabsContent value="csr">
         <Card>
-          <CardHeader>
-            <div className="flex flex-row items-center justify-between gap-2">
-              <CardTitle>{t('pnc.csrRequests')}</CardTitle>
+          <CardHeader
+            variant="actions"
+            title={t('pnc.csrRequests')}
+            filterBar={
               <ListFilterBar
                 layout="inline"
                 filters={
@@ -122,8 +123,8 @@ export function CsrRequestsTab(): React.JSX.Element {
                 }
                 activeCount={csrStatusFilter ? 1 : 0}
               />
-            </div>
-          </CardHeader>
+            }
+          />
           <CardContent>
             {csrRequests == null || csrRequests.length === 0 ? (
               <EmptyState>{t('pnc.noCsrRequests')}</EmptyState>

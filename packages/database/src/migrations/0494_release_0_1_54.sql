@@ -854,3 +854,35 @@ CREATE INDEX IF NOT EXISTS "idx_firmware_campaign_stations_publication"
   ON "firmware_campaign_stations" ("publication_id") WHERE publication_id IS NOT NULL;
 --> statement-breakpoint
 ALTER TABLE "charging_stations" ADD COLUMN IF NOT EXISTS "local_controller_flag_cleared_at" timestamp with time zone;
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "idx_sim_sessions_ended" ON "sim_sessions" ("ended_at");
+--> statement-breakpoint
+-- Dynamic QR code settings (owner decisions 2026-12-17, Settings > Payment):
+-- the EVSE hold after a valid scan (NotifyWebPaymentStarted, on by default for
+-- new and existing installs, 180 s) and the defaults of a new setup. Inserted
+-- once, never rewritten.
+INSERT INTO settings ("key", "value") VALUES
+  ('webPayments.holdEvse.enabled', 'true'::jsonb),
+  ('webPayments.holdEvse.seconds', '180'::jsonb),
+  ('webPayments.qr.validitySeconds', '60'::jsonb),
+  ('webPayments.qr.length', '8'::jsonb),
+  ('webPayments.qr.codeQuality', '""'::jsonb)
+ON CONFLICT ("key") DO NOTHING;
+--> statement-breakpoint
+ALTER TABLE "station_web_payment_configs" ADD COLUMN IF NOT EXISTS "qr_code_quality" varchar(10);
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "station_web_payment_holds" (
+  "station_id" text NOT NULL,
+  "evse_id" integer NOT NULL,
+  "held_until" timestamp with time zone NOT NULL,
+  "code_started_at" timestamp with time zone NOT NULL,
+  "updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+  CONSTRAINT "station_web_payment_holds_station_id_evse_id_pk" PRIMARY KEY ("station_id", "evse_id")
+);
+--> statement-breakpoint
+DO $$ BEGIN
+  ALTER TABLE "station_web_payment_holds" ADD CONSTRAINT "station_web_payment_holds_station_id_charging_stations_id_fk"
+    FOREIGN KEY ("station_id") REFERENCES "charging_stations"("id") ON DELETE CASCADE;
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+-- end of dynamic QR code settings block

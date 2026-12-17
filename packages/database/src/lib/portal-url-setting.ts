@@ -3,13 +3,18 @@
 
 import { eq } from 'drizzle-orm';
 import { createLogger } from '@evtivity/lib';
+import {
+  COMPANY_PORTAL_URL_KEY,
+  normalizePortalUrl,
+  portalUrlAllowed,
+  type PortalUrlRules,
+} from '@evtivity/lib/portal-url';
 import { db } from '../config.js';
 import { settings } from '../schema/settings.js';
 
 const logger = createLogger('portal-url-setting');
 
-/** The public driver portal URL the operator enters in Settings > Company. */
-export const COMPANY_PORTAL_URL_KEY = 'company.portalUrl';
+export { COMPANY_PORTAL_URL_KEY };
 
 const TTL_MS = 60_000;
 let cachedValue: string | null | undefined;
@@ -21,9 +26,9 @@ export function clearCompanyPortalUrlCache(): void {
 }
 
 /**
- * The driver portal URL without a trailing slash, for links in notifications
- * sent from processes that have no PORTAL_URL (the OCPP server). Null when
- * unset, not an http(s) URL, or on error. Cached 60 s.
+ * The Company Portal URL without a trailing slash. Null when unset, not a
+ * valid portal URL (normalizePortalUrl), or on a read error with nothing
+ * cached. Cached 60 s.
  */
 export async function getCompanyPortalUrl(): Promise<string | null> {
   const now = Date.now();
@@ -33,12 +38,8 @@ export async function getCompanyPortalUrl(): Promise<string | null> {
       .select({ value: settings.value })
       .from(settings)
       .where(eq(settings.key, COMPANY_PORTAL_URL_KEY));
-    const raw = typeof row?.value === 'string' ? row.value.trim() : '';
-    const url = raw !== '' ? URL.parse(raw) : null;
-    cachedValue =
-      url != null && (url.protocol === 'http:' || url.protocol === 'https:')
-        ? url.href.replace(/\/+$/, '')
-        : null;
+    const url = normalizePortalUrl(row?.value ?? '');
+    cachedValue = url != null && url !== '' ? url : null;
     cachedAt = now;
     return cachedValue;
   } catch (err) {
@@ -48,4 +49,19 @@ export async function getCompanyPortalUrl(): Promise<string | null> {
     );
     return cachedValue ?? null;
   }
+}
+
+/**
+ * The driver portal address portal links are built from: the Company Portal
+ * URL when set, valid and allowed by `rules` (https only in production, a
+ * loopback host excepted), else the process's PORTAL_URL (`fallback`),
+ * without a trailing slash.
+ */
+export async function resolvePortalUrl(
+  fallback: string,
+  rules: PortalUrlRules = {},
+): Promise<string> {
+  const setting = await getCompanyPortalUrl();
+  if (setting != null && portalUrlAllowed(setting, rules)) return setting;
+  return fallback.trim().replace(/\/+$/, '');
 }

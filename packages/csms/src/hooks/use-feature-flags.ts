@@ -45,6 +45,8 @@ export interface FeatureFlags extends NavFeatureFlags {
   stationUnitsEnabled: boolean;
   /** Station signal reads are on: a SIM Refresh also sends one OCPP request to the station. */
   simStationSignalEnabled: boolean;
+  /** A SIM provider (Hologram or 1NCE) is on: the Dashboard offers the SIM charts. */
+  simProviderEnabled: boolean;
   /**
    * File storage (S3) is set up, so files can be uploaded. Counts as on until
    * the endpoint answers: an upload that finds it off opens the storage dialog.
@@ -81,6 +83,7 @@ export function resolveFeatureFlags(features: FeaturesResponse | undefined): Fea
     simEnabled: features?.simEnabled === true,
     localControllerEnabled: features?.localControllerEnabled === true,
     simStationSignalEnabled: features?.simStationSignalEnabled === true,
+    simProviderEnabled: features?.simProviderEnabled === true,
     stationUnitsEnabled: features?.stationUnitsEnabled === true,
     fileStorageEnabled: features?.fileStorageEnabled !== false,
   };

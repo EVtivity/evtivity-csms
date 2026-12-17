@@ -10,7 +10,10 @@ import { describe, it, expect } from 'vitest';
  * fails, outside `FilterBar.tsx`, on a `FilterPopover` used directly, on a
  * hand-built phone row (`md:hidden"` or `lg:hidden"` up to 400 characters
  * before a filter button) and on a hand-built desktop filter row
- * (`hidden items-end gap-4 md:flex` or `lg:flex`).
+ * (`hidden items-end gap-4 md:flex` or `lg:flex`). An inline bar (`layout="inline"`) goes
+ * in the `filterBar` slot of `TabPanel` or `CardHeader`, which keeps the filter button at
+ * the right end of the title row on phones; a bar in a card's actions or a hand-built title
+ * row put it on the left under the title.
  */
 
 const SOURCES = import.meta.glob<string>(['../../**/*.tsx', '!**/__tests__/**'], {
@@ -20,12 +23,18 @@ const SOURCES = import.meta.glob<string>(['../../**/*.tsx', '!**/__tests__/**'],
 });
 
 /** `<file> <check>` with the reason. Keep this list short. */
-const ALLOWED: Record<string, string> = {};
+const ALLOWED: Record<string, string> = {
+  'components/reports/GeneratedReportsTab.tsx inline-outside-slot':
+    'A card body toolbar with no title: its own right-aligned row (justify-end).',
+  'components/reports/SustainabilityTab.tsx inline-outside-slot':
+    'A card body toolbar beside the date range and Export CSV, at the end of the row.',
+};
 
 const CHECKS: Record<string, RegExp> = {
   'filter-popover': /<FilterPopover\b|import \{[^}]*\bFilterPopover\b[^}]*\} from/g,
   'phone-row': /(?:md|lg):hidden"[\s\S]{0,400}?<FilterPopover\b/g,
   'desktop-row': /hidden items-end gap-4 (?:md|lg):flex/g,
+  'inline-outside-slot': /(?<!filterBar=\{\s*)<ListFilterBar\s+layout="inline"/g,
 };
 
 function relative(path: string): string {
@@ -90,5 +99,18 @@ describe('list filter bar guard', () => {
       ),
     ).toEqual(['filter-popover:1', 'filter-popover:3', 'phone-row:2', 'desktop-row:5']);
     expect(filterBarProblems('<ListFilterBar filters={f} activeCount={0} />')).toEqual([]);
+  });
+
+  it('detects an inline filter bar outside the filterBar slot', () => {
+    expect(
+      filterBarProblems(
+        ['actions={', '  <>', '    <ListFilterBar', '      layout="inline"', '    />'].join('\n'),
+      ),
+    ).toEqual(['inline-outside-slot:3']);
+    expect(
+      filterBarProblems(
+        ['filterBar={', '  <ListFilterBar', '    layout="inline"', '  />', '}'].join('\n'),
+      ),
+    ).toEqual([]);
   });
 });

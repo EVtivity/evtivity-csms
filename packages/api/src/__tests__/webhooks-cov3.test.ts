@@ -75,7 +75,7 @@ describe('POST /webhooks/payment-terminals/idtech', () => {
     expect(m.handleTerminalResults).toHaveBeenCalledWith(
       applied,
       'idtech',
-      expect.objectContaining({ portalUrl: expect.any(String) }),
+      expect.objectContaining({ portalUrl: expect.any(Function) }),
     );
   });
 

@@ -66,6 +66,80 @@ describe('TabPanel', () => {
     expect(actions?.className).toContain('sm:justify-end');
   });
 
+  it('puts the filter bar at the end of the title row on phones, after the actions from sm', () => {
+    render(
+      <TabPanel
+        title="Sessions"
+        actions={<button>Add</button>}
+        filterBar={<button aria-label="Filters" />}
+      >
+        <span>Body</span>
+      </TabPanel>,
+    );
+    const filterBar = screen.getByTestId('card-header-filter-bar');
+    const header = filterBar.parentElement;
+    // Phones: a two-column grid, the title in the first column, the filter bar in the
+    // second on the first row, the actions on a row of their own below.
+    expect(header?.className).toContain('grid grid-cols-[minmax(0,1fr)_auto]');
+    expect(header?.className).toContain('sm:flex');
+    expect(header?.className).not.toContain('flex-col');
+    expect(filterBar.className).toContain('col-start-2');
+    expect(filterBar.className).toContain('row-start-1');
+    expect(filterBar.className).toContain('justify-self-end');
+    const actions = screen.getByRole('button', { name: 'Add' }).parentElement;
+    expect(actions?.className).toContain('col-span-2');
+    expect(actions?.className).toContain('sm:ml-auto');
+    // From sm the filter bar follows the actions in one row.
+    expect(header?.lastElementChild).toBe(filterBar);
+    expect(filterBar.contains(screen.getByRole('button', { name: 'Filters' }))).toBe(true);
+  });
+
+  it('centers the filter bar on the title line, not the description, on phones', () => {
+    render(
+      <TabPanel
+        title="Meter Values"
+        description="A long description"
+        filterBar={<button aria-label="Filters" />}
+      >
+        <span>Body</span>
+      </TabPanel>,
+    );
+    const filterBar = screen.getByTestId('card-header-filter-bar');
+    expect(filterBar.className).toContain('self-start');
+    expect(filterBar.className).toContain('-my-2');
+    expect(filterBar.className).toContain('sm:self-auto');
+    expect(filterBar.className).toContain('sm:my-0');
+  });
+
+  it('right-aligns the filter bar on its own row without a title', () => {
+    render(
+      <TabPanel filterBar={<button aria-label="Filters" />}>
+        <span>Body</span>
+      </TabPanel>,
+    );
+    const filterBar = screen.getByTestId('card-header-filter-bar');
+    expect(screen.queryByRole('heading')).toBeNull();
+    expect(filterBar.parentElement?.className).toContain('grid-cols-[minmax(0,1fr)_auto]');
+    expect(filterBar.className).toContain('col-start-2');
+    expect(filterBar.className).toContain('justify-self-end');
+  });
+
+  it('keeps the filter bar at the end of inline actions', () => {
+    render(
+      <TabPanel
+        title="Matching Stations"
+        actionsPosition="inline"
+        actions={<select aria-label="Status" />}
+        filterBar={<button aria-label="Filters" />}
+      >
+        <span>Body</span>
+      </TabPanel>,
+    );
+    const filterBar = screen.getByTestId('card-header-filter-bar');
+    expect(filterBar.parentElement).toBe(screen.getByRole('combobox').parentElement);
+    expect(filterBar.parentElement?.lastElementChild).toBe(filterBar);
+  });
+
   it('runs a flush body edge to edge', () => {
     render(
       <TabPanel title="History" body="flush">

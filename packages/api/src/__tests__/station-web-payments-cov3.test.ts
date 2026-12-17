@@ -56,6 +56,10 @@ const ENABLED = {
   totpLength: 8,
   totpVersion: 'v1',
   urlTemplate: 'https://portal.example/qr',
+  currentUrlTemplate: 'https://portal.example/qr',
+  portalUrlLoopback: false,
+  qrCodeQuality: null,
+  defaults: { validitySeconds: 60, totpLength: 8, qrCodeQuality: null },
 };
 const DISABLED = {
   enabled: false,
@@ -63,6 +67,10 @@ const DISABLED = {
   totpLength: null,
   totpVersion: null,
   urlTemplate: null,
+  currentUrlTemplate: 'https://portal.example/qr',
+  portalUrlLoopback: false,
+  qrCodeQuality: null,
+  defaults: { validitySeconds: 60, totpLength: 8, qrCodeQuality: null },
 };
 
 describe('station web payment config routes', () => {
@@ -117,7 +125,7 @@ describe('station web payment config routes', () => {
     expect(disableWebPayments).not.toHaveBeenCalled();
   });
 
-  it('PUT enables with the defaults and the caller as actor', async () => {
+  it('PUT leaves omitted values to the company defaults, with the caller as actor', async () => {
     const res = await app.inject({
       method: 'PUT',
       url: `/stations/${STATION_ID}/web-payments`,
@@ -128,7 +136,7 @@ describe('station web payment config routes', () => {
     expect(res.json()).toEqual(ENABLED);
     expect(enableWebPayments).toHaveBeenCalledWith(
       STATION_ID,
-      { validitySeconds: 60, totpLength: 8 },
+      {},
       expect.objectContaining({ actor: { actorType: 'user', actorId: 'usr_1' } }),
     );
   });
@@ -138,14 +146,21 @@ describe('station web payment config routes', () => {
       method: 'PUT',
       url: `/stations/${STATION_ID}/web-payments`,
       headers: auth,
-      payload: { validitySeconds: 120, totpLength: 12 },
+      payload: { validitySeconds: 120, totpLength: 12, qrCodeQuality: 'Quartile' },
     });
     expect(ok.statusCode).toBe(200);
     expect(enableWebPayments).toHaveBeenCalledWith(
       STATION_ID,
-      { validitySeconds: 120, totpLength: 12 },
+      { validitySeconds: 120, totpLength: 12, qrCodeQuality: 'Quartile' },
       expect.anything(),
     );
+    const badQuality = await app.inject({
+      method: 'PUT',
+      url: `/stations/${STATION_ID}/web-payments`,
+      headers: auth,
+      payload: { qrCodeQuality: 'Best' },
+    });
+    expect(badQuality.statusCode).toBe(400);
     const bad = await app.inject({
       method: 'PUT',
       url: `/stations/${STATION_ID}/web-payments`,

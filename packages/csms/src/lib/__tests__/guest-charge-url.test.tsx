@@ -6,7 +6,9 @@ import { render, screen } from '@testing-library/react';
 import { guestChargeUrl } from '../guest-charge-url';
 import { QrCodeCard } from '@/components/QrCodeCard';
 
-vi.mock('@/lib/config', () => ({ PORTAL_BASE_URL: 'https://portal.example.com' }));
+vi.mock('@/hooks/use-portal-base-url', () => ({
+  usePortalBaseUrl: () => 'https://portal.example.com',
+}));
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
@@ -18,11 +20,15 @@ vi.mock('qrcode.react', () => ({
 
 describe('guestChargeUrl', () => {
   it('encodes the station ID as one path segment', () => {
-    expect(guestChargeUrl('A/B?c#d', 1)).toBe('https://portal.example.com/charge/A%2FB%3Fc%23d/1');
+    expect(guestChargeUrl('https://portal.example.com', 'A/B?c#d', 1)).toBe(
+      'https://portal.example.com/charge/A%2FB%3Fc%23d/1',
+    );
   });
 
   it('leaves a plain station ID as it is', () => {
-    expect(guestChargeUrl('CS-001', 2)).toBe('https://portal.example.com/charge/CS-001/2');
+    expect(guestChargeUrl('https://portal.example.com', 'CS-001', 2)).toBe(
+      'https://portal.example.com/charge/CS-001/2',
+    );
   });
 });
 

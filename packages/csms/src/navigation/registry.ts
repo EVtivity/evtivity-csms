@@ -119,6 +119,14 @@ export const NAV_ENTRIES: readonly NavEntry[] = [
     requiredPermission: 'stations:read',
   },
   {
+    to: '/local-controllers',
+    labelKey: 'nav.localControllers',
+    icon: Router,
+    order: 32,
+    requiredPermission: 'stations:read',
+    isVisible: (flags) => flags.localControllerEnabled,
+  },
+  {
     to: '/sims',
     labelKey: 'nav.sims',
     icon: Microchip,
@@ -127,14 +135,6 @@ export const NAV_ENTRIES: readonly NavEntry[] = [
     // Hidden until the caller may see a SIM; the page stays reachable by URL, from
     // Settings and from the station SIM tab, so the first SIM can be added.
     isVisible: (flags) => flags.simEnabled && flags.simsExist,
-  },
-  {
-    to: '/local-controllers',
-    labelKey: 'nav.localControllers',
-    icon: Router,
-    order: 36,
-    requiredPermission: 'stations:read',
-    isVisible: (flags) => flags.localControllerEnabled,
   },
   // Operations
   {

@@ -103,6 +103,10 @@ const ACTIONS_HEADER: Record<CardHeaderActionsPosition, string> = {
   wrap: 'flex flex-row flex-wrap items-center justify-between gap-2 p-6',
 };
 
+/** A stacked or fill header with a filter bar: see `filterBar`. */
+const FILTER_TITLE_ROW_HEADER =
+  'grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 p-6 sm:flex sm:flex-row sm:items-center sm:justify-between sm:gap-2';
+
 interface CardHeaderPlainProps extends React.HTMLAttributes<HTMLDivElement> {
   variant?: 'default' | 'stat' | undefined;
 }
@@ -124,6 +128,11 @@ export interface CardHeaderActionsProps extends Omit<
   titleClassName?: string | undefined;
   /** Items in the title row beside the title (`wrap` position): sibling navigation, badges. */
   titleAside?: React.ReactNode;
+  /**
+   * The inline `ListFilterBar`: at the right end of the title row on phones (right-aligned
+   * without a title), after `actions` from `sm`.
+   */
+  filterBar?: React.ReactNode;
 }
 
 type CardHeaderProps = CardHeaderPlainProps | CardHeaderActionsProps;
@@ -139,10 +148,33 @@ const CardHeader = React.forwardRef<HTMLDivElement, CardHeaderProps>((props, ref
       actionsClassName,
       titleClassName,
       titleAside,
+      filterBar,
       className,
       ...rest
     } = props;
     const wrap = actionsPosition === 'wrap';
+    const hasActions = actions != null && actions !== false;
+    const hasFilterBar = filterBar != null && filterBar !== false;
+    // Stacked headers keep the filter bar on the title row on phones: a two-column grid
+    // below `sm` (title, filter bar; the actions on their own row), the usual row from `sm`.
+    const filterOnTitleRow =
+      hasFilterBar && (actionsPosition === 'stacked' || actionsPosition === 'fill');
+    const filterBarNode = hasFilterBar ? (
+      <div
+        className={cn(
+          'flex shrink-0 items-center gap-2',
+          filterOnTitleRow ? 'col-start-2 row-start-1 justify-self-end' : 'ml-auto',
+          // Under a description, center on the 24 px title line instead of the whole block.
+          filterOnTitleRow &&
+            title != null &&
+            description != null &&
+            'self-start -my-2 sm:my-0 sm:self-auto',
+        )}
+        data-testid="card-header-filter-bar"
+      >
+        {filterBar}
+      </div>
+    ) : null;
     const titleNode =
       title != null ? (
         <CardTitle className={cn(wrap && 'min-w-0 truncate', titleClassName)}>{title}</CardTitle>
@@ -151,7 +183,10 @@ const CardHeader = React.forwardRef<HTMLDivElement, CardHeaderProps>((props, ref
       <div
         ref={ref}
         data-variant={variant}
-        className={cn(ACTIONS_HEADER[actionsPosition], className)}
+        className={cn(
+          filterOnTitleRow ? FILTER_TITLE_ROW_HEADER : ACTIONS_HEADER[actionsPosition],
+          className,
+        )}
         {...rest}
       >
         {wrap ? (
@@ -165,18 +200,21 @@ const CardHeader = React.forwardRef<HTMLDivElement, CardHeaderProps>((props, ref
             {description != null && <CardDescription>{description}</CardDescription>}
           </div>
         )}
-        {actions != null && actions !== false && (
+        {hasActions && (
           <div
             className={cn(
               'flex flex-wrap items-center gap-2',
               actionsPosition === 'inline' && 'shrink-0',
               actionsPosition === 'fill' && 'sm:min-w-0 sm:flex-1 sm:justify-end',
+              filterOnTitleRow && 'col-span-2 sm:ml-auto',
               actionsClassName,
             )}
           >
             {actions}
+            {!filterOnTitleRow && filterBarNode}
           </div>
         )}
+        {(filterOnTitleRow || !hasActions) && filterBarNode}
       </div>
     );
   }

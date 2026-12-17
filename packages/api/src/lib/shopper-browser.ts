@@ -10,7 +10,7 @@ import { ERROR_CODES } from './error-codes.generated.js';
  * The shopper's browser for a 3D Secure round trip (plan P10 Part B). The
  * client sends its page origin and the browser info its card UI collected;
  * the return URL the issuer sends the shopper back to is always built here
- * from PORTAL_URL or CSMS_URL, never taken from the client.
+ * from the portal URL (Company Portal URL or PORTAL_URL) or CSMS_URL, never taken from the client.
  */
 export const shopperBrowserBody = z
   .object({

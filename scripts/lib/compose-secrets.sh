@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Sourced by scripts/docker-build.sh (tests: scripts/docker-build.test.sh).
+# Sourced by scripts/docker-build.sh and scripts/ensure-env.sh (tests:
+# scripts/docker-build.test.sh).
 #
 # ensure_compose_secrets <env file> <database volume exists: yes|no>
 #
@@ -51,6 +52,24 @@ env_file_set() {
   fi
   cat "$tmp" > "$file"
   rm -f "$tmp"
+}
+
+# Prints the Compose project name: COMPOSE_PROJECT_NAME from the shell, else
+# from the env file, else evtivity (the `name:` of docker-compose.yml). Compose
+# reads COMPOSE_PROJECT_NAME the same way, so the volume names match.
+compose_project_name() {
+  local file="$1" name="${COMPOSE_PROJECT_NAME:-}"
+  [ -n "$name" ] || name="$(env_file_value "$file" COMPOSE_PROJECT_NAME)"
+  printf '%s\n' "${name:-evtivity}"
+}
+
+# Copies the example file to the env file when the env file does not exist.
+ensure_env_file() {
+  local file="$1" example="$2"
+  if [ ! -f "$file" ]; then
+    cp "$example" "$file"
+    echo "Created $(basename "$file") from $(basename "$example")."
+  fi
 }
 
 compose_random_secret() {

@@ -15,6 +15,7 @@ import {
   existingDashboardSiteIds,
   getUserDashboardLayout,
   isFleetEnabled,
+  isLocalControllerEnabled,
   saveUserDashboardLayout,
 } from '@evtivity/database';
 import {
@@ -32,6 +33,7 @@ import { requestHasPermission, selfService } from '../middleware/rbac.js';
 import { getUserSiteIds } from '../lib/site-access.js';
 import { isFleetUser } from '../lib/fleet-scope.js';
 import { siteInScope } from '../lib/site-scope.js';
+import { anySimProviderEnabled, readSimSettings } from '../lib/sim.js';
 import { zodSchema } from '../lib/zod-schema.js';
 import { errorWith, itemResponse } from '../lib/response-schemas.js';
 import { ERROR_CODES } from '../lib/error-codes.generated.js';
@@ -105,16 +107,27 @@ type LayoutReplyItem = DashboardLayout['charts'][number] & { siteUnavailable?: t
 /**
  * Whose layout it is: a fleet user sees its fleet items by default, and while
  * the Fleets feature is off no fleet item is in any layout. A user with a site
- * that has load management on sees the load management chart by default.
+ * that has load management on sees the load management chart by default. The
+ * Local Controller charts are in a layout only while the Local Controllers
+ * switch is on, the SIM charts only while a SIM provider is switched on.
  */
 async function layoutAudience(request: FastifyRequest): Promise<DashboardLayoutAudience> {
   const { userId } = request.user as JwtPayload;
-  const [fleetUser, fleetsEnabled, loadManagementSites] = await Promise.all([
-    isFleetUser(userId),
-    isFleetEnabled(),
-    hasLoadManagementSite(request, userId),
-  ]);
-  return { fleetUser, fleetsEnabled, loadManagementSites };
+  const [fleetUser, fleetsEnabled, loadManagementSites, localControllersEnabled, simSettings] =
+    await Promise.all([
+      isFleetUser(userId),
+      isFleetEnabled(),
+      hasLoadManagementSite(request, userId),
+      isLocalControllerEnabled(),
+      readSimSettings(),
+    ]);
+  return {
+    fleetUser,
+    fleetsEnabled,
+    loadManagementSites,
+    localControllersEnabled,
+    simProvidersEnabled: anySimProviderEnabled(simSettings),
+  };
 }
 
 /**
@@ -207,9 +220,15 @@ export function userDashboardLayoutRoutes(app: FastifyInstance): void {
       if (problem != null) {
         return res.status(400).send({ error: problem, code: ERROR_CODES.VALIDATION_ERROR });
       }
-      // Stored with the fleet items while Fleets is off, so they keep their place.
+      // Stored with the fleet, Local Controller and SIM items while their
+      // feature is off, so they keep their place.
       const audience = await layoutAudience(request);
-      const layout = resolveDashboardLayout(request.body, { ...audience, fleetsEnabled: true });
+      const layout = resolveDashboardLayout(request.body, {
+        ...audience,
+        fleetsEnabled: true,
+        localControllersEnabled: true,
+        simProvidersEnabled: true,
+      });
       const allowed = await accessibleSites(userId, layout);
       // A site outside the user's scope answers like a missing one.
       if (layout.charts.some((c) => typeof c.siteId === 'string' && !allowed.has(c.siteId))) {

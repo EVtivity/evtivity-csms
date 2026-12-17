@@ -298,6 +298,26 @@ export const stationWebPaymentConfigs = pgTable('station_web_payment_configs', {
   totpLength: integer('totp_length').notNull(),
   totpVersion: varchar('totp_version', { length: 10 }).notNull(),
   urlTemplate: text('url_template').notNull(),
+  // WebPaymentsCtrlr.QRCodeQuality the station accepted at the last Enable or
+  // Rotate; null when none was sent or the station did not accept it.
+  qrCodeQuality: varchar('qr_code_quality', { length: 10 }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
+
+// The EVSE holds the CSMS sent after a valid dynamic QR code scan
+// (NotifyWebPaymentStarted, OCPP 2.1 C25.FR.21), one row per EVSE. A new hold
+// goes out only after held_until and only for a code newer than the last one.
+export const stationWebPaymentHolds = pgTable(
+  'station_web_payment_holds',
+  {
+    stationId: text('station_id')
+      .notNull()
+      .references(() => chargingStations.id, { onDelete: 'cascade' }),
+    evseId: integer('evse_id').notNull(),
+    heldUntil: timestamp('held_until', { withTimezone: true }).notNull(),
+    codeStartedAt: timestamp('code_started_at', { withTimezone: true }).notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.stationId, t.evseId] })],
+);

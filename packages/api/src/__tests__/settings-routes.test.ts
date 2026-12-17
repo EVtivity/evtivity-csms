@@ -54,6 +54,7 @@ vi.mock('../lib/site-access.js', async () =>
 );
 
 vi.mock('@evtivity/database', () => ({
+  clearCompanyPortalUrlCache: vi.fn(),
   isDriverRfidSelfServiceEnabled: vi.fn(() => Promise.resolve(true)),
   clearDriverRfidSelfServiceCache: vi.fn(),
   RFID_SELF_SERVICE_SETTING_KEY: 'portal.rfidSelfServiceEnabled',
@@ -350,7 +351,9 @@ describe('Settings routes', () => {
     }
   });
 
-  it('GET /v1/portal/branding keeps the company.portalUrl the operator set', async () => {
+  it('GET /v1/portal/branding returns the resolved portal URL', async () => {
+    const { portalUrl } = await import('../lib/portal-url.js');
+    vi.mocked(portalUrl).mockResolvedValueOnce('https://charge.example.com');
     setupDbResults([{ key: 'company.portalUrl', value: 'https://charge.example.com' }]);
     const response = await app.inject({ method: 'GET', url: '/portal/branding' });
     expect(response.json().portalUrl).toBe('https://charge.example.com');
@@ -1300,6 +1303,77 @@ describe('Settings routes', () => {
       expect(clearSystemSettingsCache).toHaveBeenCalled();
     },
   );
+
+  it.each([
+    ['https://portal.example.com/', 'https://portal.example.com'],
+    ['  https://example.com/portal//  ', 'https://example.com/portal'],
+    ['', ''],
+  ])('PUT /v1/settings/company.portalUrl stores %j as %j', async (value, stored) => {
+    vi.mocked(db.insert).mockClear();
+    setupDbResults([], [{ key: 'company.portalUrl', value: stored }]);
+    const response = await app.inject({
+      method: 'PUT',
+      url: '/settings/company.portalUrl',
+      headers: { authorization: `Bearer ${token}` },
+      payload: { value },
+    });
+    expect(response.statusCode).toBe(200);
+    const insertChain = vi.mocked(db.insert).mock.results.at(-1)?.value as {
+      values: ReturnType<typeof vi.fn>;
+    };
+    expect(insertChain.values).toHaveBeenCalledWith({ key: 'company.portalUrl', value: stored });
+  });
+
+  it.each([
+    ['https://portal.example.com/?ref=1'],
+    ['https://portal.example.com/#x'],
+    ['https://user:pw@portal.example.com'],
+    ['ftp://portal.example.com'],
+    ['portal.example.com'],
+    [42],
+  ])('PUT /v1/settings/company.portalUrl refuses %j', async (value) => {
+    vi.mocked(db.insert).mockClear();
+    const response = await app.inject({
+      method: 'PUT',
+      url: '/settings/company.portalUrl',
+      headers: { authorization: `Bearer ${token}` },
+      payload: { value },
+    });
+    expect(response.statusCode).toBe(400);
+    expect(response.json().code).toBe('VALIDATION_ERROR');
+    expect(response.json().error).toMatch(/^company\.portalUrl must be empty or an absolute http/);
+    expect(db.insert).not.toHaveBeenCalled();
+  });
+
+  it('PUT /v1/settings/company.portalUrl takes only https in production, http on localhost', async () => {
+    const { config } = await import('../lib/config.js');
+    const mutable = config as { NODE_ENV: string };
+    const previous = mutable.NODE_ENV;
+    mutable.NODE_ENV = 'production';
+    try {
+      vi.mocked(db.insert).mockClear();
+      const refused = await app.inject({
+        method: 'PUT',
+        url: '/settings/company.portalUrl',
+        headers: { authorization: `Bearer ${token}` },
+        payload: { value: 'http://portal.example.com' },
+      });
+      expect(refused.statusCode).toBe(400);
+      expect(refused.json().error).toMatch(/absolute https URL/);
+      expect(db.insert).not.toHaveBeenCalled();
+
+      setupDbResults([], [{ key: 'company.portalUrl', value: 'http://localhost:7101' }]);
+      const loopback = await app.inject({
+        method: 'PUT',
+        url: '/settings/company.portalUrl',
+        headers: { authorization: `Bearer ${token}` },
+        payload: { value: 'http://localhost:7101/' },
+      });
+      expect(loopback.statusCode).toBe(200);
+    } finally {
+      mutable.NODE_ENV = previous;
+    }
+  });
 
   it('PUT /v1/settings/company.country refuses an unknown country (M1)', async () => {
     vi.mocked(db.insert).mockClear();

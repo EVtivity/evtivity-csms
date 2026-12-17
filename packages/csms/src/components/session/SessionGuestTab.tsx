@@ -6,7 +6,7 @@ import { ExternalLink } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { TabPanel } from '@/components/ui/tab-panel';
 import { CopyableId } from '@/components/copyable-id';
-import { PORTAL_BASE_URL } from '@/lib/config';
+import { usePortalBaseUrl } from '@/hooks/use-portal-base-url';
 import { formatDateTime } from '@/lib/timezone';
 import { providerLabel } from '@/payments/provider-label';
 
@@ -44,7 +44,7 @@ export function SessionGuestTab({
   formatCents,
 }: SessionGuestTabProps): React.JSX.Element {
   const { t } = useTranslation();
-  const portalUrl = `${PORTAL_BASE_URL}/guest-session/${guest.sessionToken}`;
+  const portalUrl = `${usePortalBaseUrl()}/guest-session/${guest.sessionToken}`;
 
   return (
     <TabPanel title={t('sessions.guestSessionTab')} bodyClassName="space-y-3">

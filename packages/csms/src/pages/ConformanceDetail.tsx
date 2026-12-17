@@ -266,52 +266,50 @@ export function ConformanceDetail(): React.JSX.Element {
         <TabsContent value="results">
           <TabPanel
             title={t('conformance.testResults')}
-            actions={
-              <>
-                <ListFilterBar
-                  layout="inline"
-                  filters={
-                    <>
-                      <Select
-                        aria-label={t('common.filterByModule')}
-                        className="w-[180px]"
-                        value={moduleFilter}
-                        onChange={(e) => {
-                          setModuleFilter(e.target.value);
-                        }}
-                      >
-                        <option value="all">{t('conformance.allModules')}</option>
-                        {modules.map((m) => (
-                          <option key={m} value={m}>
-                            {m}
-                          </option>
-                        ))}
-                      </Select>
-                      <Select
-                        aria-label={t('common.filterByStatus')}
-                        className="w-[140px]"
-                        value={statusFilter}
-                        onChange={(e) => {
-                          setStatusFilter(e.target.value);
-                        }}
-                      >
-                        <option value="all">{t('conformance.allStatuses')}</option>
-                        <option value="passed">{t('conformance.passed')}</option>
-                        <option value="failed">{t('conformance.failed')}</option>
-                        <option value="skipped">{t('conformance.skipped')}</option>
-                        <option value="error">{t('conformance.errors')}</option>
-                        <option value="notApplicable">{t('conformance.notApplicable')}</option>
-                      </Select>
-                    </>
-                  }
-                  activeCount={
-                    [
-                      moduleFilter !== 'all' ? moduleFilter : '',
-                      statusFilter !== 'all' ? statusFilter : '',
-                    ].filter(Boolean).length
-                  }
-                />
-              </>
+            filterBar={
+              <ListFilterBar
+                layout="inline"
+                filters={
+                  <>
+                    <Select
+                      aria-label={t('common.filterByModule')}
+                      className="w-[180px]"
+                      value={moduleFilter}
+                      onChange={(e) => {
+                        setModuleFilter(e.target.value);
+                      }}
+                    >
+                      <option value="all">{t('conformance.allModules')}</option>
+                      {modules.map((m) => (
+                        <option key={m} value={m}>
+                          {m}
+                        </option>
+                      ))}
+                    </Select>
+                    <Select
+                      aria-label={t('common.filterByStatus')}
+                      className="w-[140px]"
+                      value={statusFilter}
+                      onChange={(e) => {
+                        setStatusFilter(e.target.value);
+                      }}
+                    >
+                      <option value="all">{t('conformance.allStatuses')}</option>
+                      <option value="passed">{t('conformance.passed')}</option>
+                      <option value="failed">{t('conformance.failed')}</option>
+                      <option value="skipped">{t('conformance.skipped')}</option>
+                      <option value="error">{t('conformance.errors')}</option>
+                      <option value="notApplicable">{t('conformance.notApplicable')}</option>
+                    </Select>
+                  </>
+                }
+                activeCount={
+                  [
+                    moduleFilter !== 'all' ? moduleFilter : '',
+                    statusFilter !== 'all' ? statusFilter : '',
+                  ].filter(Boolean).length
+                }
+              />
             }
           >
             <Table>

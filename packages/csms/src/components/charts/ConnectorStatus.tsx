@@ -47,6 +47,7 @@ import { UnplugIconButton } from '@/components/unplug-icon-button';
 import { useToast } from '@/components/ui/toast';
 import { getErrorMessage } from '@/lib/error-message';
 import { guestChargeUrl } from '@/lib/guest-charge-url';
+import { usePortalBaseUrl } from '@/hooks/use-portal-base-url';
 import { api } from '@/lib/api';
 import { Select } from '@/components/ui/select';
 import { isOcpp2x } from '@evtivity/lib/ocpp-version';
@@ -168,6 +169,7 @@ export function ConnectorStatus({
   const units = usesUnits ? loadedUnits : [];
   const { t } = useTranslation();
   const typeLabel = useConnectorTypeLabel();
+  const portalBaseUrl = usePortalBaseUrl();
   const data = evses ?? [];
   const queryClient = useQueryClient();
   const { toast } = useToast();
@@ -597,7 +599,7 @@ export function ConnectorStatus({
             />
           )}
           <LinkIconButton
-            href={guestChargeUrl(stationOcppId, evse.evseId)}
+            href={guestChargeUrl(portalBaseUrl, stationOcppId, evse.evseId)}
             title={t('stations.openGuestCharger')}
           />
           {ocppProtocol !== 'ocpp1.6' && (

@@ -2,14 +2,21 @@
 set -euo pipefail
 
 # Local Docker build/test harness. Brings up the full stack from source via
-# docker compose with a clean Postgres volume, then seeds the database.
+# docker compose, optionally with a clean Postgres volume, then seeds the
+# database. Needs only Docker: the seed runs in the migrate image.
 # Used to smoke-test the build images locally before tagging a release.
 #
-# Seed strategy: `npm run db:seed -- --apply-config` (admin + roles +
+# Seed strategy (after a wipe): scripts/docker-seed.sh --apply-config
+# --dev-stations, which runs `npm run seed -- --apply-config` (admin + roles +
 # settings with seed.config.json applied, honors SEED_DEMO from .env) then
-# `npm run db:seed:dev` (minimal dev fixture from
+# `npm run seed:dev` (minimal dev fixture from
 # packages/database/src/seed-dev-stations.ts) for testing without the full
 # demo dataset.
+#
+# Project name: COMPOSE_PROJECT_NAME (shell or .env), default evtivity. A
+# second stack on the same machine needs its own name and free host ports
+# (CSMS_PORT, PORTAL_PORT, API_PORT, OCPP_PORT, OCPI_PORT, POSTGRES_PORT,
+# REDIS_PORT, OCPP_TLS_PORT, OCPP_INSPECT_PORT in .env).
 
 unset DOCKER_HOST DOCKER_TLS_VERIFY DOCKER_CERT_PATH MINIKUBE_ACTIVE_DOCKERD
 
@@ -18,18 +25,30 @@ REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 # shellcheck source=lib/compose-secrets.sh
 . "$REPO_ROOT/scripts/lib/compose-secrets.sh"
 
-# Host-side seed scripts read .env, as the docker-compose containers do
-# (especially SETTINGS_ENCRYPTION_KEY -- without alignment, the seed writes
-# *Enc settings with one key and the API container decrypts with another).
-# A checkout without .env starts from the template.
-if [ ! -f "$REPO_ROOT/.env" ]; then
-  cp "$REPO_ROOT/.env.example" "$REPO_ROOT/.env"
-  echo "Created .env from .env.example."
-fi
+# Compose and this script read .env. A checkout without .env starts from the
+# template.
+ensure_env_file "$REPO_ROOT/.env" "$REPO_ROOT/.env.example"
 set -a
 # shellcheck disable=SC1091
 . "$REPO_ROOT/.env"
 set +a
+
+PROJECT="$(compose_project_name "$REPO_ROOT/.env")"
+
+# The same project name started from another checkout would be stopped and
+# replaced by this build. Ask first.
+REPO_ROOT_PHYSICAL="$(cd "$REPO_ROOT" && pwd -P)"
+OTHER_DIRS="$(docker ps -a --filter "label=com.docker.compose.project=$PROJECT" \
+  --format '{{.Label "com.docker.compose.project.working_dir"}}' 2> /dev/null | sort -u |
+  grep -vxF -e "$REPO_ROOT" -e "$REPO_ROOT_PHYSICAL" || true)"
+if [ -n "$OTHER_DIRS" ]; then
+  echo "Compose project '$PROJECT' already runs from another checkout: $OTHER_DIRS"
+  echo "This build stops and replaces it. To run both, set COMPOSE_PROJECT_NAME and free host ports in .env."
+  read -rp "Replace project '$PROJECT'? [y/N] " replace
+  if [[ "$replace" != "y" && "$replace" != "Y" ]]; then
+    exit 1
+  fi
+fi
 
 # Collect profile flags based on user choices
 PROFILES=()
@@ -40,22 +59,25 @@ echo "Core services (postgres, redis, api, ocpp, csms, portal, simulator, worker
 echo "Storage: simulator chaos mode (CSS_MODE=chaos) or a large network fills the database fast, mostly ocpp_message_logs and meter_values (2000 stations reached 90 GB)."
 echo ""
 
-# Network binding. The whole point of an explicit BIND_IP is cross-device
-# access (phone, tablet, another laptop on the same LAN). Default to YES so
-# the URLs printed at the end are immediately reachable from any device on
-# the network. Pick "n" to keep the stack loopback-only.
+# Network binding of the user-facing ports. Default YES: bind 0.0.0.0, so the
+# stack answers on localhost and on the LAN IP (phone, tablet, another laptop
+# on the same network). Pick "n" to keep it loopback-only. The answer is saved
+# as BIND_IP in .env, so later `docker compose` commands bind the same way; a
+# BIND_IP already in .env skips the question.
+LAN_IP=$(ipconfig getifaddr en0 2>/dev/null || ipconfig getifaddr en1 2>/dev/null || hostname -I 2>/dev/null | awk '{print $1}' || echo "")
 if [ -z "${BIND_IP:-}" ]; then
-  LAN_IP=$(ipconfig getifaddr en0 2>/dev/null || ipconfig getifaddr en1 2>/dev/null || hostname -I 2>/dev/null | awk '{print $1}' || echo "")
   if [ -n "$LAN_IP" ]; then
-    read -rp "Bind to LAN IP ($LAN_IP) for external access? [Y/n] " bind_ip
+    read -rp "Allow access from other devices on your network ($LAN_IP)? [Y/n] " bind_ip
     if [[ "$bind_ip" == "n" || "$bind_ip" == "N" ]]; then
       export BIND_IP="127.0.0.1"
     else
-      export BIND_IP="$LAN_IP"
+      export BIND_IP="0.0.0.0"
     fi
   else
     export BIND_IP="127.0.0.1"
   fi
+  env_file_set "$REPO_ROOT/.env" BIND_IP "$BIND_IP"
+  echo "Saved BIND_IP=$BIND_IP in .env."
 fi
 
 # Tools: pgadmin, mailpit, notify-sink (driver SMS and push), ftp, sftp and file-receiver
@@ -94,7 +116,7 @@ fi
 # write random ones into .env (scripts/lib/compose-secrets.sh). A database
 # volume that stays keeps the settings key its stored credentials need.
 VOLUME_EXISTS=no
-if [ "$RESTART_DATA" != "y" ] && docker volume inspect evtivity_pgdata > /dev/null 2>&1; then
+if [ "$RESTART_DATA" != "y" ] && docker volume inspect "${PROJECT}_pgdata" > /dev/null 2>&1; then
   VOLUME_EXISTS=yes
 fi
 ensure_compose_secrets "$REPO_ROOT/.env" "$VOLUME_EXISTS"
@@ -104,6 +126,7 @@ set -a
 set +a
 
 echo ""
+echo "Compose project: $PROJECT"
 if [ "$BIND_IP" != "127.0.0.1" ]; then
   echo "Bind IP: $BIND_IP (LAN)"
   echo "Infrastructure ports (postgres, tools, monitoring): ${INFRA_BIND_IP:-127.0.0.1}"
@@ -131,8 +154,17 @@ else
     pgadmin mailpit notify-sink ftp sftp file-receiver prometheus grafana loki alloy 2>/dev/null || true
 fi
 
-# Wait for TLS port to free up
-while lsof -i :8443 >/dev/null 2>&1; do sleep 1; done
+# Wait for the OCPP TLS port to free up after the ocpp container stopped.
+TLS_PORT="${OCPP_TLS_PORT:-8443}"
+waited=0
+while lsof -i ":$TLS_PORT" >/dev/null 2>&1; do
+  if [ "$waited" -ge 30 ]; then
+    echo "Port $TLS_PORT (OCPP TLS) is still in use by another process. Stop it, or set OCPP_TLS_PORT in .env." >&2
+    exit 1
+  fi
+  sleep 1
+  waited=$((waited + 1))
+done
 
 # Bring up data services first so the seed scripts can run against postgres
 # while the simulator/api are still down. The simulator caches css_stations.id
@@ -170,20 +202,11 @@ docker compose up --no-deps --build migrate
 
 if [ "$RESTART_DATA" = "y" ]; then
   echo ""
-  # The seed scripts run on the host and resolve `@evtivity/lib` to its compiled
-  # `dist/`. New lib exports (like STATION_MESSAGE_DEFAULTS) only land in `dist/`
-  # when lib is built. Compile lib + database before seeding so a fresh checkout
-  # never fails with "module does not provide an export named X".
-  echo "Building lib + database for host-side seed..."
-  npm run build --workspace=@evtivity/lib --workspace=@evtivity/database
-
-  echo ""
-  echo "Seeding database..."
+  # The seed runs in the migrate image just built, so the host needs no Node.js.
   # The database was just wiped, so seed.config.json (and REGISTRATION_POLICY)
-  # replace the migration defaults. A plain `npm run db:seed` only adds
-  # missing settings and never overwrites existing ones.
-  npm run db:seed -- --apply-config
-  npm run db:seed:dev
+  # replace the migration defaults. A plain seed only adds missing settings and
+  # never overwrites existing ones.
+  "$REPO_ROOT/scripts/docker-seed.sh" --apply-config --dev-stations
 else
   echo ""
   echo "Skipping seed (data services preserved)."
@@ -197,10 +220,20 @@ echo ""
 echo "Starting application services..."
 docker compose ${PROFILES[@]+"${PROFILES[@]}"} up -d --build
 
+# 0.0.0.0 answers on every address: print localhost, and the LAN IP for other devices.
+HOST="$BIND_IP"
+if [ "$BIND_IP" = "0.0.0.0" ]; then
+  HOST="localhost"
+fi
 echo ""
-echo "CSMS:     http://${BIND_IP}:${CSMS_PORT:-7100}"
-echo "Portal:   http://${BIND_IP}:${PORTAL_PORT:-7101}"
-echo "API:      http://${BIND_IP}:${API_PORT:-7102}"
-echo "OCPP:     ws://${BIND_IP}:${OCPP_PORT:-7103}"
-echo "OCPP TLS: wss://${BIND_IP}:8443"
-echo "OCPI:     http://${BIND_IP}:${OCPI_PORT:-7104}"
+echo "CSMS:     http://${HOST}:${CSMS_PORT:-7100}"
+echo "Portal:   http://${HOST}:${PORTAL_PORT:-7101}"
+echo "API docs: http://${HOST}:${API_PORT:-7102}/docs"
+echo "OCPP:     ws://${HOST}:${OCPP_PORT:-7103}"
+echo "OCPP TLS: wss://${HOST}:${TLS_PORT}"
+if [[ " ${PROFILES[*]:-} " == *" ocpi "* ]]; then
+  echo "OCPI:     http://${HOST}:${OCPI_PORT:-7104}"
+fi
+if [ "$BIND_IP" = "0.0.0.0" ] && [ -n "$LAN_IP" ]; then
+  echo "From other devices on your network, use $LAN_IP in place of localhost."
+fi

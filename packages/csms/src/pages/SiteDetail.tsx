@@ -383,43 +383,41 @@ export function SiteDetail(): React.JSX.Element {
           <TabsContent value="sessions">
             <TabPanel
               title={t('sessions.title')}
-              actions={
-                <>
-                  <ListFilterBar
-                    layout="inline"
-                    filters={
-                      <>
-                        <StationIdCombobox
-                          aria-label={t('common.filterByStation')}
-                          value={sessionsStationId}
-                          siteId={id}
-                          placeholder={t('sessions.allStations')}
-                          onChange={(stationId) => {
-                            setSessionsStationId(stationId);
-                            setSessionsPage(1);
-                          }}
-                          className="sm:w-56"
-                        />
-                        <Select
-                          aria-label={t('common.filterByStatus')}
-                          value={sessionsStatus}
-                          onChange={(e) => {
-                            setSessionsStatus(e.target.value);
-                            setSessionsPage(1);
-                          }}
-                          className="sm:w-44"
-                        >
-                          <option value="">{t('sessions.allStatuses')}</option>
-                          <option value="active">{t('status.active')}</option>
-                          <option value="idling">{t('status.idle')}</option>
-                          <option value="completed">{t('status.completed')}</option>
-                          <option value="faulted">{t('status.faulted')}</option>
-                        </Select>
-                      </>
-                    }
-                    activeCount={[sessionsStationId, sessionsStatus].filter(Boolean).length}
-                  />
-                </>
+              filterBar={
+                <ListFilterBar
+                  layout="inline"
+                  filters={
+                    <>
+                      <StationIdCombobox
+                        aria-label={t('common.filterByStation')}
+                        value={sessionsStationId}
+                        siteId={id}
+                        placeholder={t('sessions.allStations')}
+                        onChange={(stationId) => {
+                          setSessionsStationId(stationId);
+                          setSessionsPage(1);
+                        }}
+                        className="sm:w-56"
+                      />
+                      <Select
+                        aria-label={t('common.filterByStatus')}
+                        value={sessionsStatus}
+                        onChange={(e) => {
+                          setSessionsStatus(e.target.value);
+                          setSessionsPage(1);
+                        }}
+                        className="sm:w-44"
+                      >
+                        <option value="">{t('sessions.allStatuses')}</option>
+                        <option value="active">{t('status.active')}</option>
+                        <option value="idling">{t('status.idle')}</option>
+                        <option value="completed">{t('status.completed')}</option>
+                        <option value="faulted">{t('status.faulted')}</option>
+                      </Select>
+                    </>
+                  }
+                  activeCount={[sessionsStationId, sessionsStatus].filter(Boolean).length}
+                />
               }
             >
               <SessionsTable

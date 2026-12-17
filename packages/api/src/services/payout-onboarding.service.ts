@@ -39,7 +39,10 @@ export interface PayoutInvite {
 const invalidToken = (): AppError =>
   new AppError('Invalid or expired onboarding link', 400, 'INVALID_TOKEN');
 
-/** The public onboarding page of a token (also the Stripe `refresh_url`). */
+/**
+ * The public onboarding page of a token (also the Stripe `refresh_url`). Links
+ * that carry a one-time token stay on PORTAL_URL (owner decision 2026-12-17).
+ */
 export function payoutOnboardingUrl(rawToken: string): string {
   return `${config.PORTAL_URL}/payout-onboarding?token=${encodeURIComponent(rawToken)}`;
 }

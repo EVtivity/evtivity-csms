@@ -57,7 +57,11 @@ const mockPaymentContext = vi.fn(() => paymentCtx);
 vi.mock('../lib/payments.js', () => ({
   guestEventDeps: (...args: unknown[]) => mockGuestEventDeps(...(args as [])),
   paymentContext: (...args: unknown[]) => mockPaymentContext(...(args as [])),
-  terminalFlowDeps: () => ({ payments: paymentCtx, logger: mockLog, portalUrl: 'http://portal' }),
+  terminalFlowDeps: () => ({
+    payments: paymentCtx,
+    logger: mockLog,
+    portalUrl: () => Promise.resolve('http://portal'),
+  }),
 }));
 
 const mockFinishTerminalSession = vi.fn().mockResolvedValue({ kind: 'none' });
@@ -329,7 +333,7 @@ describe('createGuestSessionWorker', () => {
     // A terminal-paid session shows its receipt link after the finalization.
     expect(mockFinishTerminalSession).toHaveBeenCalledWith(
       'ses_42',
-      expect.objectContaining({ portalUrl: 'http://portal' }),
+      expect.objectContaining({ portalUrl: expect.any(Function) }),
     );
     expect(mockLogJobCompleted).toHaveBeenCalledTimes(1);
   });

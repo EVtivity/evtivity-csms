@@ -33,7 +33,7 @@ services:
     # not reachable from the network. INFRA_BIND_IP widens them. Redis and the
     # Node inspector (9229) stay on 127.0.0.1. User-facing ports use BIND_IP.
     ports:
-      - '${INFRA_BIND_IP:-127.0.0.1}:5433:5432'
+      - '${INFRA_BIND_IP:-127.0.0.1}:${POSTGRES_PORT:-5433}:5432'
     environment:
       POSTGRES_USER: evtivity
       POSTGRES_PASSWORD: evtivity
@@ -64,7 +64,7 @@ services:
       REDIS_WORKER_PASSWORD: ${REDIS_WORKER_PASSWORD:-worker-dev-password}
       REDIS_CSS_PASSWORD: ${REDIS_CSS_PASSWORD:-css-dev-password}
     ports:
-      - '127.0.0.1:6379:6379'
+      - '127.0.0.1:${REDIS_PORT:-6379}:6379'
     volumes:
       - redisdata:/data
       - ./docker/redis:/usr/local/etc/redis:ro
@@ -179,8 +179,8 @@ services:
     stop_grace_period: 30s
     ports:
       - '${BIND_IP:-0.0.0.0}:${OCPP_PORT:-7103}:${OCPP_PORT:-7103}'
-      - '${BIND_IP:-0.0.0.0}:8443:8443'
-      - '127.0.0.1:9229:9229'
+      - '${BIND_IP:-0.0.0.0}:${OCPP_TLS_PORT:-8443}:8443'
+      - '127.0.0.1:${OCPP_INSPECT_PORT:-9229}:9229'
     mem_limit: 4g
     cpus: 2.0
     environment:

@@ -27,6 +27,7 @@ import { PaymentTerminalSettings } from './PaymentTerminalSettings';
 import { percentError, preAuthAmountError } from './payment-amount-validation';
 import { PRE_AUTH_AMOUNT_MAX_CENTS, PRE_AUTH_AMOUNT_MIN_CENTS } from '@evtivity/lib/currency';
 import { PrepaidSettings } from './PrepaidSettings';
+import { WebPaymentSettings } from './WebPaymentSettings';
 import { InvoiceSettings } from './InvoiceSettings';
 import { InvoiceSellerSettings } from './InvoiceSellerSettings';
 import { InvoicePaymentSettings } from './InvoicePaymentSettings';
@@ -421,6 +422,9 @@ export function PaymentSettings({ settings }: PaymentSettingsProps = {}): React.
         {canReadSystemSettings && (
           <TabsTrigger value="prepaid">{t('settings.prepaidSettings')}</TabsTrigger>
         )}
+        {showInvoiceCompanyCards && (
+          <TabsTrigger value="dynamicQr">{t('settings.webPayments.tab')}</TabsTrigger>
+        )}
         {showInvoicesTab && (
           <TabsTrigger value="invoices">{t('settings.invoiceSettings')}</TabsTrigger>
         )}
@@ -443,6 +447,11 @@ export function PaymentSettings({ settings }: PaymentSettingsProps = {}): React.
       {canReadSystemSettings && (
         <TabsContent value="prepaid" className="mt-4 space-y-6">
           <PrepaidSettings settings={settings} readOnly={systemSettingsReadOnly} />
+        </TabsContent>
+      )}
+      {showInvoiceCompanyCards && (
+        <TabsContent value="dynamicQr" className="mt-4 space-y-6">
+          <WebPaymentSettings settings={settings} readOnly={systemSettingsReadOnly} />
         </TabsContent>
       )}
       {showInvoicesTab && (

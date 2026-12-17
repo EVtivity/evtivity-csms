@@ -154,9 +154,9 @@ describe('AI Insights entry', () => {
 });
 
 describe('SIMs entry', () => {
-  it('sits after Stations, needs sims:read and shows only while the SIM features are on', () => {
+  it('sits after Local Controllers, needs sims:read and shows only while the SIM features are on', () => {
     const order = NAV_ENTRIES.map((e) => e.to);
-    expect(order.indexOf('/sims')).toBe(order.indexOf('/stations') + 1);
+    expect(order.indexOf('/sims')).toBe(order.indexOf('/local-controllers') + 1);
     expect(visibleNavEntries(['sims:read'], ALL_ON, true).map((e) => e.to)).toContain('/sims');
     expect(visibleNavEntries(['stations:read'], ALL_ON, true).map((e) => e.to)).not.toContain(
       '/sims',
@@ -174,6 +174,11 @@ describe('SIMs entry', () => {
 });
 
 describe('Local Controllers entry', () => {
+  it('sits directly below Stations', () => {
+    const order = NAV_ENTRIES.map((e) => e.to);
+    expect(order.indexOf('/local-controllers')).toBe(order.indexOf('/stations') + 1);
+  });
+
   it('shows only while Local Controllers are on (off by default)', () => {
     const on = visibleNavEntries(['stations:read'], ALL_ON, true).map((e) => e.to);
     expect(on).toContain('/local-controllers');

@@ -79,4 +79,12 @@ describe('CSMS control height (40 px)', () => {
       expect.arrayContaining(['h-10', 'w-auto']),
     );
   });
+
+  it('caps a select at its column and truncates a long option', () => {
+    render(<Select aria-label="select" className="w-auto" />);
+    // A custom SIM timeline range ran past the card edge on a 412 px phone.
+    expect(classesOf(screen.getByLabelText('select'))).toEqual(
+      expect.arrayContaining(['max-w-full', 'truncate']),
+    );
+  });
 });

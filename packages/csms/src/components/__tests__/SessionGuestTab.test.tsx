@@ -10,6 +10,9 @@ vi.mock('react-i18next', () => ({
   }),
 }));
 vi.mock('@/lib/auth', () => ({ useHasPermission: () => true }));
+vi.mock('@/hooks/use-portal-base-url', () => ({
+  usePortalBaseUrl: () => 'https://portal.example.com',
+}));
 
 import { SessionGuestTab } from '../session/SessionGuestTab';
 

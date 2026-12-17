@@ -8,6 +8,11 @@ import {
   LIST_PAGE_SIZE_MIN,
   LIST_PAGE_SIZE_SETTING_KEYS,
 } from '@evtivity/lib/list-page-size';
+import {
+  isValidWebPaymentSetting,
+  isWebPaymentSettingKey,
+  webPaymentSettingError,
+} from '@evtivity/lib/web-payment-settings';
 
 // Settings the CSMS edits through the generic settings routes that the readers
 // accept in one form only: a value of another form reads as the default.
@@ -41,7 +46,10 @@ const WHOLE_NUMBER_KEYS: ReadonlyMap<string, { min: number; max: number }> = new
 
 export function isOperationalSettingKey(key: string): boolean {
   return (
-    BOOLEAN_KEYS.has(key) || WHOLE_NUMBER_KEYS.has(key) || key === MAINTENANCE_MESSAGE_TEMPLATE_KEY
+    BOOLEAN_KEYS.has(key) ||
+    WHOLE_NUMBER_KEYS.has(key) ||
+    key === MAINTENANCE_MESSAGE_TEMPLATE_KEY ||
+    isWebPaymentSettingKey(key)
   );
 }
 
@@ -69,6 +77,10 @@ export function normalizeOperationalSetting(
   value: unknown,
 ): { value: unknown } | null {
   if (BOOLEAN_KEYS.has(key)) return typeof value === 'boolean' ? { value } : null;
+  // Dynamic QR code settings: the EVSE hold and the defaults of a new setup.
+  if (isWebPaymentSettingKey(key)) {
+    return isValidWebPaymentSetting(key, value) ? { value } : null;
+  }
   const range = WHOLE_NUMBER_KEYS.get(key);
   if (range != null) {
     return typeof value === 'number' &&
@@ -87,6 +99,7 @@ export function normalizeOperationalSetting(
 /** The 400 message for a refused operational setting value. */
 export function operationalSettingError(key: string): string {
   if (BOOLEAN_KEYS.has(key)) return `${key} must be true or false`;
+  if (isWebPaymentSettingKey(key)) return webPaymentSettingError(key);
   const range = WHOLE_NUMBER_KEYS.get(key);
   if (range != null) {
     return `${key} must be a whole number from ${String(range.min)} to ${String(range.max)}`;

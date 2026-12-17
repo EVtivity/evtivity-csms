@@ -86,6 +86,7 @@ import {
 } from '../lib/payment-site-scope.js';
 import { revokePayoutInvites } from '../services/payout-onboarding.service.js';
 import { config as apiConfig } from '../lib/config.js';
+import { portalUrl } from '../lib/portal-url.js';
 import type { PaginatedResponse } from '../lib/pagination.js';
 import {
   successResponse,
@@ -532,11 +533,11 @@ function registerProviderWebhook(
 
 /**
  * The hostname Apple Pay and Google Pay run on: the guest checkout's origin,
- * PORTAL_URL (the guest start checks the same origin). Null when Stripe cannot
- * verify it: not https, localhost, an IP address or a name without a dot.
+ * the portal URL (the guest start checks the same origin). Null when Stripe
+ * cannot verify it: not https, localhost, an IP address or a name without a dot.
  */
-function portalWalletDomain(): string | null {
-  const url = URL.parse(apiConfig.PORTAL_URL);
+function portalWalletDomain(portal: string): string | null {
+  const url = URL.parse(portal);
   if (url == null || url.protocol !== 'https:') return null;
   const host = url.hostname;
   if (host === 'localhost' || !host.includes('.') || isIP(host.replace(/^\[|\]$/g, '')) !== 0) {
@@ -852,12 +853,16 @@ const walletDomainStatusItem = z
 
 const stripePaymentMethodDomainResponse = z
   .object({
-    portalUrl: z.string().describe('PORTAL_URL of this deployment, the guest checkout origin'),
+    portalUrl: z
+      .string()
+      .describe(
+        'The portal URL of this deployment (Settings > Company > Portal URL, else PORTAL_URL), the guest checkout origin',
+      ),
     domain: z
       .string()
       .nullable()
       .describe(
-        'Hostname of PORTAL_URL that Apple Pay and Google Pay run on; null when PORTAL_URL is not a public https URL Stripe can verify (http, localhost, an IP address)',
+        'Hostname of the portal URL that Apple Pay and Google Pay run on; null when the portal URL is not a public https URL Stripe can verify (http, localhost, an IP address)',
       ),
     registration: z
       .object({
@@ -1609,7 +1614,7 @@ export function paymentRoutes(app: FastifyInstance): void {
         tags: ['Payments'],
         summary: 'Get the Stripe payment method domain of the portal',
         description:
-          'Reads the registration of the portal domain (the hostname of PORTAL_URL) in the Stripe account, which Apple Pay and Google Pay need on the guest checkout, with the status of each wallet. Stripe is not called when PORTAL_URL is not a public https URL (domain null).',
+          'Reads the registration of the portal domain (the hostname of the portal URL: Settings > Company > Portal URL, else PORTAL_URL) in the Stripe account, which Apple Pay and Google Pay need on the guest checkout, with the status of each wallet. Stripe is not called when the portal URL is not a public https URL (domain null).',
         operationId: 'getStripePaymentMethodDomain',
         security: [{ bearerAuth: [] }],
         response: {
@@ -1627,12 +1632,13 @@ export function paymentRoutes(app: FastifyInstance): void {
     },
     async (request, reply) => {
       if (!(await requireAllSiteAccess(request, reply, ALL_SITES_SETTING_NOT_FOUND))) return;
-      const domain = portalWalletDomain();
-      if (domain == null) return { portalUrl: apiConfig.PORTAL_URL, domain, registration: null };
+      const portal = await portalUrl();
+      const domain = portalWalletDomain(portal);
+      if (domain == null) return { portalUrl: portal, domain, registration: null };
       try {
         const provider = await paymentRegistry.getPaymentProvider('stripe');
         const registration = await getProviderPaymentMethodDomain(provider, domain);
-        return { portalUrl: apiConfig.PORTAL_URL, domain, registration };
+        return { portalUrl: portal, domain, registration };
       } catch (err) {
         await sendStripeSetupError(request, reply, err, 'payment method domain');
         return;
@@ -1648,13 +1654,13 @@ export function paymentRoutes(app: FastifyInstance): void {
         tags: ['Payments'],
         summary: 'Register the portal domain with Stripe',
         description:
-          'Registers the portal domain (the hostname of PORTAL_URL) as a payment method domain in the Stripe account, so Apple Pay and Google Pay show on the guest checkout. An existing registration is enabled when disabled, or else checked again by Stripe (validate). Only the platform account is registered: holds to payout accounts are destination charges, which use it. Registrations of other domains are never changed. A restricted key needs the Payment Method Domains write permission.',
+          'Registers the portal domain (the hostname of the portal URL: Settings > Company > Portal URL, else PORTAL_URL) as a payment method domain in the Stripe account, so Apple Pay and Google Pay show on the guest checkout. An existing registration is enabled when disabled, or else checked again by Stripe (validate). Only the platform account is registered: holds to payout accounts are destination charges, which use it. Registrations of other domains are never changed. A restricted key needs the Payment Method Domains write permission.',
         operationId: 'registerStripePaymentMethodDomain',
         security: [{ bearerAuth: [] }],
         response: {
           200: itemResponse(stripePaymentMethodDomainResponse),
           400: errorWith(
-            'PORTAL_URL is not a public https URL, or Stripe is not configured or refused the call',
+            'The portal URL is not a public https URL, or Stripe is not configured or refused the call',
             [
               ERROR_CODES.VALIDATION_ERROR,
               ERROR_CODES.PAYMENT_PROVIDER_NOT_CONFIGURED,
@@ -1670,10 +1676,11 @@ export function paymentRoutes(app: FastifyInstance): void {
     },
     async (request, reply) => {
       if (!(await requireAllSiteAccess(request, reply, ALL_SITES_SETTING_NOT_FOUND))) return;
-      const domain = portalWalletDomain();
+      const portal = await portalUrl();
+      const domain = portalWalletDomain(portal);
       if (domain == null) {
         await reply.status(400).send({
-          error: 'PORTAL_URL is not a public https URL',
+          error: 'The portal URL is not a public https URL',
           code: 'VALIDATION_ERROR',
           details: { portalUrl: 'Stripe verifies only a public https domain' },
         });
@@ -1695,7 +1702,7 @@ export function paymentRoutes(app: FastifyInstance): void {
           { domain, id: registration.id },
           'Stripe payment method domain checked, unchanged',
         );
-        return { portalUrl: apiConfig.PORTAL_URL, domain, registration };
+        return { portalUrl: portal, domain, registration };
       }
       await writeAudit(
         { table: settingAuditLog, idColumn: 'setting_key' },
@@ -1714,7 +1721,7 @@ export function paymentRoutes(app: FastifyInstance): void {
         { domain, id: registration.id, created: before == null },
         'Stripe payment method domain registered',
       );
-      return { portalUrl: apiConfig.PORTAL_URL, domain, registration };
+      return { portalUrl: portal, domain, registration };
     },
   );
 

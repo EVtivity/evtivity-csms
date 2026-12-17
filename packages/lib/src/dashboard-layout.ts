@@ -39,6 +39,16 @@ export interface DashboardWidget {
    * load management on, else hidden by default (offered under Customize).
    */
   loadManagement?: boolean;
+  /**
+   * A Local Controller item: hidden by default, and left out of every layout
+   * while the Local Controllers switch is off.
+   */
+  localController?: boolean;
+  /**
+   * A SIM item: hidden by default, and left out of every layout while no SIM
+   * provider is switched on.
+   */
+  sim?: boolean;
 }
 
 /** Who the layout is resolved for. */
@@ -49,6 +59,10 @@ export interface DashboardLayoutAudience {
   fleetsEnabled?: boolean;
   /** A site of the user has load management on: its load management items are shown by default. */
   loadManagementSites?: boolean;
+  /** The Local Controllers switch is on (default off); off, the Local Controller items are left out. */
+  localControllersEnabled?: boolean;
+  /** A SIM provider is switched on (default off); off, the SIM items are left out. */
+  simProvidersEnabled?: boolean;
 }
 
 export interface DashboardLayoutItem {
@@ -71,7 +85,10 @@ export interface DashboardLayout {
  * dashboard had before layouts existed). The four charts before the fleet
  * charts and the security events card are hidden by default. The 3D site
  * layout (v0.1.49) stands above the map. The fleet charts follow: hidden by
- * default except for fleet users (`fleet`). The finance panels close the list.
+ * default except for fleet users (`fleet`). The finance panels follow, then the
+ * Local Controller charts (hidden by default, only while the Local Controllers
+ * switch is on), and the SIM charts close the list (hidden by default, only
+ * while a SIM provider is switched on).
  */
 export const DASHBOARD_WIDGETS: readonly DashboardWidget[] = [
   { id: 'chart.aiInsights', defaultHidden: false, span: 'full' },
@@ -125,6 +142,20 @@ export const DASHBOARD_WIDGETS: readonly DashboardWidget[] = [
   { id: 'chart.financeOutstandingByAge', defaultHidden: false, span: 'half' },
   { id: 'chart.financeOverdueInvoices', defaultHidden: false, span: 'half' },
   { id: 'chart.financePaymentsToAssign', defaultHidden: false, span: 'half' },
+  // Local Controllers (stations:read): only while the Local Controllers switch is on.
+  { id: 'chart.localControllerStatus', defaultHidden: true, span: 'half', localController: true },
+  {
+    id: 'chart.localControllerHeldMessages',
+    defaultHidden: true,
+    span: 'half',
+    localController: true,
+  },
+  { id: 'chart.localControllerBudget', defaultHidden: true, span: 'full', localController: true },
+  // SIMs (sims:read): only while a SIM provider is switched on.
+  { id: 'chart.simStates', defaultHidden: true, span: 'half', sim: true },
+  { id: 'chart.simDataLimit', defaultHidden: true, span: 'half', sim: true },
+  { id: 'chart.simDataUsage', defaultHidden: true, span: 'half', sim: true },
+  { id: 'chart.simAlerts', defaultHidden: true, span: 'half', sim: true },
 ];
 
 /** The most items a saved layout may hold. */
@@ -149,6 +180,8 @@ function hiddenByDefault(widget: DashboardWidget, audience: DashboardLayoutAudie
 
 /** Whether the widget is part of the audience's layout at all. */
 function inAudience(widget: DashboardWidget, audience: DashboardLayoutAudience): boolean {
+  if (widget.localController === true && audience.localControllersEnabled !== true) return false;
+  if (widget.sim === true && audience.simProvidersEnabled !== true) return false;
   return widget.fleet !== true || audience.fleetsEnabled !== false;
 }
 
@@ -238,7 +271,8 @@ export function resolveDashboardLayout(
       const widget = WIDGETS_BY_ID.get(id);
       if (widget == null || seen.has(id)) continue;
       seen.add(id);
-      // A fleet item of a layout saved while Fleets was on is skipped, not refused.
+      // A fleet, Local Controller or SIM item of a layout saved while its
+      // feature was on is skipped, not refused.
       if (!inAudience(widget, audience)) continue;
       const siteId = storedSiteId(widget, item['siteId']);
       charts.push(

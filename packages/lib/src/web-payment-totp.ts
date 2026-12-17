@@ -53,17 +53,27 @@ function sameText(a: string, b: string): boolean {
 }
 
 /**
- * Validates a TOTP from a QR code URL: it must equal the TOTP of the current,
- * previous, or next time interval, which absorbs processing delay and small
- * clock differences ("Validation of TOTP", C25.FR.07).
+ * The time interval whose TOTP equals the given one: the current, previous, or
+ * next interval, which absorbs processing delay and small clock differences
+ * ("Validation of TOTP", C25.FR.07). Null when none matches.
  */
+export function matchTotpV1Interval(
+  totp: string,
+  params: TotpParameters,
+  atMs: number = Date.now(),
+): bigint | null {
+  const current = intervalAt(params, atMs);
+  for (const interval of [current, current - 1n, current + 1n]) {
+    if (interval >= 0n && sameText(totp, totpV1ForInterval(params, interval))) return interval;
+  }
+  return null;
+}
+
+/** Validates a TOTP from a QR code URL (see `matchTotpV1Interval`). */
 export function verifyTotpV1(
   totp: string,
   params: TotpParameters,
   atMs: number = Date.now(),
 ): boolean {
-  const current = intervalAt(params, atMs);
-  return [current, current - 1n, current + 1n].some(
-    (interval) => interval >= 0n && sameText(totp, totpV1ForInterval(params, interval)),
-  );
+  return matchTotpV1Interval(totp, params, atMs) != null;
 }

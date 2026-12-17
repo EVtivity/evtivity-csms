@@ -12,7 +12,7 @@ import { RefreshButton } from '@/components/refresh-button';
 import { UploadButton } from '@/components/upload-button';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { TabsContent } from '@/components/ui/tabs';
 import { Select } from '@/components/ui/select';
 import {
@@ -123,74 +123,73 @@ export function CaCertificatesTab(): React.JSX.Element {
     <>
       <TabsContent value="ca">
         <Card>
-          <CardHeader>
-            <div
-              className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between"
-              data-testid="ca-certificates-header"
-            >
-              <CardTitle>{t('pnc.caCertificates')}</CardTitle>
-              {/* Phones: the buttons share one full-width row, the filter icon keeps its size. */}
-              <div className="flex flex-wrap items-center gap-2">
-                {canManageTrustStore && (
-                  <div className="flex grow flex-wrap gap-2 *:grow sm:grow-0 sm:*:grow-0">
-                    <RefreshButton
-                      label={t('pnc.refreshRootCerts')}
-                      isPending={refreshRootsMutation.isPending}
-                      onClick={() => {
-                        refreshRootsMutation.mutate();
-                      }}
-                    />
-                    <UploadButton
-                      access={canManageTrustStore}
-                      variant="default"
-                      label={t('pnc.uploadCaCert')}
-                      onClick={() => {
-                        setUploadOpen(true);
-                      }}
-                    />
-                  </div>
-                )}
-                <ListFilterBar
-                  layout="inline"
-                  filters={
+          <CardHeader
+            variant="actions"
+            title={t('pnc.caCertificates')}
+            data-testid="ca-certificates-header"
+            actionsClassName="*:grow sm:*:grow-0"
+            actions={
+              canManageTrustStore ? (
+                <>
+                  <RefreshButton
+                    label={t('pnc.refreshRootCerts')}
+                    isPending={refreshRootsMutation.isPending}
+                    onClick={() => {
+                      refreshRootsMutation.mutate();
+                    }}
+                  />
+                  <UploadButton
+                    access={canManageTrustStore}
+                    variant="default"
+                    label={t('pnc.uploadCaCert')}
+                    onClick={() => {
+                      setUploadOpen(true);
+                    }}
+                  />
+                </>
+              ) : undefined
+            }
+            filterBar={
+              <ListFilterBar
+                layout="inline"
+                filters={
+                  <Select
+                    aria-label={t('common.status')}
+                    value={caStatusFilter}
+                    onChange={(e) => {
+                      setCaStatusFilter(e.target.value);
+                    }}
+                    className="w-auto"
+                  >
+                    <option value="">{t('common.all')}</option>
+                    <option value="active">{t('pnc.active')}</option>
+                    <option value="expired">{t('pnc.expired')}</option>
+                    <option value="revoked">{t('pnc.revoked')}</option>
+                  </Select>
+                }
+                phoneFilters={
+                  <FormField id="field-common-status" label={t('common.status')} as="custom">
                     <Select
                       aria-label={t('common.status')}
                       value={caStatusFilter}
                       onChange={(e) => {
                         setCaStatusFilter(e.target.value);
                       }}
-                      className="w-auto"
                     >
                       <option value="">{t('common.all')}</option>
                       <option value="active">{t('pnc.active')}</option>
                       <option value="expired">{t('pnc.expired')}</option>
                       <option value="revoked">{t('pnc.revoked')}</option>
                     </Select>
-                  }
-                  phoneFilters={
-                    <FormField id="field-common-status" label={t('common.status')} as="custom">
-                      <Select
-                        aria-label={t('common.status')}
-                        value={caStatusFilter}
-                        onChange={(e) => {
-                          setCaStatusFilter(e.target.value);
-                        }}
-                      >
-                        <option value="">{t('common.all')}</option>
-                        <option value="active">{t('pnc.active')}</option>
-                        <option value="expired">{t('pnc.expired')}</option>
-                        <option value="revoked">{t('pnc.revoked')}</option>
-                      </Select>
-                    </FormField>
-                  }
-                  activeCount={caStatusFilter ? 1 : 0}
-                  onClearAll={() => {
-                    setCaStatusFilter('');
-                  }}
-                />
-              </div>
-            </div>
-          </CardHeader>
+                  </FormField>
+                }
+                activeCount={caStatusFilter ? 1 : 0}
+                onClearAll={() => {
+                  setCaStatusFilter('');
+                }}
+              />
+            }
+          />
           <CardContent className="space-y-4">
             <Alert variant="info">
               <Info className="h-4 w-4" />

@@ -8,10 +8,11 @@ import {
   TOTP_VERSION_V1,
   decryptString,
   encryptString,
-  verifyTotpV1,
+  matchTotpV1Interval,
 } from '@evtivity/lib';
 import {
   db,
+  getWebPaymentSettings,
   chargingStations,
   evses,
   stationAuditLog,
@@ -22,8 +23,12 @@ import {
 import { sendOcppCommandAndWait } from '@evtivity/services/ocpp-command';
 import type { AuditActorInfo } from '../lib/audit-actor.js';
 import { config } from '../lib/config.js';
+import { resetWebPaymentHoldCodes } from './web-payment-hold.service.js';
+import { portalUrl } from '../lib/portal-url.js';
 import { qrCheckableStation } from '../lib/public-station.js';
 import { isOcpp21 } from '@evtivity/lib/ocpp-version';
+import { isLoopbackPortalUrl } from '@evtivity/lib/portal-url';
+import type { QrCodeQuality } from '@evtivity/lib/web-payment-settings';
 
 // The only writer of station_web_payment_configs. Dynamic QR codes (OCPP 2.1
 // C25): the CSMS sets WebPaymentsCtrlr on the station (URL template, TOTP
@@ -65,6 +70,17 @@ export interface WebPaymentSupportView {
   stationEnabled: boolean | null;
   /** When the station answered (live) or last reported the component (stored), ISO 8601. */
   checkedAt: string | null;
+  /**
+   * WebPaymentsCtrlr.URLParameters as reported (maxtime, maxenergy, maxcost),
+   * an empty list when the station has none, null when not reported.
+   */
+  urlParameters: string[] | null;
+  /**
+   * Whether the station has WebPaymentsCtrlr.QRCodeQuality (optional variable):
+   * true when reported, false when the station answered UnknownVariable, null
+   * when not known.
+   */
+  qrCodeQualityAvailable: boolean | null;
 }
 
 export interface WebPaymentContext {
@@ -73,11 +89,19 @@ export interface WebPaymentContext {
 }
 
 export interface WebPaymentSettings {
-  /** WebPaymentsCtrlr.ValidityTime, 6 to 3600 seconds. */
-  validitySeconds: number;
-  /** WebPaymentsCtrlr.Length, at least 6. */
-  totpLength: number;
+  /** WebPaymentsCtrlr.ValidityTime, 6 to 3600 seconds; the company default when absent. */
+  validitySeconds?: number | undefined;
+  /** WebPaymentsCtrlr.Length, at least 6; the company default when absent. */
+  totpLength?: number | undefined;
+  /**
+   * WebPaymentsCtrlr.QRCodeQuality; the company default when absent, null sends
+   * none. An optional variable: a station without it never fails the enable.
+   */
+  qrCodeQuality?: QrCodeQuality | null | undefined;
 }
+
+/** What the station did with the optional QRCodeQuality at an Enable or Rotate. */
+export type QrCodeQualityStatus = 'accepted' | 'not_sent' | 'not_supported' | 'rejected';
 
 export interface WebPaymentConfigView {
   enabled: boolean;
@@ -85,6 +109,16 @@ export interface WebPaymentConfigView {
   totpLength: number | null;
   totpVersion: string | null;
   urlTemplate: string | null;
+  /** The URLTemplate Enable or Rotate would send now, from the resolved portal URL. */
+  currentUrlTemplate: string;
+  /** Whether the resolved portal URL is localhost or a loopback address phones cannot open. */
+  portalUrlLoopback: boolean;
+  /** WebPaymentsCtrlr.QRCodeQuality the station accepted, null when none. */
+  qrCodeQuality: string | null;
+  /** The company defaults Enable and Rotate use (Settings > Payment). */
+  defaults: { validitySeconds: number; totpLength: number; qrCodeQuality: QrCodeQuality | null };
+  /** Only on an Enable or Rotate answer: what the station did with QRCodeQuality. */
+  qrCodeQualityStatus?: QrCodeQualityStatus;
 }
 
 export type QrValidationReason =
@@ -99,12 +133,22 @@ export type QrValidationResult =
   | { valid: true; stationId: string; evseId: number }
   | { valid: false; reason: QrValidationReason };
 
+/** What a valid scan tells the EVSE hold (never sent to the client). */
+export interface QrScan {
+  stationDbId: string;
+  stationOcppId: string;
+  ocppProtocol: string | null;
+  evseId: number;
+  /** Start of the time interval of the scanned code: a newer code starts later. */
+  codeStartedAt: Date;
+}
+
 function encryptionKey(): string {
   return config.SETTINGS_ENCRYPTION_KEY;
 }
 
-export function qrUrlTemplate(): string {
-  return `${config.PORTAL_URL.replace(/\/+$/, '')}${QR_PATH_TEMPLATE}`;
+export async function qrUrlTemplate(): Promise<string> {
+  return `${await portalUrl()}${QR_PATH_TEMPLATE}`;
 }
 
 async function loadStation(stationDbId: string) {
@@ -138,11 +182,28 @@ function notSupported(): AppError {
   return new AppError(NOT_SUPPORTED_MESSAGE, 409, 'WEB_PAYMENTS_NOT_SUPPORTED');
 }
 
+/** Variables a station may lack: their answer never fails the change. */
+const OPTIONAL_VARIABLES: ReadonlySet<string> = new Set(['QRCodeQuality']);
+
+function isAccepted(status: string | undefined): boolean {
+  return status === 'Accepted' || status === 'RebootRequired';
+}
+
+interface SetVariablesOptions {
+  refuseUnsupported: boolean;
+  /**
+   * Runs when the station took some required variables but not all, so its
+   * configuration is no longer the one the CSMS stored. Returns the note the
+   * error message ends with.
+   */
+  onPartialChange?: () => Promise<string>;
+}
+
 async function setWebPaymentVariables(
   stationOcppId: string,
   values: Array<[string, string]>,
-  options: { refuseUnsupported: boolean } = { refuseUnsupported: false },
-): Promise<void> {
+  options: SetVariablesOptions = { refuseUnsupported: false },
+): Promise<ReadonlyMap<string, string | undefined>> {
   const result = await sendOcppCommandAndWait(stationOcppId, 'SetVariables', {
     setVariableData: values.map(([variable, attributeValue]) => ({
       component: { name: COMPONENT },
@@ -163,25 +224,107 @@ async function setWebPaymentVariables(
       | undefined) ?? [];
   // A station without the component (B06) cannot show dynamic QR codes at all:
   // say so, instead of reporting a refused setting.
+  const required = results.filter(
+    (r) => r.variable?.name == null || !OPTIONAL_VARIABLES.has(r.variable.name),
+  );
+  const statusOf = (variable: string): string | undefined =>
+    results.find((r) => r.variable?.name === variable)?.attributeStatus;
+  const requiredValues = values.filter(([variable]) => !OPTIONAL_VARIABLES.has(variable));
+  const refused = requiredValues.filter(([variable]) => !isAccepted(statusOf(variable)));
+  if (refused.length === 0) {
+    return new Map(values.map(([variable]) => [variable, statusOf(variable)]));
+  }
+  // Some variables changed on the station and others did not: put it back in
+  // a state the CSMS knows before reporting the refusal.
+  const partlyApplied = requiredValues.some(([variable]) => isAccepted(statusOf(variable)));
+  const note =
+    partlyApplied && options.onPartialChange != null ? await options.onPartialChange() : '';
+  // A station without the component (B06) cannot show dynamic QR codes at all:
+  // say so, instead of reporting a refused setting.
   if (
     options.refuseUnsupported &&
-    results.some(
+    required.some(
       (r) => r.attributeStatus === 'UnknownComponent' || r.attributeStatus === 'UnknownVariable',
     )
   ) {
-    throw notSupported();
+    throw new AppError(`${NOT_SUPPORTED_MESSAGE}${note}`, 409, 'WEB_PAYMENTS_NOT_SUPPORTED');
   }
-  const refused = values.filter(([variable]) => {
-    const status = results.find((r) => r.variable?.name === variable)?.attributeStatus;
-    return status !== 'Accepted' && status !== 'RebootRequired';
-  });
-  if (refused.length > 0) {
-    throw new AppError(
-      `The station did not accept ${refused.map(([v]) => `${COMPONENT}.${v}`).join(', ')}`,
-      502,
-      'STATION_SECURITY_CHANGE_REJECTED',
+  throw new AppError(
+    `The station did not accept ${refused.map(([v]) => `${COMPONENT}.${v}`).join(', ')}${note}`,
+    502,
+    'STATION_SECURITY_CHANGE_REJECTED',
+  );
+}
+
+type StoredConfig = typeof stationWebPaymentConfigs.$inferSelect;
+
+/**
+ * After a partly applied Enable or rotate: send the stored configuration back
+ * (its secret included), so the QR codes the station shows still validate.
+ * Without a stored configuration, or when the station does not take it back,
+ * dynamic QR codes are turned off on both sides (fails closed: scans are
+ * refused until the operator enables again).
+ */
+async function restoreAfterPartialChange(
+  station: { id: string; stationId: string },
+  previous: StoredConfig | null,
+  ctx: WebPaymentContext,
+): Promise<string> {
+  try {
+    if (previous != null) {
+      const restored = await setWebPaymentVariables(station.stationId, [
+        ['URLTemplate', previous.urlTemplate],
+        ['TOTPVersion', previous.totpVersion],
+        ['ValidityTime', String(previous.validitySeconds)],
+        ['Length', String(previous.totpLength)],
+        ['SharedSecret', decryptString(previous.sharedSecretEnc, encryptionKey())],
+        ['Enabled', 'true'],
+      ]).catch((err: unknown) => {
+        ctx.log.warn({ err, stationId: station.stationId }, 'Restoring WebPaymentsCtrlr failed');
+        return null;
+      });
+      if (restored != null) {
+        await audit(station.id, 'Dynamic QR code change refused, earlier settings sent back', ctx);
+        return '; the earlier dynamic QR code settings were sent back';
+      }
+    }
+    await setWebPaymentVariables(station.stationId, [['Enabled', 'false']]).catch(
+      (err: unknown) => {
+        ctx.log.warn({ err, stationId: station.stationId }, 'Turning WebPaymentsCtrlr off failed');
+      },
     );
+    const removed = await db
+      .delete(stationWebPaymentConfigs)
+      .where(eq(stationWebPaymentConfigs.stationId, station.id))
+      .returning({ stationId: stationWebPaymentConfigs.stationId });
+    if (removed.length > 0 || previous == null) {
+      await audit(
+        station.id,
+        'Dynamic QR code payments disabled after a partly applied change',
+        ctx,
+      );
+    }
+    return '; dynamic QR codes were turned off, enable them again';
+  } catch (err: unknown) {
+    ctx.log.warn(
+      { err, stationId: station.stationId },
+      'Recovering a partly applied change failed',
+    );
+    return '';
   }
+}
+
+function qualityStatus(sent: boolean, status: string | undefined): QrCodeQualityStatus {
+  if (!sent) return 'not_sent';
+  if (status === 'Accepted' || status === 'RebootRequired') return 'accepted';
+  if (
+    status === 'UnknownVariable' ||
+    status === 'UnknownComponent' ||
+    status === 'NotSupportedAttributeType'
+  ) {
+    return 'not_supported';
+  }
+  return 'rejected';
 }
 
 async function audit(stationDbId: string, notes: string, ctx: WebPaymentContext): Promise<void> {
@@ -213,10 +356,23 @@ export async function stationHasDynamicQr(stationDbId: string): Promise<boolean>
 
 export async function getWebPaymentConfig(stationDbId: string): Promise<WebPaymentConfigView> {
   await loadStation(stationDbId);
-  const [row] = await db
-    .select()
-    .from(stationWebPaymentConfigs)
-    .where(eq(stationWebPaymentConfigs.stationId, stationDbId));
+  const [[row], resolvedPortalUrl, settings] = await Promise.all([
+    db
+      .select()
+      .from(stationWebPaymentConfigs)
+      .where(eq(stationWebPaymentConfigs.stationId, stationDbId)),
+    portalUrl(),
+    getWebPaymentSettings(),
+  ]);
+  const portal = {
+    currentUrlTemplate: `${resolvedPortalUrl}${QR_PATH_TEMPLATE}`,
+    portalUrlLoopback: isLoopbackPortalUrl(resolvedPortalUrl),
+    defaults: {
+      validitySeconds: settings.qrValiditySeconds,
+      totpLength: settings.qrLength,
+      qrCodeQuality: settings.qrCodeQuality,
+    },
+  };
   if (row == null) {
     return {
       enabled: false,
@@ -224,6 +380,8 @@ export async function getWebPaymentConfig(stationDbId: string): Promise<WebPayme
       totpLength: null,
       totpVersion: null,
       urlTemplate: null,
+      qrCodeQuality: null,
+      ...portal,
     };
   }
   return {
@@ -232,6 +390,8 @@ export async function getWebPaymentConfig(stationDbId: string): Promise<WebPayme
     totpLength: row.totpLength,
     totpVersion: row.totpVersion,
     urlTemplate: row.urlTemplate,
+    qrCodeQuality: row.qrCodeQuality,
+    ...portal,
   };
 }
 
@@ -253,39 +413,63 @@ export async function enableWebPayments(
   const stored = await storedSupport(station.id, Date.now());
   if (stored?.status === 'not_supported') throw notSupported();
 
+  const defaults = await getWebPaymentSettings();
+  const validitySeconds = settings.validitySeconds ?? defaults.qrValiditySeconds;
+  const totpLength = settings.totpLength ?? defaults.qrLength;
+  const quality =
+    settings.qrCodeQuality === undefined ? defaults.qrCodeQuality : settings.qrCodeQuality;
+
+  const [previous] = await db
+    .select()
+    .from(stationWebPaymentConfigs)
+    .where(eq(stationWebPaymentConfigs.stationId, station.id));
   const sharedSecret = crypto.randomBytes(24).toString('base64url');
-  const urlTemplate = qrUrlTemplate();
-  await setWebPaymentVariables(
-    station.stationId,
-    [
-      ['URLTemplate', urlTemplate],
-      ['TOTPVersion', TOTP_VERSION_V1],
-      ['ValidityTime', String(settings.validitySeconds)],
-      ['Length', String(settings.totpLength)],
-      ['SharedSecret', sharedSecret],
-      ['Enabled', 'true'],
-    ],
-    { refuseUnsupported: true },
-  );
+  const urlTemplate = await qrUrlTemplate();
+  const variables: Array<[string, string]> = [
+    ['URLTemplate', urlTemplate],
+    ['TOTPVersion', TOTP_VERSION_V1],
+    ['ValidityTime', String(validitySeconds)],
+    ['Length', String(totpLength)],
+    ['SharedSecret', sharedSecret],
+    ['Enabled', 'true'],
+  ];
+  if (quality != null) variables.push(['QRCodeQuality', quality]);
+  const statuses = await setWebPaymentVariables(station.stationId, variables, {
+    refuseUnsupported: true,
+    onPartialChange: () => restoreAfterPartialChange(station, previous ?? null, ctx),
+  });
+  const qrCodeQualityStatus = qualityStatus(quality != null, statuses.get('QRCodeQuality'));
+  if (qrCodeQualityStatus === 'not_supported' || qrCodeQualityStatus === 'rejected') {
+    ctx.log.warn(
+      { stationId: station.stationId, status: statuses.get('QRCodeQuality') },
+      'Station did not take WebPaymentsCtrlr.QRCodeQuality, dynamic QR codes enabled without it',
+    );
+  }
 
   const values = {
     sharedSecretEnc: encryptString(sharedSecret, encryptionKey()),
-    validitySeconds: settings.validitySeconds,
-    totpLength: settings.totpLength,
+    validitySeconds,
+    totpLength,
     totpVersion: TOTP_VERSION_V1,
     urlTemplate,
+    // Not sent or not taken: the station keeps the quality it held before,
+    // known only when an earlier change set it (else null, shown as not known).
+    qrCodeQuality: qrCodeQualityStatus === 'accepted' ? quality : (previous?.qrCodeQuality ?? null),
     updatedAt: new Date(),
   };
   await db
     .insert(stationWebPaymentConfigs)
     .values({ stationId: station.id, ...values })
     .onConflictDoUpdate({ target: stationWebPaymentConfigs.stationId, set: values });
+  // A new secret or ValidityTime restarts the code intervals: holds must not
+  // wait for a code newer than one of the old setup.
+  await resetWebPaymentHoldCodes(station.id);
   await audit(
     station.id,
-    `Dynamic QR code payments enabled (ValidityTime ${String(settings.validitySeconds)}s, Length ${String(settings.totpLength)})`,
+    `Dynamic QR code payments enabled (ValidityTime ${String(validitySeconds)}s, Length ${String(totpLength)}, QRCodeQuality ${values.qrCodeQuality ?? 'not known'})`,
     ctx,
   );
-  return getWebPaymentConfig(station.id);
+  return { ...(await getWebPaymentConfig(station.id)), qrCodeQualityStatus };
 }
 
 /**
@@ -317,7 +501,28 @@ export async function disableWebPayments(
 // the component answers UnknownComponent (B06.FR.06), one without a variable
 // UnknownVariable (B06.FR.07). Available is asked too, as on other
 // controllers: a station that reports it false lacks the feature.
-const SUPPORT_VARIABLES = ['TOTPVersion', 'Enabled', 'Available'] as const;
+// URLParameters and QRCodeQuality are optional: they only tell which URL
+// parameters the station fills in and whether it takes a QR code quality.
+const SUPPORT_VARIABLES = [
+  'TOTPVersion',
+  'Enabled',
+  'Available',
+  'URLParameters',
+  'QRCodeQuality',
+] as const;
+
+const URL_PARAMETERS = ['maxtime', 'maxenergy', 'maxcost'] as const;
+
+/** The reported MemberList as its known members, in the spec order. */
+function parseUrlParameters(value: string | null | undefined): string[] {
+  const members = new Set(
+    (value ?? '')
+      .split(',')
+      .map((m) => m.trim().toLowerCase())
+      .filter((m) => m !== ''),
+  );
+  return URL_PARAMETERS.filter((p) => members.has(p));
+}
 
 interface ReportedVariable {
   variable: string;
@@ -339,12 +544,17 @@ function supportFromStored(rows: ReportedVariable[]): WebPaymentSupportView | nu
   const latest = rest.reduce((a, b) => (b.updatedAt > a.updatedAt ? b : a), first);
   const stationEnabled = parseBoolean(rows.find((r) => r.variable === 'Enabled')?.value);
   const available = parseBoolean(rows.find((r) => r.variable === 'Available')?.value);
+  const urlParameters = rows.find((r) => r.variable === 'URLParameters');
+  // A stored report never proves absence, so a missing row is unknown.
+  const quality = rows.some((r) => r.variable === 'QRCodeQuality');
   return {
     status: available === false ? 'not_supported' : 'supported',
     reason: available === false ? 'not_available' : 'reported',
     source: 'device_model',
     stationEnabled,
     checkedAt: latest.updatedAt.toISOString(),
+    urlParameters: urlParameters == null ? null : parseUrlParameters(urlParameters.value),
+    qrCodeQualityAvailable: quality ? true : null,
   };
 }
 
@@ -376,7 +586,15 @@ function unchecked(
   status: WebPaymentSupportStatus,
   reason: WebPaymentSupportReason,
 ): WebPaymentSupportView {
-  return { status, reason, source: 'none', stationEnabled: null, checkedAt: null };
+  return {
+    status,
+    reason,
+    source: 'none',
+    stationEnabled: null,
+    checkedAt: null,
+    urlParameters: null,
+    qrCodeQualityAvailable: null,
+  };
 }
 
 async function liveSupport(
@@ -391,11 +609,22 @@ async function liveSupport(
     })),
   });
   const checkedAt = new Date(nowMs).toISOString();
+  const optional: Pick<WebPaymentSupportView, 'urlParameters' | 'qrCodeQualityAvailable'> = {
+    urlParameters: null,
+    qrCodeQualityAvailable: null,
+  };
   const live = (
     status: WebPaymentSupportStatus,
     reason: WebPaymentSupportReason,
     stationEnabled: boolean | null = null,
-  ): WebPaymentSupportView => ({ status, reason, source: 'station', stationEnabled, checkedAt });
+  ): WebPaymentSupportView => ({
+    status,
+    reason,
+    source: 'station',
+    stationEnabled,
+    checkedAt,
+    ...optional,
+  });
 
   if (result.error != null) {
     // A support check is advisory: report unknown, log, and let the operator retry.
@@ -420,6 +649,16 @@ async function liveSupport(
   if (results.some((r) => r.attributeStatus === 'UnknownComponent')) {
     return live('not_supported', 'unknown_component');
   }
+  // URLParameters: when absent, none of the parameters are supported.
+  const urlParameters = byVariable('URLParameters');
+  if (urlParameters?.attributeStatus === 'Accepted') {
+    optional.urlParameters = parseUrlParameters(urlParameters.attributeValue);
+  } else if (urlParameters?.attributeStatus === 'UnknownVariable') {
+    optional.urlParameters = [];
+  }
+  const quality = byVariable('QRCodeQuality');
+  if (quality?.attributeStatus === 'Accepted') optional.qrCodeQualityAvailable = true;
+  else if (quality?.attributeStatus === 'UnknownVariable') optional.qrCodeQualityAvailable = false;
   const enabled = byVariable('Enabled');
   const stationEnabled =
     enabled?.attributeStatus === 'Accepted' ? parseBoolean(enabled.attributeValue) : null;
@@ -473,8 +712,23 @@ export async function validateQrCodeUrl(
   url: string,
   nowMs: number = Date.now(),
 ): Promise<QrValidationResult> {
+  return (await checkQrCodeUrl(url, nowMs)).result;
+}
+
+/**
+ * `validateQrCodeUrl` with the scan a valid URL describes, for the EVSE hold.
+ * The scan stays on the server: only `result` goes to the client.
+ */
+export async function checkQrCodeUrl(
+  url: string,
+  nowMs: number = Date.now(),
+): Promise<{ result: QrValidationResult; scan: QrScan | null }> {
+  const invalid = (reason: QrValidationReason) => ({
+    result: { valid: false as const, reason },
+    scan: null,
+  });
   const parsedUrl = URL.parse(url);
-  if (parsedUrl == null) return { valid: false, reason: 'malformed_url' };
+  if (parsedUrl == null) return invalid('malformed_url');
   const pathname = parsedUrl.pathname;
 
   // The template ends in qr/{chargingstationid}/{evse}/{totp}/{version}; an
@@ -482,25 +736,26 @@ export async function validateQrCodeUrl(
   const parts = pathname.replace(/\/+$/, '').split('/');
   const segments = parts.slice(-5);
   if (segments.length < 5 || segments[0] !== 'qr') {
-    return { valid: false, reason: 'missing_parameter' };
+    return invalid('missing_parameter');
   }
   let decoded: string[];
   try {
     decoded = segments.slice(1).map((s) => decodeURIComponent(s));
   } catch (err) {
-    if (err instanceof URIError) return { valid: false, reason: 'malformed_url' };
+    if (err instanceof URIError) return invalid('malformed_url');
     throw err;
   }
   const [chargingStationId = '', evse = '', totp = '', version = ''] = decoded;
   if (chargingStationId === '' || evse === '' || totp === '' || version === '') {
-    return { valid: false, reason: 'missing_parameter' };
+    return invalid('missing_parameter');
   }
   const evseId = /^[1-9]\d{0,4}$/.test(evse) ? Number(evse) : null;
-  if (evseId == null) return { valid: false, reason: 'missing_parameter' };
+  if (evseId == null) return invalid('missing_parameter');
 
   const [row] = await db
     .select({
       stationDbId: chargingStations.id,
+      ocppProtocol: chargingStations.ocppProtocol,
       sharedSecretEnc: stationWebPaymentConfigs.sharedSecretEnc,
       validitySeconds: stationWebPaymentConfigs.validitySeconds,
       totpLength: stationWebPaymentConfigs.totpLength,
@@ -513,8 +768,8 @@ export async function validateQrCodeUrl(
     // station taken out of the portal listings is checked. Accepted
     // conformance stations are checked too (TC_C_131_CSMS).
     .where(and(eq(chargingStations.stationId, chargingStationId), qrCheckableStation()));
-  if (row == null) return { valid: false, reason: 'unknown_station' };
-  if (version !== row.totpVersion) return { valid: false, reason: 'unsupported_version' };
+  if (row == null) return invalid('unknown_station');
+  if (version !== row.totpVersion) return invalid('unsupported_version');
 
   const sharedSecret = decryptString(row.sharedSecretEnc, encryptionKey());
   const params = {
@@ -522,13 +777,23 @@ export async function validateQrCodeUrl(
     validitySeconds: row.validitySeconds,
     length: row.totpLength,
   };
-  if (!verifyTotpV1(totp, params, nowMs)) return { valid: false, reason: 'invalid_totp' };
+  const interval = matchTotpV1Interval(totp, params, nowMs);
+  if (interval == null) return invalid('invalid_totp');
 
   const [evseRow] = await db
     .select({ id: evses.id })
     .from(evses)
     .where(and(eq(evses.stationId, row.stationDbId), eq(evses.evseId, evseId)));
-  if (evseRow == null) return { valid: false, reason: 'unknown_evse' };
+  if (evseRow == null) return invalid('unknown_evse');
 
-  return { valid: true, stationId: chargingStationId, evseId };
+  return {
+    result: { valid: true, stationId: chargingStationId, evseId },
+    scan: {
+      stationDbId: row.stationDbId,
+      stationOcppId: chargingStationId,
+      ocppProtocol: row.ocppProtocol,
+      evseId,
+      codeStartedAt: new Date(Number(interval) * row.validitySeconds * 1000),
+    },
+  };
 }

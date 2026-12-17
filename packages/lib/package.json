@@ -32,6 +32,9 @@
     "./list-page-size": {
       "import": "./src/list-page-size.ts"
     },
+    "./web-payment-settings": {
+      "import": "./src/web-payment-settings.ts"
+    },
     "./fleet-card": {
       "import": "./src/fleet-card.ts"
     },
@@ -76,6 +79,9 @@
     },
     "./phone": {
       "import": "./src/phone.ts"
+    },
+    "./portal-url": {
+      "import": "./src/portal-url.ts"
     },
     "./ev-charging-needs-limit": {
       "import": "./src/ev-charging-needs-limit.ts"

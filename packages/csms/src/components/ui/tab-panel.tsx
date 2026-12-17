@@ -45,6 +45,11 @@ export interface TabPanelProps
    * so a flexible control in them (a search field with `flex-1`) grows and shrinks.
    */
   actionsPosition?: 'stacked' | 'inline' | 'fill' | undefined;
+  /**
+   * The inline `ListFilterBar`: at the right end of the title row on phones (right-aligned
+   * without a title), after `actions` from `sm`.
+   */
+  filterBar?: React.ReactNode;
   /** Extra classes for the body (such as `space-y-4`). */
   bodyClassName?: string | undefined;
   /** Shows the loading state instead of the body. */
@@ -72,6 +77,7 @@ const TabPanel = React.forwardRef<HTMLDivElement, TabPanelProps>(
       description,
       actions,
       actionsPosition = 'stacked',
+      filterBar,
       body,
       bodyClassName,
       isLoading,
@@ -96,7 +102,7 @@ const TabPanel = React.forwardRef<HTMLDivElement, TabPanelProps>(
       isEmpty: isEmpty === true,
       emptyMessage,
     });
-    const hasHeader = title != null || description != null || actions != null;
+    const hasHeader = title != null || description != null || actions != null || filterBar != null;
     return (
       <Card
         ref={ref}
@@ -113,6 +119,7 @@ const TabPanel = React.forwardRef<HTMLDivElement, TabPanelProps>(
             description={description}
             actions={actions}
             actionsPosition={actionsPosition}
+            filterBar={filterBar}
           />
         )}
         <CardContent

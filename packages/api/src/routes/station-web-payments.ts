@@ -3,6 +3,11 @@
 
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
+import {
+  QR_CODE_QUALITIES,
+  WEB_PAYMENT_QR_LENGTH_RANGE,
+  WEB_PAYMENT_QR_VALIDITY_RANGE,
+} from '@evtivity/lib/web-payment-settings';
 import { zodSchema } from '../lib/zod-schema.js';
 import { ID_PARAMS } from '../lib/id-validation.js';
 import { itemResponse, errorWith } from '../lib/response-schemas.js';
@@ -26,17 +31,28 @@ const enableBody = z.object({
   validitySeconds: z
     .number()
     .int()
-    .min(6)
-    .max(3600)
-    .default(60)
-    .describe('How long one QR code password is valid (WebPaymentsCtrlr.ValidityTime, seconds)'),
+    .min(WEB_PAYMENT_QR_VALIDITY_RANGE.min)
+    .max(WEB_PAYMENT_QR_VALIDITY_RANGE.max)
+    .optional()
+    .describe(
+      'How long one QR code password is valid (WebPaymentsCtrlr.ValidityTime, seconds). Omitted: the company default (webPayments.qr.validitySeconds, Settings > Payment)',
+    ),
   totpLength: z
     .number()
     .int()
-    .min(6)
-    .max(32)
-    .default(8)
-    .describe('Length of the QR code password (WebPaymentsCtrlr.Length)'),
+    .min(WEB_PAYMENT_QR_LENGTH_RANGE.min)
+    .max(WEB_PAYMENT_QR_LENGTH_RANGE.max)
+    .optional()
+    .describe(
+      'Length of the QR code password (WebPaymentsCtrlr.Length). Omitted: the company default (webPayments.qr.length)',
+    ),
+  qrCodeQuality: z
+    .enum(QR_CODE_QUALITIES)
+    .nullable()
+    .optional()
+    .describe(
+      'QR code error correction level (WebPaymentsCtrlr.QRCodeQuality, an optional variable). null sends none; omitted: the company default (webPayments.qr.codeQuality). A station without the variable or that refuses it still enables; qrCodeQualityStatus in the reply says what it did',
+    ),
 });
 
 const webPaymentConfig = z
@@ -55,7 +71,41 @@ const webPaymentConfig = z
     urlTemplate: z
       .string()
       .nullable()
-      .describe('WebPaymentsCtrlr.URLTemplate pointing to the portal, null when disabled'),
+      .describe(
+        'WebPaymentsCtrlr.URLTemplate the station holds (sent at the last Enable or Rotate), null when disabled',
+      ),
+    currentUrlTemplate: z
+      .string()
+      .describe(
+        'The URLTemplate Enable or Rotate would send now, built from the Company Portal URL (else PORTAL_URL). When it differs from urlTemplate, Enable again sends the new address',
+      ),
+    portalUrlLoopback: z
+      .boolean()
+      .describe(
+        'Whether the portal URL is localhost, 127.0.0.1 or ::1, an address phones that scan the code cannot open',
+      ),
+    qrCodeQuality: z
+      .string()
+      .nullable()
+      .describe(
+        'WebPaymentsCtrlr.QRCodeQuality the station accepted at the last Enable or Rotate, null when none was sent or it was not accepted',
+      ),
+    defaults: z
+      .object({
+        validitySeconds: z.number().int().describe('Default ValidityTime in seconds'),
+        totpLength: z.number().int().describe('Default Length'),
+        qrCodeQuality: z
+          .enum(QR_CODE_QUALITIES)
+          .nullable()
+          .describe('Default QRCodeQuality, null when none is sent'),
+      })
+      .describe('The company defaults Enable and Rotate use (Settings > Payment)'),
+    qrCodeQualityStatus: z
+      .enum(['accepted', 'not_sent', 'not_supported', 'rejected'])
+      .optional()
+      .describe(
+        'Only on Enable or Rotate: accepted, not_sent (no quality set), not_supported (UnknownVariable or NotSupportedAttributeType) or rejected by the station; the enable succeeds in every case',
+      ),
   })
   .loose();
 
@@ -100,6 +150,18 @@ const webPaymentSupport = z
       .string()
       .nullable()
       .describe('When the station answered or last reported the component, null when not asked'),
+    urlParameters: z
+      .array(z.string())
+      .nullable()
+      .describe(
+        'WebPaymentsCtrlr.URLParameters the station fills in (maxtime, maxenergy, maxcost); empty when it reports none, null when not reported',
+      ),
+    qrCodeQualityAvailable: z
+      .boolean()
+      .nullable()
+      .describe(
+        'Whether the station has WebPaymentsCtrlr.QRCodeQuality: true reported, false UnknownVariable, null not known',
+      ),
   })
   .loose();
 
@@ -153,7 +215,7 @@ export function stationWebPaymentRoutes(app: FastifyInstance): void {
         tags: ['Stations'],
         summary: 'Check whether a station supports dynamic QR codes',
         description:
-          'Dynamic QR codes need an OCPP 2.1 station whose firmware implements WebPaymentsCtrlr and that has a display. Without live=true the answer comes from the stored device model (a NotifyReport or GetVariables answer from the last 24 hours) and the station is not contacted (stations:read). With live=true an online station is asked with GetVariables WebPaymentsCtrlr TOTPVersion, Enabled and Available: UnknownComponent means not supported. Offline stations fall back to the stored device model. live=true sends an OCPP command, so it needs stations:write, like other station commands, and is limited to 10 requests per minute per user (429).',
+          'Dynamic QR codes need an OCPP 2.1 station whose firmware implements WebPaymentsCtrlr and that has a display. Without live=true the answer comes from the stored device model (a NotifyReport or GetVariables answer from the last 24 hours) and the station is not contacted (stations:read). With live=true an online station is asked with GetVariables WebPaymentsCtrlr TOTPVersion, Enabled, Available, URLParameters and QRCodeQuality: UnknownComponent means not supported; the two optional variables only fill urlParameters and qrCodeQualityAvailable. Offline stations fall back to the stored device model. live=true sends an OCPP command, so it needs stations:write, like other station commands, and is limited to 10 requests per minute per user (429).',
         operationId: 'checkStationWebPaymentSupport',
         security: [{ bearerAuth: [] }],
         params: zodSchema(stationParams),
@@ -205,7 +267,7 @@ export function stationWebPaymentRoutes(app: FastifyInstance): void {
         tags: ['Stations'],
         summary: 'Enable dynamic QR code payments on a station',
         description:
-          'Sends SetVariables WebPaymentsCtrlr (URLTemplate to the portal QR page, TOTPVersion v1, ValidityTime, Length, a new random SharedSecret, Enabled true) to an online OCPP 2.1 station and stores the encrypted shared secret only when the station accepts every variable. Returns 409 WEB_PAYMENTS_NOT_SUPPORTED, and sends nothing, when the stored device model reports WebPaymentsCtrlr as not available, and also when the station answers UnknownComponent or UnknownVariable. A station not checked yet can be enabled: its SetVariables answer decides. The portal then checks the one-time password in each scanned QR code URL (OCPP 2.1 C25.FR.07-09). Calling it again rotates the secret.',
+          'Sends SetVariables WebPaymentsCtrlr (URLTemplate to the portal QR page, TOTPVersion v1, ValidityTime, Length, a new random SharedSecret, Enabled true, and QRCodeQuality when one is set) to an online OCPP 2.1 station and stores the encrypted shared secret only when the station accepts every variable but the optional QRCodeQuality, whose answer is reported in qrCodeQualityStatus. Omitted values take the company defaults of Settings > Payment. Returns 409 WEB_PAYMENTS_NOT_SUPPORTED, and sends nothing, when the stored device model reports WebPaymentsCtrlr as not available, and also when the station answers UnknownComponent or UnknownVariable. A station not checked yet can be enabled: its SetVariables answer decides. The portal then checks the one-time password in each scanned QR code URL (OCPP 2.1 C25.FR.07-09). Calling it again rotates the secret.',
         operationId: 'enableStationWebPayments',
         security: [{ bearerAuth: [] }],
         params: zodSchema(stationParams),

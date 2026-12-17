@@ -19,6 +19,12 @@ export const LIVENESS_WRITE_INTERVAL_SECONDS = 30;
 // station.Disconnected itself first.
 export const OFFLINE_SWEEP_SLACK_MS = 60_000;
 
+// station.Disconnected payload `reason` (and the `disconnected` connection log
+// metadata reason) for a socket the server closed itself while stopping
+// (rolling deploy, scale-in). The station did not fail and normally reconnects
+// to another instance within seconds, so it is no outage.
+export const SERVER_SHUTDOWN_DISCONNECT_REASON = 'server_shutdown';
+
 export function heartbeatTimeoutFor(heartbeatSeconds: number): number {
   return Math.max(MIN_HEARTBEAT_TIMEOUT_MS, heartbeatSeconds * 3 * 1000);
 }

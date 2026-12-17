@@ -52,7 +52,7 @@ export const portalSetupSubmitBody = setupSubmitBody.extend({
     .union([shopperBrowserBody, appShopperBody])
     .optional()
     .describe(
-      'Where the card UI runs, for a 3D Secure step (required by Adyen). Portal: { origin, info? }; the issuer returns the shopper to PORTAL_URL/payments/return?flow=method&provider=&attemptId=, built by the server. Mobile app: { platform, returnUrl, info? }; returnUrl must lead back to an app build listed in the mobile.app.* settings',
+      'Where the card UI runs, for a 3D Secure step (required by Adyen). Portal: { origin, info? }; the issuer returns the shopper to <portal URL>/payments/return (the Company Portal URL or PORTAL_URL whose origin the browser sent)?flow=method&provider=&attemptId=, built by the server. Mobile app: { platform, returnUrl, info? }; returnUrl must lead back to an app build listed in the mobile.app.* settings',
     ),
 });
 

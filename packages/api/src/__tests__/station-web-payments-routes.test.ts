@@ -58,6 +58,8 @@ const SUPPORTED = {
   source: 'station',
   stationEnabled: false,
   checkedAt: '2026-10-09T12:00:00.000Z',
+  urlParameters: ['maxtime', 'maxcost'],
+  qrCodeQualityAvailable: true,
 };
 
 describe('GET /stations/:id/web-payments/support', () => {

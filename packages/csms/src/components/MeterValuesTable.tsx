@@ -84,31 +84,29 @@ export function MeterValuesTable({
       }}
       isEmpty={meterData == null || meterData.length === 0}
       emptyMessage={t('sessions.noMeterValues')}
-      actions={
-        <>
-          <ListFilterBar
-            layout="inline"
-            filters={
-              <Select
-                aria-label={t('common.filterByMeasurand')}
-                value={measurandFilter}
-                onChange={(e) => {
-                  setMeasurandFilter(e.target.value);
-                  setPage(1);
-                }}
-                className="w-64"
-              >
-                <option value="">{t('sessions.meterValueFilterMeasurand')}</option>
-                {COMMON_MEASURANDS.map((m) => (
-                  <option key={m} value={m}>
-                    {m}
-                  </option>
-                ))}
-              </Select>
-            }
-            activeCount={measurandFilter ? 1 : 0}
-          />
-        </>
+      filterBar={
+        <ListFilterBar
+          layout="inline"
+          filters={
+            <Select
+              aria-label={t('common.filterByMeasurand')}
+              value={measurandFilter}
+              onChange={(e) => {
+                setMeasurandFilter(e.target.value);
+                setPage(1);
+              }}
+              className="w-64"
+            >
+              <option value="">{t('sessions.meterValueFilterMeasurand')}</option>
+              {COMMON_MEASURANDS.map((m) => (
+                <option key={m} value={m}>
+                  {m}
+                </option>
+              ))}
+            </Select>
+          }
+          activeCount={measurandFilter ? 1 : 0}
+        />
       }
     >
       <div className="space-y-4">

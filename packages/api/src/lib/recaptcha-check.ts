@@ -5,6 +5,7 @@ import type { FastifyReply } from 'fastify';
 import { getRecaptchaConfig } from '@evtivity/database';
 import { decryptSettingOrNull, verifyRecaptcha } from '@evtivity/lib';
 import { config as apiConfig } from './config.js';
+import { portalUrls } from './portal-url.js';
 
 /**
  * Verify a reCAPTCHA token from a request body. Returns true when reCAPTCHA
@@ -18,10 +19,13 @@ import { config as apiConfig } from './config.js';
 /** The actions the CSMS and portal pages run reCAPTCHA with. */
 export type RecaptchaAction = 'login' | 'register' | 'reset_password' | 'guest_start';
 
-/** The hosts the CSMS and portal pages are served from (their configured URLs). */
-function appHostnames(): string[] {
+/**
+ * The hosts the CSMS and portal pages are served from: CSMS_URL, the Company
+ * Portal URL and PORTAL_URL.
+ */
+async function appHostnames(): Promise<string[]> {
   const hosts: string[] = [];
-  for (const url of [apiConfig.CSMS_URL, apiConfig.PORTAL_URL]) {
+  for (const url of [apiConfig.CSMS_URL, ...(await portalUrls())]) {
     const parsed = URL.parse(url);
     if (parsed != null) hosts.push(parsed.hostname.toLowerCase());
   }
@@ -48,7 +52,7 @@ export async function checkRecaptcha(
   }
   const result = await verifyRecaptcha(token, secretKey, config.threshold, {
     action,
-    hostnames: appHostnames(),
+    hostnames: await appHostnames(),
   });
   if (!result.success) {
     await reply

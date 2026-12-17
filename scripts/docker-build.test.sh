@@ -81,5 +81,35 @@ warning="$(ensure_compose_secrets "$env" yes 2>&1 > /dev/null)"
 check "own key kept" "$own" "$(env_file_value "$env" SETTINGS_ENCRYPTION_KEY)"
 check "own key no warning" "" "$warning"
 
+# The project name comes from the shell, then the env file, then the evtivity default.
+env="$work/project.env"
+printf '%s\n' 'API_PORT=7102' > "$env"
+check "default project name" evtivity "$(unset COMPOSE_PROJECT_NAME; compose_project_name "$env")"
+check "no env file uses the default" evtivity "$(unset COMPOSE_PROJECT_NAME; compose_project_name "$work/missing.env")"
+printf '%s\n' 'COMPOSE_PROJECT_NAME=second' >> "$env"
+check "project name from the env file" second "$(unset COMPOSE_PROJECT_NAME; compose_project_name "$env")"
+check "project name from the shell wins" third "$(COMPOSE_PROJECT_NAME=third compose_project_name "$env")"
+
+# ensure_env_file copies the example only when the env file is missing.
+example="$work/example.template"
+printf '%s\n' 'JWT_SECRET=' 'SETTINGS_ENCRYPTION_KEY=' > "$example"
+env="$work/fresh.env"
+ensure_env_file "$env" "$example" > /dev/null
+check "env file created from the example" "$(cat "$example")" "$(cat "$env")"
+printf '%s\n' 'KEEP=1' > "$env"
+ensure_env_file "$env" "$example" > /dev/null
+check "existing env file kept" 'KEEP=1' "$(cat "$env")"
+
+# The fresh setup path (scripts/ensure-env.sh): an example with empty secrets
+# gets random values, so `docker compose` interpolation succeeds.
+env="$work/from-example.env"
+cp "$SCRIPT_DIR/../.env.example" "$env"
+ensure_compose_secrets "$env" no > /dev/null 2>&1
+check "example JWT_SECRET filled" yes "$(is_random "$(env_file_value "$env" JWT_SECRET)")"
+check "example SETTINGS_ENCRYPTION_KEY filled" yes \
+  "$(is_random "$(env_file_value "$env" SETTINGS_ENCRYPTION_KEY)")"
+check "the committed example holds no settings key" "" \
+  "$(env_file_value "$SCRIPT_DIR/../.env.example" SETTINGS_ENCRYPTION_KEY)"
+
 echo "docker-build secrets: $passes passed, $failures failed"
 [ "$failures" -eq 0 ]

@@ -101,6 +101,7 @@ export async function inviteDriverToPortal(
         firstName: driver.firstName,
         lastName: driver.lastName,
         email: driver.email,
+        // Links that carry a one-time token stay on PORTAL_URL (owner decision 2026-12-17).
         activateUrl: `${config.PORTAL_URL}/activate?token=${raw}`,
         expiresInDays: INVITE_TTL_DAYS,
       },

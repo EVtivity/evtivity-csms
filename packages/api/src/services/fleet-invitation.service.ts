@@ -481,6 +481,7 @@ async function deliverFleetInvitation(
           ...common,
           firstName: driver.firstName,
           lastName: driver.lastName,
+          // Invitation links stay on PORTAL_URL with the token links (owner decision 2026-12-17).
           invitationsUrl: `${config.PORTAL_URL}/fleet-invitations`,
         },
         ALL_TEMPLATES_DIRS,

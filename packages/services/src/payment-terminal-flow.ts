@@ -66,7 +66,7 @@ export interface TerminalFlowDeps {
   payments: PaymentContext;
   logger: ServiceLogger;
   /** PORTAL_URL: the receipt link is the portal's guest session page. */
-  portalUrl: string;
+  portalUrl: () => Promise<string>;
 }
 
 const FLOW_ACTOR = { actor: 'system' as const, actorLabel: 'payment-terminal' };
@@ -536,7 +536,7 @@ function trimSlashes(value: string): string {
 /** The portal guest session page of a terminal payment: the receipt link (C24.FR.11). */
 export async function terminalReceiptUrl(
   txn: Pick<TerminalTransaction, 'guestSessionId' | 'receiptUrl'>,
-  portalUrl: string,
+  portalUrl: () => Promise<string>,
 ): Promise<string | null> {
   if (txn.guestSessionId != null) {
     const [guest] = await db
@@ -544,7 +544,7 @@ export async function terminalReceiptUrl(
       .from(guestSessions)
       .where(eq(guestSessions.id, txn.guestSessionId));
     if (guest != null && /^[0-9a-f]{20}$/.test(guest.token)) {
-      return `${trimSlashes(portalUrl)}/guest-session/${guest.token}`;
+      return `${trimSlashes(await portalUrl())}/guest-session/${guest.token}`;
     }
   }
   return txn.receiptUrl;

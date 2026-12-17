@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import ReactMarkdown from 'react-markdown';
 import type { Components } from 'react-markdown';
@@ -9,11 +10,19 @@ import rehypeSanitize from 'rehype-sanitize';
 import { ImageOff, Link2 } from 'lucide-react';
 import { allowedAiLink, buildAiLinkAllowlist } from '@evtivity/lib/ai-markdown-policy';
 import { PORTAL_BASE_URL } from '@/lib/config';
+import { usePortalBaseUrl } from '@/hooks/use-portal-base-url';
 import { CodeBlock } from './CodeBlock';
 import { Tooltip } from '@/components/ui/tooltip';
 
-// Model output is untrusted (plan 3.9): links only to the website, this app and the portal.
-const LINK_ALLOWLIST = buildAiLinkAllowlist([window.location.origin, PORTAL_BASE_URL]);
+// Model output is untrusted: links only to the website, this app and the portal
+// (the configured portal address and the one the page was built with).
+function useLinkAllowlist(): ReturnType<typeof buildAiLinkAllowlist> {
+  const portalBaseUrl = usePortalBaseUrl();
+  return useMemo(
+    () => buildAiLinkAllowlist([window.location.origin, PORTAL_BASE_URL, portalBaseUrl]),
+    [portalBaseUrl],
+  );
+}
 
 interface HastLike {
   type: string;
@@ -41,7 +50,7 @@ function codeLanguage(node: HastLike | undefined): string | null {
 
 function ImageChip({ src, alt }: { src: string | undefined; alt: string }): React.JSX.Element {
   const { t } = useTranslation();
-  const href = allowedAiLink(src, LINK_ALLOWLIST);
+  const href = allowedAiLink(src, useLinkAllowlist());
   const label = alt !== '' ? alt : t('ai.image');
   const chip =
     'not-prose inline-flex items-center gap-1 rounded-full border border-border bg-background px-2 py-0.5 text-xs';
@@ -81,7 +90,7 @@ export function AiLink({
   href: string | null | undefined;
   children: React.ReactNode;
 }): React.JSX.Element {
-  const safe = allowedAiLink(href, LINK_ALLOWLIST);
+  const safe = allowedAiLink(href, useLinkAllowlist());
   if (safe == null) return <span className="break-all">{children}</span>;
   return (
     <a

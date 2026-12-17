@@ -28,6 +28,7 @@ import {
 } from '@evtivity/lib/driver-defaults';
 import { toIso3166Alpha2 } from '@evtivity/load-rules/country';
 import { isUiLanguage } from '@evtivity/lib/languages';
+import { normalizePortalUrl } from '@evtivity/lib/portal-url';
 import { DEFAULT_WEEK_START, isWeekStart, type WeekStart } from '@evtivity/lib/report-period';
 import { SaveButton } from '@/components/save-button';
 import { CountrySelect } from '@/components/ui/country-select';
@@ -238,6 +239,10 @@ export function CompanySettings({
   const [taxBasisConfirmOpen, setTaxBasisConfirmOpen] = useState(false);
   const [plateColorsSubmitted, setPlateColorsSubmitted] = useState(false);
   const savedTaxBasis = resolveTaxBasis(settings?.['company.taxBasis']);
+  const portalUrlError =
+    normalizePortalUrl(companyPortalUrl) == null
+      ? t('settings.companyPortalUrlInvalid')
+      : undefined;
 
   const companyMutation = useMutation({
     mutationFn: (vals: CompanyValues) =>
@@ -645,6 +650,7 @@ export function CompanySettings({
             e.preventDefault();
             setPlateColorsSubmitted(true);
             if (Object.keys(chargerPlateColorErrors(companyValues)).length > 0) return;
+            if (portalUrlError != null) return;
             // A different tax basis reinterprets every stored tariff price:
             // confirm before saving it.
             if (companyTaxBasis !== savedTaxBasis) {
@@ -869,6 +875,7 @@ export function CompanySettings({
             id="company-portal-url"
             label={t('settings.companyPortalUrl')}
             help={t('settings.companyPortalUrlHint')}
+            error={plateColorsSubmitted ? portalUrlError : undefined}
           >
             <Input
               id="company-portal-url"

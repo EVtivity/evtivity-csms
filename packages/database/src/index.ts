@@ -19,7 +19,11 @@ export {
   invoiceRecipientTypeSql,
 } from './lib/invoice-list-sql.js';
 export type { InvoiceRecipientType } from './lib/invoice-list-sql.js';
-export { siteLiveDrawKwSql, SITE_LIVE_DRAW_WINDOW_SECONDS } from './lib/site-live-draw.js';
+export {
+  controllerMembersLiveDrawKwSql,
+  siteLiveDrawKwSql,
+  SITE_LIVE_DRAW_WINDOW_SECONDS,
+} from './lib/site-live-draw.js';
 export { toDate, toDateOrNull, toIsoOrNull } from './lib/raw-timestamp.js';
 export type { RawTimestamp } from './lib/raw-timestamp.js';
 export { PgEventPersistence } from './event-persistence.js';
@@ -699,6 +703,7 @@ export {
   COMPANY_PORTAL_URL_KEY,
   clearCompanyPortalUrlCache,
   getCompanyPortalUrl,
+  resolvePortalUrl,
 } from './lib/portal-url-setting.js';
 export { getIdlingGracePeriodMinutes, clearIdlingSettingCache } from './lib/idling-setting.js';
 export {
@@ -709,6 +714,7 @@ export {
   getPrepaidLowCreditThresholdCents,
   clearPrepaidSettingsCache,
 } from './lib/prepaid-settings.js';
+export { getWebPaymentSettings, clearWebPaymentSettingsCache } from './lib/web-payment-settings.js';
 export {
   INVOICE_PAYMENT_TERMS_DAYS_KEY,
   DEFAULT_INVOICE_PAYMENT_TERMS_DAYS,

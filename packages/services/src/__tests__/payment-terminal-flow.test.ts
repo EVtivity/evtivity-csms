@@ -84,7 +84,7 @@ const warn = vi.fn();
 const deps = {
   payments: { marker: 'payments' } as never,
   logger: { warn, info: vi.fn(), error: vi.fn(), debug: vi.fn() } as never,
-  portalUrl: 'https://portal.example//',
+  portalUrl: () => Promise.resolve('https://portal.example//'),
 };
 
 function terminal(over: Record<string, unknown> = {}): Record<string, unknown> {
@@ -714,9 +714,8 @@ describe('terminalReceiptUrl and finishTerminalSession', () => {
   it('links the guest session page by its CSMS token, without trailing slashes', async () => {
     h.fake.queue('select:guest_sessions', [{ token: 'a'.repeat(20) }]);
     expect(
-      await flow.terminalReceiptUrl(
-        { guestSessionId: 1, receiptUrl: 'https://psp/r' },
-        'https://p//',
+      await flow.terminalReceiptUrl({ guestSessionId: 1, receiptUrl: 'https://psp/r' }, () =>
+        Promise.resolve('https://p//'),
       ),
     ).toBe(`https://p/guest-session/${'a'.repeat(20)}`);
   });
@@ -724,16 +723,19 @@ describe('terminalReceiptUrl and finishTerminalSession', () => {
   it('never links a token that is not a CSMS token, and falls back to the stored URL', async () => {
     h.fake.queue('select:guest_sessions', [{ token: 'ref_sequential_1' }]);
     expect(
-      await flow.terminalReceiptUrl(
-        { guestSessionId: 1, receiptUrl: 'https://psp/r' },
-        'https://p',
+      await flow.terminalReceiptUrl({ guestSessionId: 1, receiptUrl: 'https://psp/r' }, () =>
+        Promise.resolve('https://p'),
       ),
     ).toBe('https://psp/r');
     expect(
-      await flow.terminalReceiptUrl({ guestSessionId: 99, receiptUrl: null }, 'https://p'),
+      await flow.terminalReceiptUrl({ guestSessionId: 99, receiptUrl: null }, () =>
+        Promise.resolve('https://p'),
+      ),
     ).toBeNull();
     expect(
-      await flow.terminalReceiptUrl({ guestSessionId: null, receiptUrl: 'u' }, 'https://p'),
+      await flow.terminalReceiptUrl({ guestSessionId: null, receiptUrl: 'u' }, () =>
+        Promise.resolve('https://p'),
+      ),
     ).toBe('u');
   });
 

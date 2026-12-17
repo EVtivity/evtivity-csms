@@ -92,11 +92,11 @@ interface ListFilterBarProps {
   activeCount: number;
   /** Clears every filter; adds the Clear All Filters button to the phone dialog. */
   onClearAll?: (() => void) | undefined;
-  /** The column visibility toggle, at the end of both rows. */
+  /** The column visibility toggle: before the filter button on phones, at the end of the desktop row. */
   columns?: React.ReactNode;
   /**
    * `grid` (default): a toolbar card with labeled cells in a grid from `md`.
-   * `inline`: unlabeled fields in a row, for a card header's actions.
+   * `inline`: unlabeled fields in a row, for the `filterBar` slot of `TabPanel` or `CardHeader`.
    */
   layout?: 'grid' | 'inline';
   /** Grid columns of the `grid` layout from `md` (for example `md:grid-cols-3`). */
@@ -106,9 +106,9 @@ interface ListFilterBarProps {
 
 /**
  * The list filter toolbar of every list page and tab. Below
- * `md` (768 px) a phone row holds the search, the filter button (the filters
- * open in a dialog) and the column toggle; from `md` the filters show in the
- * desktop row. Filter state stays in the page.
+ * `md` (768 px) a phone row holds the search, the column toggle and, always at
+ * its right end, the filter button (the filters open in a dialog); from `md` the
+ * filters show in the desktop row. Filter state stays in the page.
  */
 export function ListFilterBar({
   search,
@@ -128,10 +128,10 @@ export function ListFilterBar({
       data-testid="filter-bar-phone"
     >
       {search != null && <div className="min-w-0 flex-1">{search}</div>}
+      {columns}
       <FilterPopover activeCount={activeCount} onClearAll={onClearAll}>
         {phoneFilters ?? filters}
       </FilterPopover>
-      {columns}
     </div>
   );
 

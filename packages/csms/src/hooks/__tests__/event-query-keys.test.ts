@@ -184,6 +184,7 @@ describe('getQueryKeysForEvent', () => {
     expect(getQueryKeysForEvent(makeEvent('meter.values'))).toEqual([
       ['dashboard', 'financial-stats'],
       ['dashboard', 'load-management'],
+      ['dashboard', 'local-controllers'],
       ['dashboard', 'revenue-history'],
     ]);
   });
@@ -199,10 +200,12 @@ describe('getQueryKeysForEvent', () => {
   it('load.updated refreshes the dashboard chart and, with a site, its tab', () => {
     expect(getQueryKeysForEvent(makeEvent('load.updated', { siteId: 'S-1' }))).toEqual([
       ['dashboard', 'load-management'],
+      ['dashboard', 'local-controllers'],
       ['sites', 'S-1', 'load-management'],
     ]);
     expect(getQueryKeysForEvent(makeEvent('load.updated'))).toEqual([
       ['dashboard', 'load-management'],
+      ['dashboard', 'local-controllers'],
     ]);
   });
 
@@ -210,6 +213,15 @@ describe('getQueryKeysForEvent', () => {
     expect(
       hasKey(getQueryKeysForEvent(makeEvent('station.status')), ['dashboard', 'load-management']),
     ).toBe(true);
+  });
+
+  it('station.status, meter.values and load.updated refresh the Local Controller charts', () => {
+    for (const type of ['station.status', 'meter.values', 'load.updated']) {
+      expect(
+        hasKey(getQueryKeysForEvent(makeEvent(type)), ['dashboard', 'local-controllers']),
+        type,
+      ).toBe(true);
+    }
   });
 
   it('fleetCharging.updated refreshes the depot plan, its layout and the departure lists', () => {

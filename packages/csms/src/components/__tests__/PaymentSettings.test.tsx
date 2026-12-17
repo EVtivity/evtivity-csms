@@ -250,6 +250,7 @@ describe('PaymentSettings sub-tabs', () => {
     expect(tabs).toEqual([
       'paymentProviders.general.tab',
       'settings.prepaidSettings',
+      'settings.webPayments.tab',
       'settings.invoiceSettings',
       'settings.paymentSubTabStripe',
       'settings.paymentSubTabAdyen',

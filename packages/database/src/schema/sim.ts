@@ -176,6 +176,8 @@ export const simSessions = pgTable(
     uniqueIndex('uq_sim_sessions_provider_session').on(table.provider, table.providerSessionId),
     index('idx_sim_sessions_sim_started').on(table.simId, table.startedAt),
     index('idx_sim_sessions_started').on(table.startedAt),
+    // The Dashboard SIM data chart reads sessions by their end.
+    index('idx_sim_sessions_ended').on(table.endedAt),
   ],
 );
 

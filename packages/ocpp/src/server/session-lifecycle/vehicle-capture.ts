@@ -12,11 +12,8 @@
  */
 
 import type postgres from 'postgres';
-import {
-  findAutochargeVehicle,
-  getCompanyPortalUrl,
-  isAutochargeEnabledForStation,
-} from '@evtivity/database';
+import { findAutochargeVehicle, isAutochargeEnabledForStation } from '@evtivity/database';
+import { portalUrl as resolvedPortalUrl } from '../../lib/portal-url.js';
 import {
   VEHICLE_ID_SOURCES,
   isVehicleIdType,
@@ -130,9 +127,9 @@ export async function autochargeNoticeVariables(
     .filter((part): part is string => typeof part === 'string' && part.trim() !== '')
     .join(' ');
   const plate = typeof row?.license_plate === 'string' ? row.license_plate : '';
-  const portalUrl = await getCompanyPortalUrl();
+  const portalUrl = await resolvedPortalUrl();
   return {
     vehicleName: name !== '' ? name : plate,
-    vehiclesUrl: portalUrl != null ? `${portalUrl}/vehicles` : '',
+    vehiclesUrl: portalUrl !== '' ? `${portalUrl}/vehicles` : '',
   };
 }

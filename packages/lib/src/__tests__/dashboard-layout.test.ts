@@ -12,14 +12,25 @@ import {
   resolveDashboardLayout,
 } from '../dashboard-layout.js';
 
+// The Local Controllers switch and the SIM providers are off by default, so their charts are in no
+// default-audience layout.
+const DEFAULT_AUDIENCE_WIDGETS = DASHBOARD_WIDGETS.filter(
+  (w) => w.localController !== true && w.sim !== true,
+).length;
+
 describe('dashboard layout', () => {
   it('has unique ids and hides only the four new charts and the security events card by default', () => {
     const ids = DASHBOARD_WIDGETS.map((w) => w.id);
     expect(new Set(ids).size).toBe(ids.length);
     expect(
-      // Fleet and load management items depend on the audience (their own tests).
+      // Fleet, load management, Local Controller and SIM items depend on the audience (their own tests).
       DASHBOARD_WIDGETS.filter(
-        (w) => w.defaultHidden && w.fleet !== true && w.loadManagement !== true,
+        (w) =>
+          w.defaultHidden &&
+          w.fleet !== true &&
+          w.loadManagement !== true &&
+          w.localController !== true &&
+          w.sim !== true,
       )
         .map((w) => w.id)
         .sort(),
@@ -102,7 +113,7 @@ describe('dashboard layout', () => {
     expect(resolved.charts.some((c) => c.id === 'chart.gone')).toBe(false);
     expect(resolved.charts.filter((c) => c.id === 'chart.freeVend')).toHaveLength(1);
     expect(resolved.charts.find((c) => c.id === 'chart.plugAndCharge')?.hidden).toBe(true);
-    expect(resolved.charts).toHaveLength(DASHBOARD_WIDGETS.length);
+    expect(resolved.charts).toHaveLength(DEFAULT_AUDIENCE_WIDGETS);
     expect(resolveDashboardLayout(null)).toEqual(defaultDashboardLayout());
     expect(resolveDashboardLayout({ version: 7 })).toEqual(defaultDashboardLayout());
   });
@@ -148,7 +159,7 @@ describe('dashboard layout', () => {
       .reverse();
     const resolved = resolveDashboardLayout({ version: 1, charts: saved }).charts.map((c) => c.id);
     expect(resolved.indexOf('chart.siteLayout3d')).toBe(resolved.indexOf('chart.stationMap') - 1);
-    expect(resolved).toHaveLength(DASHBOARD_WIDGETS.length);
+    expect(resolved).toHaveLength(DEFAULT_AUDIENCE_WIDGETS);
 
     // Every other missing chart is appended; the widget goes above the map.
     const partial = resolveDashboardLayout({
@@ -328,6 +339,128 @@ describe('dashboard finance panels', () => {
     const resolved = resolveDashboardLayout(saved);
     expect(resolved.charts.slice(0, 2)).toEqual(saved.charts);
     expect(resolved.charts.slice(-4)).toEqual(FINANCE.map((id) => ({ id, hidden: false })));
+  });
+});
+
+describe('dashboard Local Controller charts', () => {
+  const LC = [
+    'chart.localControllerStatus',
+    'chart.localControllerHeldMessages',
+    'chart.localControllerBudget',
+  ];
+  const ids = (layout: { charts: Array<{ id: string }> }): string[] =>
+    layout.charts.map((c) => c.id);
+
+  it('leaves the Local Controller charts out of the default layout while the switch is off', () => {
+    expect(DASHBOARD_WIDGETS.filter((w) => w.localController === true).map((w) => w.id)).toEqual(
+      LC,
+    );
+    for (const layout of [
+      defaultDashboardLayout(),
+      defaultDashboardLayout({ localControllersEnabled: false }),
+    ]) {
+      for (const id of LC) expect(ids(layout)).not.toContain(id);
+    }
+  });
+
+  it('closes the layout with the Local Controller charts, hidden, while the switch is on', () => {
+    const on = defaultDashboardLayout({ localControllersEnabled: true });
+    expect(on.charts.slice(-3)).toEqual(LC.map((id) => ({ id, hidden: true })));
+    expect(DASHBOARD_WIDGETS.find((w) => w.id === 'chart.localControllerBudget')?.span).toBe(
+      'full',
+    );
+    expect(isDefaultDashboardLayout(on, { localControllersEnabled: true })).toBe(true);
+    expect(isDefaultDashboardLayout(on)).toBe(false);
+  });
+
+  it('adds them hidden at the end of a layout saved before them, after the user order', () => {
+    const saved = {
+      version: 1,
+      charts: [
+        { id: 'chart.peakUsage', hidden: false },
+        { id: 'chart.energy', hidden: true },
+      ],
+    };
+    const resolved = resolveDashboardLayout(saved, { localControllersEnabled: true });
+    expect(resolved.charts.slice(0, 2)).toEqual(saved.charts);
+    expect(resolved.charts.slice(-3)).toEqual(LC.map((id) => ({ id, hidden: true })));
+  });
+
+  it('skips the saved Local Controller items while the switch is off, without refusing them', () => {
+    const saved = {
+      version: 1,
+      charts: [
+        { id: 'chart.localControllerBudget', hidden: false },
+        { id: 'chart.energy', hidden: false },
+      ],
+    };
+    expect(dashboardLayoutProblem(saved)).toBeNull();
+    const off = resolveDashboardLayout(saved, { localControllersEnabled: false });
+    for (const id of LC) expect(ids(off)).not.toContain(id);
+    expect(off.charts[0]).toEqual({ id: 'chart.energy', hidden: false });
+    // On again: the saved place and visibility come back.
+    expect(resolveDashboardLayout(saved, { localControllersEnabled: true }).charts[0]).toEqual({
+      id: 'chart.localControllerBudget',
+      hidden: false,
+    });
+  });
+});
+
+describe('dashboard SIM charts', () => {
+  const SIM = ['chart.simStates', 'chart.simDataLimit', 'chart.simDataUsage', 'chart.simAlerts'];
+  const ids = (layout: { charts: Array<{ id: string }> }): string[] =>
+    layout.charts.map((c) => c.id);
+
+  it('leaves the SIM charts out of the default layout while no SIM provider is on', () => {
+    expect(DASHBOARD_WIDGETS.filter((w) => w.sim === true).map((w) => w.id)).toEqual(SIM);
+    for (const layout of [
+      defaultDashboardLayout(),
+      defaultDashboardLayout({ simProvidersEnabled: false }),
+      defaultDashboardLayout({ localControllersEnabled: true }),
+    ]) {
+      for (const id of SIM) expect(ids(layout)).not.toContain(id);
+    }
+  });
+
+  it('closes the layout with the SIM charts, hidden, while a SIM provider is on', () => {
+    const on = defaultDashboardLayout({ simProvidersEnabled: true });
+    expect(on.charts.slice(-4)).toEqual(SIM.map((id) => ({ id, hidden: true })));
+    for (const id of SIM) {
+      expect(DASHBOARD_WIDGETS.find((w) => w.id === id)?.defaultHidden).toBe(true);
+    }
+    expect(isDefaultDashboardLayout(on, { simProvidersEnabled: true })).toBe(true);
+    expect(isDefaultDashboardLayout(on)).toBe(false);
+  });
+
+  it('adds them hidden at the end of a layout saved before them, after the user order', () => {
+    const saved = {
+      version: 1,
+      charts: [
+        { id: 'chart.peakUsage', hidden: false },
+        { id: 'chart.energy', hidden: true },
+      ],
+    };
+    const resolved = resolveDashboardLayout(saved, { simProvidersEnabled: true });
+    expect(resolved.charts.slice(0, 2)).toEqual(saved.charts);
+    expect(resolved.charts.slice(-4)).toEqual(SIM.map((id) => ({ id, hidden: true })));
+  });
+
+  it('skips the saved SIM items while no SIM provider is on, without refusing them', () => {
+    const saved = {
+      version: 1,
+      charts: [
+        { id: 'chart.simDataLimit', hidden: false },
+        { id: 'chart.energy', hidden: false },
+      ],
+    };
+    expect(dashboardLayoutProblem(saved)).toBeNull();
+    const off = resolveDashboardLayout(saved, { simProvidersEnabled: false });
+    for (const id of SIM) expect(ids(off)).not.toContain(id);
+    expect(off.charts[0]).toEqual({ id: 'chart.energy', hidden: false });
+    expect(resolveDashboardLayout(saved, { simProvidersEnabled: true }).charts[0]).toEqual({
+      id: 'chart.simDataLimit',
+      hidden: false,
+    });
   });
 });
 

@@ -77,30 +77,28 @@ export function StationSessionsTab({
   return (
     <TabPanel
       title={t('sessions.title')}
-      actions={
-        <>
-          <ListFilterBar
-            layout="inline"
-            filters={
-              <Select
-                aria-label={t('common.filterByStatus')}
-                value={sessionsStatus}
-                onChange={(e) => {
-                  setSessionsStatus(e.target.value);
-                  setSessionsPage(1);
-                }}
-                className="sm:w-44"
-              >
-                <option value="">{t('sessions.allStatuses')}</option>
-                <option value="active">{t('status.active')}</option>
-                <option value="idling">{t('status.idle')}</option>
-                <option value="completed">{t('status.completed')}</option>
-                <option value="faulted">{t('status.faulted')}</option>
-              </Select>
-            }
-            activeCount={sessionsStatus ? 1 : 0}
-          />
-        </>
+      filterBar={
+        <ListFilterBar
+          layout="inline"
+          filters={
+            <Select
+              aria-label={t('common.filterByStatus')}
+              value={sessionsStatus}
+              onChange={(e) => {
+                setSessionsStatus(e.target.value);
+                setSessionsPage(1);
+              }}
+              className="sm:w-44"
+            >
+              <option value="">{t('sessions.allStatuses')}</option>
+              <option value="active">{t('status.active')}</option>
+              <option value="idling">{t('status.idle')}</option>
+              <option value="completed">{t('status.completed')}</option>
+              <option value="faulted">{t('status.faulted')}</option>
+            </Select>
+          }
+          activeCount={sessionsStatus ? 1 : 0}
+        />
       }
     >
       <SessionsTable

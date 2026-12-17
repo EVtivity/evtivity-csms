@@ -3556,6 +3556,11 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
   // The CSV export follows the list scope and filters: restricted users
   // get only their confirmed SIMs, the all-site admin B's and the unsited one.
   l('/sims/export', 'sims:read', undefined, { unsited: true }),
+  // The Dashboard SIM charts: the SIMs of A, B and the unsited station plus the
+  // unattached one for the all-site admin, A's alone for a site-A actor.
+  l('/sims/dashboard', 'sims:read', undefined, {
+    counts: [{ path: 'states.total', all: 4, a: 1 }],
+  }),
   s('GET', '/sims/:id', 'sims:read', (f) => `/sims/${f.sim}`, 'SIM_NOT_FOUND', {
     unsited: true,
   }),
@@ -4497,6 +4502,10 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
   l('/stations', 'stations:read', undefined, { unsited: true }),
   // Local controllers (plan 2026-12-12-evtivity-local-controller, 8.1 to 8.3).
   l('/local-controllers', 'stations:read'),
+  // The Dashboard Local Controller charts: one controller per site.
+  l('/local-controllers/dashboard', 'stations:read', undefined, {
+    counts: [{ path: 'totals.controllers', all: 2, a: 1 }],
+  }),
   s('POST', '/local-controllers', 'stations:write', () => '/local-controllers', 'SITE_NOT_FOUND', {
     body: (f) => ({
       stationId: 'MATRIX-LC-NEW',
@@ -4631,14 +4640,10 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
     {
       body: () => ({
         imageReference: `ghcr.io/evtivity/evtivity-local-controller@sha256:${'a'.repeat(64)}`,
-        signingCertificate: 'not a certificate',
-        signature: 'c2ln',
       }),
-      control: ctl(
-        400,
-        'VALIDATION_ERROR',
-        'the site check passes before the signing certificate, which does not parse here',
-      ),
+      // Controller images carry no signing fields (LCD-74): the site check passes,
+      // the update is recorded and its delivery is unreachable (no controller connected).
+      control: { reason: OFFLINE },
     },
   ),
   s(

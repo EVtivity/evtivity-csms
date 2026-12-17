@@ -77,6 +77,7 @@ import type { PaymentActor } from '@evtivity/payments';
 import { activePaymentProvider, paymentContext } from '../../lib/payments.js';
 import { sessionLimitReached } from '../../lib/session-limit.js';
 import { config as apiConfig } from '../../lib/config.js';
+import { portalBrowserBase } from '../../lib/portal-url.js';
 import {
   originMismatchError,
   shopperBrowserBody,
@@ -84,7 +85,8 @@ import {
 } from '../../lib/shopper-browser.js';
 import { isEvseInReservationBuffer } from '../../lib/reservation-buffer.js';
 import { getActiveMaintenanceForStation } from '@evtivity/services/maintenance.service';
-import { stationHasDynamicQr, validateQrCodeUrl } from '../../services/web-payment.service.js';
+import { checkQrCodeUrl, stationHasDynamicQr } from '../../services/web-payment.service.js';
+import { holdEvseAfterScan } from '../../services/web-payment-hold.service.js';
 import { signGuestQrToken, verifyGuestQrToken } from '../../lib/guest-qr-token.js';
 import { checkRecaptcha } from '../../lib/recaptcha-check.js';
 import {
@@ -347,7 +349,7 @@ const guestStartBody = z.object({
       browser: shopperBrowserBody
         .optional()
         .describe(
-          'The browser the card UI runs in, for a 3D Secure step (required by Adyen). The issuer returns the guest to PORTAL_URL/payments/return?flow=guest&token=<sessionToken>, built by the server',
+          'The browser the card UI runs in, for a 3D Secure step (required by Adyen). The issuer returns the guest to <portal URL>/payments/return (the Company Portal URL or PORTAL_URL whose origin the browser sent)?flow=guest&token=<sessionToken>, built by the server',
         ),
     })
     .optional()
@@ -556,7 +558,7 @@ export function portalGuestRoutes(app: FastifyInstance): void {
         tags: ['Portal Guest'],
         summary: 'Validate a dynamic QR code URL',
         description:
-          'Decodes a scanned dynamic QR code URL (qr/{chargingstationid}/{evse}/{totp}/{version}) and checks its time-based one-time password against the shared secret the CSMS set in the station WebPaymentsCtrlr, accepting the current, previous, and next interval (OCPP 2.1 C25.FR.07-09). The portal continues to payment only for a valid URL (C25.FR.08, C25.FR.20). Rate limited 10/min per IP.',
+          'Decodes a scanned dynamic QR code URL (qr/{chargingstationid}/{evse}/{totp}/{version}) and checks its time-based one-time password against the shared secret the CSMS set in the station WebPaymentsCtrlr, accepting the current, previous, and next interval (OCPP 2.1 C25.FR.07-09). The portal continues to payment only for a valid URL (C25.FR.08, C25.FR.20). When Settings > Payment turns on Hold EVSE after QR scan, a valid URL of a newer code than the last hold also sends NotifyWebPaymentStarted to the station (C25.FR.21: the EVSE from the URL, timeout the hold seconds), at most one hold per EVSE until the last one ended and one per station for each code; the reply never waits for it and never changes with its result. Rate limited 10/min per IP.',
         operationId: 'portalGuestValidateQrCode',
         security: [],
         body: zodSchema(qrValidateBody),
@@ -566,11 +568,14 @@ export function portalGuestRoutes(app: FastifyInstance): void {
     },
     async (request) => {
       const { url } = request.body as z.infer<typeof qrValidateBody>;
-      const result = await validateQrCodeUrl(url);
+      const { result, scan: qrScan } = await checkQrCodeUrl(url);
       if (!result.valid) {
         request.log.info({ reason: result.reason }, 'QR code URL refused');
         return result;
       }
+      // The EVSE hold never delays or changes this reply: it is not awaited
+      // and logs its own failures.
+      if (qrScan != null) void holdEvseAfterScan(qrScan, request.log);
       // The guest start at this station requires the scan token.
       const scan = signGuestQrToken({ stationId: result.stationId, evseId: result.evseId });
       return { ...result, qrToken: scan.token, qrTokenExpiresAt: scan.expiresAt };
@@ -877,7 +882,7 @@ export function portalGuestRoutes(app: FastifyInstance): void {
         tags: ['Portal Guest'],
         summary: 'Start a guest charging session with payment',
         description:
-          'Creates a guest_sessions row with a 20-character session token (unique per guest), creates a Stripe PaymentIntent with capture_method=manual for paid sessions (free sessions skip Stripe), and dispatches RequestStartTransaction with the token as the OCPP idToken (type DirectPayment for paid sessions on an OCPP 2.1 station, Central for free sessions and for paid sessions on OCPP 2.0.1 and 1.6, whose idToken types have no DirectPayment). An OCPP 2.1 station receives the limits as transactionLimit when the transaction starts: maxCost is the pre-authorized amount (or the lower maxCostCents), maxEnergy and maxTime come from maxEnergyWh and maxTimeSeconds. Rate limited 5/min per IP. Returns 504 if the station does not ack within 35s (cancels the pre-auth and rolls back the row). The one-time card is paymentMethod { provider, payload, browser? } (400 PAYMENT_PROVIDER_NOT_CONFIGURED when provider is not the active one) or, for Stripe, paymentMethodId; both give 400 VALIDATION_ERROR. legalAcceptances must hold the current version of every owed legal document (GET /v1/portal/legal/current; the page shows one checkbox for both), else 400 LEGAL_ACCEPTANCE_REQUIRED with details.owed; the accepted versions are stored on the guest session (503 LEGAL_ACCEPTANCE_UNAVAILABLE when the documents cannot be read). Answers status started, or status action_required with the 3D Secure action when the card needs it and browser was sent (browser.origin must be the PORTAL_URL origin, else 400 VALIDATION_ERROR): the session then waits in pending_payment and POST /v1/portal/guest/payment-details/{sessionToken} continues it.',
+          'Creates a guest_sessions row with a 20-character session token (unique per guest), creates a Stripe PaymentIntent with capture_method=manual for paid sessions (free sessions skip Stripe), and dispatches RequestStartTransaction with the token as the OCPP idToken (type DirectPayment for paid sessions on an OCPP 2.1 station, Central for free sessions and for paid sessions on OCPP 2.0.1 and 1.6, whose idToken types have no DirectPayment). An OCPP 2.1 station receives the limits as transactionLimit when the transaction starts: maxCost is the pre-authorized amount (or the lower maxCostCents), maxEnergy and maxTime come from maxEnergyWh and maxTimeSeconds. Rate limited 5/min per IP. Returns 504 if the station does not ack within 35s (cancels the pre-auth and rolls back the row). The one-time card is paymentMethod { provider, payload, browser? } (400 PAYMENT_PROVIDER_NOT_CONFIGURED when provider is not the active one) or, for Stripe, paymentMethodId; both give 400 VALIDATION_ERROR. legalAcceptances must hold the current version of every owed legal document (GET /v1/portal/legal/current; the page shows one checkbox for both), else 400 LEGAL_ACCEPTANCE_REQUIRED with details.owed; the accepted versions are stored on the guest session (503 LEGAL_ACCEPTANCE_UNAVAILABLE when the documents cannot be read). Answers status started, or status action_required with the 3D Secure action when the card needs it and browser was sent (browser.origin must be the origin of the Company Portal URL or of PORTAL_URL, else 400 VALIDATION_ERROR): the session then waits in pending_payment and POST /v1/portal/guest/payment-details/{sessionToken} continues it.',
         operationId: 'portalGuestStartCharging',
         security: [],
         params: zodSchema(chargerConfigParams),
@@ -1223,15 +1228,17 @@ export function portalGuestRoutes(app: FastifyInstance): void {
         }
         // The 3DS return page continues the hold with the session token.
         const browserInput = body.paymentMethod?.browser;
+        const portalBase =
+          browserInput != null ? await portalBrowserBase(browserInput.origin) : null;
         const browser =
-          browserInput != null
-            ? shopperBrowserContext(browserInput, apiConfig.PORTAL_URL, '/payments/return', {
+          browserInput != null && portalBase != null
+            ? shopperBrowserContext(browserInput, portalBase, '/payments/return', {
                 flow: 'guest',
                 token: sessionToken,
               })
             : undefined;
-        if (browser === null) {
-          await reply.status(400).send(originMismatchError(apiConfig.PORTAL_URL));
+        if (browser === null && portalBase != null) {
+          await reply.status(400).send(originMismatchError(portalBase));
           return;
         }
         // A card collected by another provider's UI (the active provider
@@ -1343,7 +1350,7 @@ export function portalGuestRoutes(app: FastifyInstance): void {
         tags: ['Portal Guest'],
         summary: 'Continue a guest payment after 3D Secure and start charging',
         description:
-          'Second step of a guest start that answered status action_required: sends the 3D Secure result (the card UI onAdditionalDetails data, or the redirectResult the return page PORTAL_URL/payments/return?flow=guest&token= received) to the provider the guest session is pinned to. An authorized hold moves the session to payment_authorized and dispatches RequestStartTransaction exactly once, also when the provider webhook attached the hold first; a replay after the start answers status started without a second start. A further action answers status action_required. A refused card is 400 PAYMENT_FAILED and the session fails. 404 SESSION_NOT_FOUND when no session under the token waits for its payment (unknown, expired, failed). Station rejection or timeout rolls back the session and cancels the hold (502/504). Rate limited like the auth routes.',
+          'Second step of a guest start that answered status action_required: sends the 3D Secure result (the card UI onAdditionalDetails data, or the redirectResult the return page <portal URL>/payments/return (the Company Portal URL or PORTAL_URL whose origin the browser sent)?flow=guest&token= received) to the provider the guest session is pinned to. An authorized hold moves the session to payment_authorized and dispatches RequestStartTransaction exactly once, also when the provider webhook attached the hold first; a replay after the start answers status started without a second start. A further action answers status action_required. A refused card is 400 PAYMENT_FAILED and the session fails. 404 SESSION_NOT_FOUND when no session under the token waits for its payment (unknown, expired, failed). Station rejection or timeout rolls back the session and cancels the hold (502/504). Rate limited like the auth routes.',
         operationId: 'portalGuestContinuePayment',
         security: [],
         params: zodSchema(sessionTokenParams),

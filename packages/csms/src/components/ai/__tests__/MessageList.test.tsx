@@ -13,6 +13,9 @@ vi.mock('@/lib/auth', async () => {
   const mocked = { useHasPermission: () => true };
   return { ...mocked, useAuth: mockUseAuth(mocked) };
 });
+vi.mock('@/hooks/use-portal-base-url', () => ({
+  usePortalBaseUrl: () => 'https://portal.example.com',
+}));
 vi.mock('@/lib/config', () => ({
   API_BASE_URL: 'https://api.example.com',
   PORTAL_BASE_URL: 'https://portal.example.com',

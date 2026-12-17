@@ -259,6 +259,10 @@ Before upgrading across a minor version, read [Upgrading to a New Minor Version]
 
 The Helm chart and the AWS CDK app track stable releases only. See [Helm chart and AWS CDK versions](#helm-chart-and-aws-cdk-versions).
 
+### Run locally with Docker
+
+Docker is the only requirement. `./scripts/docker-build.sh` creates `.env` with random secrets, builds the images and starts the stack. With the default answers the CSMS answers on http://localhost:7100 and on your LAN IP. To load the demo data, set `SEED_DEMO=true` in `.env` and run `./scripts/docker-seed.sh`. To run a second stack on the same machine, set `COMPOSE_PROJECT_NAME` and free host ports in `.env` (see `.env.example`). Full steps: [Quick Start](https://www.evtivity.com/docs/getting-started/quick-start/).
+
 ### Database storage
 
 A large network or the simulator in chaos mode (`CSS_MODE=chaos`) needs large database storage. Every OCPP message, heartbeats included, is a row in `ocpp_message_logs`, and every meter reading is a row in `meter_values`. With about 2000 simulated stations always connected, the database reached 90 GB: `ocpp_message_logs` was 57 GB (about 100 million rows at 30-day retention) and `meter_values` was 32 GB (about 61 million rows). The daily retention job deletes older rows. Lower `logs.ocppMessage.retentionDays` (default 30) and `logs.meterValues.retentionDays` (default 90), or lower `CSS_STATION_LIMIT`, to keep the database smaller. [Data Retention](https://www.evtivity.com/docs/configuration/data-retention/) lists every retention setting and where to change it.
