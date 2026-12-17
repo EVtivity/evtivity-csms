@@ -311,7 +311,7 @@ export const ocppHeartbeatsTotal = new Gauge({
 });
 
 // --- Worker jobs and crons (from worker_job_logs and cronjobs) ---
-// The worker exposes no metrics endpoint; every queue job and cron writes a
+// The worker's own endpoint serves only the queue depth; every queue job and cron writes a
 // worker_job_logs row, so the API collector reads them. Same value on every
 // API task: aggregate with max().
 
@@ -339,6 +339,20 @@ export const workerJobDurationMaxMs = new Gauge({
 export const cronJobLastFailed = new Gauge({
   name: 'cron_job_last_failed',
   help: '1 when the last run of the cron job failed, else 0',
+  labelNames: ['name'] as const,
+  registers: [register],
+});
+
+export const workerJobsUnfinished = new Gauge({
+  name: 'worker_jobs_unfinished',
+  help: 'Worker jobs started 30 to 90 minutes ago that are still started (never finished), by queue',
+  labelNames: ['queue'] as const,
+  registers: [register],
+});
+
+export const cronJobOverdue = new Gauge({
+  name: 'cron_job_overdue',
+  help: '1 while the cron job missed a due time in the last 70 minutes (10 minutes grace), else 0',
   labelNames: ['name'] as const,
   registers: [register],
 });

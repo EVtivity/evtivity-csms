@@ -84,7 +84,7 @@ const warn = vi.fn();
 const deps = {
   payments: { marker: 'payments' } as never,
   logger: { warn, info: vi.fn(), error: vi.fn(), debug: vi.fn() } as never,
-  portalUrl: () => Promise.resolve('https://portal.example//'),
+  deploymentPortalUrl: () => Promise.resolve('https://portal.example//'),
 };
 
 function terminal(over: Record<string, unknown> = {}): Record<string, unknown> {

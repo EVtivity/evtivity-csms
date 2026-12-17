@@ -543,9 +543,10 @@ export const SITE_ISOLATION_TOKEN_FLEET_VARIANTS: MatrixEntry[] = [
 ];
 
 export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
-  // access-logs, worker-logs: operator-wide logs, all-site only (route not found)
+  // access-logs, worker-logs and its Dashboard figures: operator-wide, all-site only (route not found)
   c('GET', '/access-logs', 'logs:read', () => '/access-logs', 'NOT_FOUND'),
   c('GET', '/worker-logs', 'logs:read', () => '/worker-logs', 'NOT_FOUND'),
+  c('GET', '/worker-logs/dashboard', 'logs:read', () => '/worker-logs/dashboard', 'NOT_FOUND'),
 
   // ad-hoc payments
   s('POST', '/ad-hoc-payments', 'payments:write', () => '/ad-hoc-payments', 'STATION_NOT_FOUND', {

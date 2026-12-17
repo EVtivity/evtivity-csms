@@ -321,3 +321,18 @@ export const stationWebPaymentHolds = pgTable(
   },
   (t) => [primaryKey({ columns: [t.stationId, t.evseId] })],
 );
+
+// The code intervals that held an EVSE of a station (I2b): one code holds at
+// most one EVSE, also after that EVSE moved on to a newer code. Rows older than
+// any code that can still validate are removed by the claim.
+export const stationWebPaymentHoldCodes = pgTable(
+  'station_web_payment_hold_codes',
+  {
+    stationId: text('station_id')
+      .notNull()
+      .references(() => chargingStations.id, { onDelete: 'cascade' }),
+    codeStartedAt: timestamp('code_started_at', { withTimezone: true }).notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.stationId, t.codeStartedAt] })],
+);

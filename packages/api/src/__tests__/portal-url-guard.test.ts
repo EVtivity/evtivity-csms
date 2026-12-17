@@ -4,6 +4,9 @@
 // Portal links are built from the resolved portal URL (Settings > Company >
 // Portal URL, else PORTAL_URL). Only the resolvers read PORTAL_URL, plus the
 // places that must stay on the deployment address, each named with its reason.
+// Links that carry a token (one-time tokens, the guest session token of the
+// payment terminal receipt) never take their base from a Company Portal URL
+// resolver (release review AF-L1, PP-L2, AUTH-I1).
 
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
@@ -41,6 +44,36 @@ function readsPortalUrl(source: string): boolean {
   );
 }
 
+const RESOLVERS = '(?:portalUrl|portalUrls|portalBrowserBase|resolvePortalUrl|getCompanyPortalUrl)';
+const RESOLVER_CALL = new RegExp(`\\b${RESOLVERS}\\s*\\(`);
+/** A template that puts a token in a link: `${base}/guest-session/${...}`, `?token=`, `invitation=`. */
+const TOKEN_LINK_TEMPLATE =
+  /`\$\{([^}]+)\}[^`]*?(?:\/guest-session\/\$\{|[?&]token=\$\{|[?&]invitation=\$\{)/g;
+/** The token link base dependency wired to a Company Portal URL resolver. */
+const DEPLOYMENT_FROM_RESOLVER = new RegExp(`\\bdeploymentPortalUrl\\s*:\\s*${RESOLVERS}\\b`);
+
+/**
+ * Token links built on the Company Portal URL: the base of a token link
+ * template calls a resolver, directly or through the variable it names, or a
+ * token link dependency is wired to a resolver.
+ */
+function tokenLinkProblems(source: string): string[] {
+  const problems: string[] = [];
+  for (const match of source.matchAll(TOKEN_LINK_TEMPLATE)) {
+    const base = (match[1] ?? '').trim();
+    let expression = base;
+    if (/^[A-Za-z_$][\w$]*$/.test(base)) {
+      const assigned = new RegExp(`\\b(?:const|let|var)\\s+${base}\\s*=\\s*([^;]+);`).exec(source);
+      if (assigned?.[1] != null) expression = assigned[1];
+    }
+    if (RESOLVER_CALL.test(expression)) problems.push(match[0]);
+  }
+  for (const line of source.split('\n')) {
+    if (DEPLOYMENT_FROM_RESOLVER.test(line)) problems.push(line.trim());
+  }
+  return problems;
+}
+
 function sourceFiles(dir: string): string[] {
   const files: string[] = [];
   for (const name of readdirSync(dir)) {
@@ -76,6 +109,35 @@ describe('portal URL readers', () => {
 
   it('reads PORTAL_URL only in the resolvers and the named exceptions', () => {
     expect(readers().filter((file) => !(file in ALLOWED))).toEqual([]);
+  });
+
+  it('finds a token link built on the Company Portal URL', () => {
+    const bad = [
+      'return `${trimSlashes(await portalUrl())}/guest-session/${guest.token}`;',
+      'const base = await portalUrl();\nconst u = `${base}/reset-password?token=${raw}`;',
+      'const u = `${await getCompanyPortalUrl()}/join-fleet?invitation=${t}`;',
+      'return { logger, deploymentPortalUrl: portalUrl };',
+    ];
+    for (const source of bad) expect(tokenLinkProblems(source)).not.toEqual([]);
+    const good = [
+      'return `${trimSlashes(await deploymentPortalUrl())}/guest-session/${guest.token}`;',
+      'const u = `${config.PORTAL_URL}/activate?token=${raw}`;',
+      'const base = await portalUrl();\nconst u = `${base}/sessions`;',
+      'return { logger, deploymentPortalUrl };',
+    ];
+    for (const source of good) expect(tokenLinkProblems(source)).toEqual([]);
+  });
+
+  it('builds every token link on the deployment address (owner 2026-12-17)', () => {
+    const found: string[] = [];
+    for (const pkg of SCANNED) {
+      for (const file of sourceFiles(join(PACKAGES, pkg, 'src'))) {
+        for (const problem of tokenLinkProblems(readFileSync(file, 'utf8'))) {
+          found.push(`${relative(PACKAGES, file).split('\\').join('/')}: ${problem}`);
+        }
+      }
+    }
+    expect(found).toEqual([]);
   });
 
   it('lists no exception that no longer reads PORTAL_URL', () => {

@@ -186,8 +186,19 @@ const CANDIDATE_COLUMNS = (sql: postgres.Sql) => sql`
 `;
 
 /**
+ * A demo station whose simulator is off stays offline: it never joins a
+ * controller, so the zone feeder (a load managed circuit) holds no station
+ * that no limit can reach (seedDemoOfflineStationsOffCircuits).
+ */
+const SIMULATOR_NOT_OFF = (sql: postgres.Sql) => sql`
+  NOT EXISTS (SELECT 1 FROM css_stations css
+    WHERE css.station_id = cs.station_id AND NOT css.enabled)
+`;
+
+/**
  * Profile 2 and 3 stations of the site that can join a controller and fit a
- * demo zone (AC only, rated within the zone), by identity.
+ * demo zone (AC only, rated within the zone), by identity. A station whose
+ * simulator is off is left out.
  */
 async function eligibleStations(sql: postgres.Sql, siteId: string): Promise<Candidate[]> {
   const rows = await sql<Candidate[]>`
@@ -197,6 +208,7 @@ async function eligibleStations(sql: postgres.Sql, siteId: string): Promise<Cand
     LEFT JOIN panels p ON p.id = c.panel_id
     WHERE cs.site_id = ${siteId} AND cs.kind = 'station' AND NOT cs.is_conformance
       AND cs.security_profile IN (2, 3) AND cs.local_controller_id IS NULL
+      AND ${SIMULATOR_NOT_OFF(sql)}
     ORDER BY cs.station_id
   `;
   return rows.filter((c) => candidateFits(c));
@@ -720,7 +732,8 @@ async function turnOnZoneLoadManagement(
 
 /**
  * Registers the demo controllers at the sites with the most profile 2 and 3
- * stations (at least two, no controller yet), joins up to four of them each,
+ * stations whose simulator is not off (at least two, no controller yet), joins
+ * up to four of them each,
  * and delegates a panel on the first site that does not use Departure Aware.
  */
 export async function seedDemoLocalControllers(
@@ -759,10 +772,12 @@ export async function seedDemoLocalControllers(
         WHERE c.site_id = s.id AND c.kind = 'local_controller')
       AND (SELECT count(*) FROM charging_stations cs
         WHERE cs.site_id = s.id AND cs.kind = 'station' AND NOT cs.is_conformance
-          AND cs.security_profile IN (2, 3) AND cs.local_controller_id IS NULL) >= 2
+          AND cs.security_profile IN (2, 3) AND cs.local_controller_id IS NULL
+          AND ${SIMULATOR_NOT_OFF(sql)}) >= 2
     ORDER BY (SELECT count(*) FROM charging_stations cs
         WHERE cs.site_id = s.id AND cs.kind = 'station' AND NOT cs.is_conformance
-          AND cs.security_profile IN (2, 3) AND cs.local_controller_id IS NULL) DESC, s.name
+          AND cs.security_profile IN (2, 3) AND cs.local_controller_id IS NULL
+          AND ${SIMULATOR_NOT_OFF(sql)}) DESC, s.name
   `;
   for (const site of sites) {
     if (missing <= 0) break;

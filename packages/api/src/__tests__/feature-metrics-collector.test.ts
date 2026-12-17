@@ -1,7 +1,7 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 const mockExecute = vi.fn();
 const mockLoggerError = vi.fn();
@@ -18,6 +18,7 @@ vi.mock('@evtivity/database', () => ({
   db: { execute: (q: MockSql) => mockExecute(sqlText(q)) },
   isVdv463Enabled: () => mockInterfaceOn(),
   operatorStationSql: (alias: string) => `${alias}.is_conformance = false`,
+  toDateOrNull: (v: Date | string | null | undefined) => (v == null ? null : new Date(v)),
   INVOICE_ISSUE_ALERT_KINDS: [
     'rules_missing',
     'exemption_note_missing',
@@ -72,6 +73,10 @@ function answer(map: [string, unknown[]][]): void {
 }
 
 describe('collectFeatureMetrics', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   beforeEach(() => {
     mockExecute.mockReset();
     mockLoggerError.mockReset();
@@ -186,6 +191,74 @@ describe('collectFeatureMetrics', () => {
     expect(securitySql).toContain("e.created_at > NOW() - INTERVAL '1 hour'");
     // Conformance stations are left out, like the dashboard card.
     expect(securitySql).toContain('s.is_conformance = false');
+  });
+
+  it('sets the unfinished worker jobs and the overdue cron jobs', async () => {
+    // A fixed clock, so the yearly cron's missed due time is a known distance away.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-06-15T12:00:00.000Z'));
+    const now = Date.now();
+    answer([
+      ['AS unfinished', [{ queue: 'reports', unfinished: 2 }]],
+      [
+        'FROM cronjobs',
+        [
+          // Every minute, nothing for an hour: overdue.
+          {
+            name: 'stalled',
+            failed: 0,
+            schedule: '* * * * *',
+            last_run_at: new Date(now - 3_600_000).toISOString(),
+            updated_at: new Date(now - 3_600_000).toISOString(),
+            created_at: '2026-01-01T00:00:00.000Z',
+          },
+          // Every minute, started a run just now: on time.
+          {
+            name: 'fresh',
+            failed: 0,
+            schedule: '* * * * *',
+            last_run_at: new Date(now - 3_600_000).toISOString(),
+            updated_at: new Date(now).toISOString(),
+            created_at: '2026-01-01T00:00:00.000Z',
+          },
+          // Yearly on January 1, missed months ago: the Dashboard still flags it,
+          // the gauge (which reports a scheduler that is down now) does not.
+          {
+            name: 'yearly',
+            failed: 0,
+            schedule: '0 0 1 1 *',
+            last_run_at: '2025-01-01T00:00:05.000Z',
+            updated_at: '2025-01-01T00:00:05.000Z',
+            created_at: '2024-01-01T00:00:00.000Z',
+          },
+          // A schedule that does not parse is never overdue.
+          {
+            name: 'broken',
+            failed: 1,
+            schedule: 'not a cron',
+            last_run_at: null,
+            updated_at: null,
+            created_at: null,
+          },
+        ],
+      ],
+    ]);
+
+    await collectFeatureMetrics();
+
+    expect(await series(m.workerJobsUnfinished, 'queue')).toEqual({ reports: 2 });
+    expect(await series(m.cronJobOverdue, 'name')).toEqual({
+      stalled: 1,
+      fresh: 0,
+      yearly: 0,
+      broken: 0,
+    });
+    expect(await series(m.cronJobLastFailed, 'name')).toEqual({
+      stalled: 0,
+      fresh: 0,
+      yearly: 0,
+      broken: 1,
+    });
   });
 
   it('drops labels that no longer have rows and reads empty results as 0', async () => {

@@ -1,10 +1,12 @@
 name: CI
 
+# main holds the stable releases, next every prerelease: both run the full CI, and a release is
+# cut only from a commit whose run is green.
 on:
   push:
-    branches: [main]
+    branches: [main, next]
   pull_request:
-    branches: [main]
+    branches: [main, next]
   workflow_dispatch:
 
 permissions:
@@ -72,6 +74,8 @@ jobs:
       - run: npm test -- --coverage
       - run: npm run test:release
       - run: bash scripts/docker-build.test.sh
+      - run: bash scripts/compose-ports.test.sh
+      - run: bash scripts/compose-secrets.test.sh
       # The image build context (.dockerignore) leaves local secrets out: a seed
       # config, an env file and a test certificate planted here never reach it.
       - name: Docker build context
@@ -99,6 +103,7 @@ jobs:
   coverage-badge:
     name: Coverage badge
     needs: test
+    # The badge shows the coverage of the stable release on main, never a prerelease on next.
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     continue-on-error: true

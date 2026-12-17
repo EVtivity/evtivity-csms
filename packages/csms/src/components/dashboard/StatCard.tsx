@@ -12,12 +12,17 @@ import { parseValue, formatParsedValue } from '@/lib/animated-value';
 
 export { STAT_VALUE_CLASS } from '@/components/ui/stat-tile';
 
-/** The most columns a stat row may use from each breakpoint up: values need room. */
+/**
+ * The most columns a stat row may use from each breakpoint up: values need room.
+ * Seven from xl serves only a row of seven cards (every other count in use takes
+ * six columns or fewer): the Live station row, whose values are short counts and
+ * percentages.
+ */
 const STAT_GRID_MAX_COLUMNS = [
   ['', 2],
   ['md:', 3],
   ['lg:', 4],
-  ['xl:', 6],
+  ['xl:', 7],
 ] as const;
 
 /** Full class names, so Tailwind finds every one in the source. */
@@ -32,6 +37,7 @@ const GRID_COLS: Record<string, Record<number, string>> = {
     4: 'xl:grid-cols-4',
     5: 'xl:grid-cols-5',
     6: 'xl:grid-cols-6',
+    7: 'xl:grid-cols-7',
   },
 };
 
@@ -56,6 +62,7 @@ const LAST_SPAN: Record<string, Record<number, string>> = {
     4: 'xl:[&>*:last-child]:col-span-4',
     5: 'xl:[&>*:last-child]:col-span-5',
     6: 'xl:[&>*:last-child]:col-span-6',
+    7: 'xl:[&>*:last-child]:col-span-7',
   },
 };
 

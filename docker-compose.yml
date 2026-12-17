@@ -7,13 +7,52 @@ name: evtivity
 x-served-hosts: &served-hosts
   CSMS_URL: ${CSMS_URL:-http://localhost:7100}
   PORTAL_URL: ${PORTAL_URL:-http://localhost:7101}
-  OCPP_SERVER_URL: ws://ocpp:${OCPP_PORT:-7103}
+  OCPP_SERVER_URL: ws://ocpp:7103
   OCPP_TLS_SERVER_URL: wss://ocpp:8443
   # Address stations get when moved to TLS; the simulators reach the ocpp service by name.
   OCPP_STATION_TLS_URL: ${OCPP_STATION_TLS_URL:-wss://ocpp:8443}
   OCPI_BASE_URL: http://localhost:${OCPI_PORT:-7104}
 
+# The Node services start through docker/compose-secrets/load.sh: it takes
+# each secret from .env or the shell when set there, else from the file the
+# secrets-setup service generated, and refuses to start when neither exists.
+# Their `command` repeats the image CMD (Compose drops the CMD when it sets an
+# entrypoint; scripts/compose-secrets.test.sh compares the two).
+x-load-secrets: &load-secrets
+  - /bin/sh
+  - /usr/local/etc/evtivity-secrets/load.sh
+
 services:
+  # Creates the secrets on the first start (JWT secret, settings key, Redis
+  # passwords) in the `secrets` volume, so `docker compose up` needs no .env:
+  # a value set in .env or the shell is stored as it is (deleting .env later
+  # changes nothing), any other is generated. Never replaces a file; refuses
+  # when one is corrupted or when the database volume holds data but no
+  # settings key exists (docker/compose-secrets/setup.mjs). Each service then
+  # reads only its own grants directory.
+  secrets-setup:
+    image: node:26.15.0-trixie-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818
+    command: ['node', '/usr/local/etc/evtivity-secrets/setup.mjs']
+    network_mode: none
+    environment:
+      SECRETS_DIR: /secrets
+      PGDATA_DIR: /pgdata
+      JWT_SECRET: ${JWT_SECRET:-}
+      SETTINGS_ENCRYPTION_KEY: ${SETTINGS_ENCRYPTION_KEY:-}
+      REDIS_ADMIN_PASSWORD: ${REDIS_ADMIN_PASSWORD:-}
+      REDIS_API_PASSWORD: ${REDIS_API_PASSWORD:-}
+      REDIS_OCPP_PASSWORD: ${REDIS_OCPP_PASSWORD:-}
+      REDIS_OCPI_PASSWORD: ${REDIS_OCPI_PASSWORD:-}
+      REDIS_WORKER_PASSWORD: ${REDIS_WORKER_PASSWORD:-}
+      REDIS_CSS_PASSWORD: ${REDIS_CSS_PASSWORD:-}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-}
+    volumes:
+      - ./docker/compose-secrets:/usr/local/etc/evtivity-secrets:ro
+      - secrets:/secrets
+      - pgdata:/pgdata:ro
+    mem_limit: 256m
+    cpus: 0.25
+
   postgres:
     image: postgres:17
     restart: unless-stopped
@@ -31,7 +70,8 @@ services:
     # Infrastructure and tool ports (postgres, pgadmin, mailpit, ftp,
     # prometheus, grafana, loki) bind to 127.0.0.1 so the default logins are
     # not reachable from the network. INFRA_BIND_IP widens them. Redis and the
-    # Node inspector (9229) stay on 127.0.0.1. User-facing ports use BIND_IP.
+    # Node inspector (9229) stay on 127.0.0.1. User-facing ports use BIND_IP,
+    # also 127.0.0.1 by default; BIND_IP=0.0.0.0 in .env opens them to the LAN.
     ports:
       - '${INFRA_BIND_IP:-127.0.0.1}:${POSTGRES_PORT:-5433}:5432'
     environment:
@@ -40,6 +80,11 @@ services:
       POSTGRES_DB: evtivity
     volumes:
       - pgdata:/var/lib/postgresql/data
+    # Starts after secrets-setup, which checks this volume for a database
+    # before it generates a settings key.
+    depends_on:
+      secrets-setup:
+        condition: service_completed_successfully
     mem_limit: 2g
     cpus: 1.0
     healthcheck:
@@ -57,24 +102,34 @@ services:
     # port is published on loopback only.
     entrypoint: ['/bin/sh', '/usr/local/etc/redis/start.sh']
     environment:
-      REDIS_ADMIN_PASSWORD: ${REDIS_ADMIN_PASSWORD:-admin-dev-password}
-      REDIS_API_PASSWORD: ${REDIS_API_PASSWORD:-api-dev-password}
-      REDIS_OCPP_PASSWORD: ${REDIS_OCPP_PASSWORD:-ocpp-dev-password}
-      REDIS_OCPI_PASSWORD: ${REDIS_OCPI_PASSWORD:-ocpi-dev-password}
-      REDIS_WORKER_PASSWORD: ${REDIS_WORKER_PASSWORD:-worker-dev-password}
-      REDIS_CSS_PASSWORD: ${REDIS_CSS_PASSWORD:-css-dev-password}
+      REDIS_ADMIN_PASSWORD: ${REDIS_ADMIN_PASSWORD:-}
+      REDIS_API_PASSWORD: ${REDIS_API_PASSWORD:-}
+      REDIS_OCPP_PASSWORD: ${REDIS_OCPP_PASSWORD:-}
+      REDIS_OCPI_PASSWORD: ${REDIS_OCPI_PASSWORD:-}
+      REDIS_WORKER_PASSWORD: ${REDIS_WORKER_PASSWORD:-}
+      REDIS_CSS_PASSWORD: ${REDIS_CSS_PASSWORD:-}
     ports:
       - '127.0.0.1:${REDIS_PORT:-6379}:6379'
     volumes:
       - redisdata:/data
       - ./docker/redis:/usr/local/etc/redis:ro
+      # Only the secrets this service uses (docker/compose-secrets/setup.mjs GRANTS).
+      - type: volume
+        source: secrets
+        target: /run/evtivity-secrets
+        read_only: true
+        volume:
+          subpath: grants/redis
+    depends_on:
+      secrets-setup:
+        condition: service_completed_successfully
     mem_limit: 1g
     cpus: 0.5
     healthcheck:
       test:
         [
           'CMD-SHELL',
-          'redis-cli --user admin --pass "$$REDIS_ADMIN_PASSWORD" --no-auth-warning ping | grep -q PONG',
+          'REDISCLI_AUTH="$${REDIS_ADMIN_PASSWORD:-$$(cat /run/evtivity-secrets/redis_admin_password)}" redis-cli --user admin --no-auth-warning ping | grep -q PONG',
         ]
       interval: 5s
       timeout: 5s
@@ -84,11 +139,28 @@ services:
     build:
       context: .
       dockerfile: packages/database/Dockerfile.dev
+    entrypoint: *load-secrets
+    command:
+      [
+        'sh',
+        '-c',
+        'cd packages/database && npm run migrate && npm run seed:admin && npm run seed:driver',
+      ]
+    volumes:
+      - ./docker/compose-secrets:/usr/local/etc/evtivity-secrets:ro
+      # Only the secrets this service uses (docker/compose-secrets/setup.mjs GRANTS).
+      - type: volume
+        source: secrets
+        target: /run/evtivity-secrets
+        read_only: true
+        volume:
+          subpath: grants/migrate
     mem_limit: 1g
     cpus: 0.5
     environment:
+      COMPOSE_SECRETS: SETTINGS_ENCRYPTION_KEY
       DATABASE_URL: postgres://evtivity:evtivity@postgres:5432/evtivity
-      SETTINGS_ENCRYPTION_KEY: ${SETTINGS_ENCRYPTION_KEY:?set SETTINGS_ENCRYPTION_KEY in .env (scripts/docker-build.sh generates it)}
+      SETTINGS_ENCRYPTION_KEY: ${SETTINGS_ENCRYPTION_KEY:-}
       REGISTRATION_POLICY: ${REGISTRATION_POLICY:-approval-required}
       INITIAL_ADMIN_EMAIL: ${INITIAL_ADMIN_EMAIL:-admin@evtivity.local}
       INITIAL_ADMIN_PASSWORD: ${INITIAL_ADMIN_PASSWORD:-admin123}
@@ -98,6 +170,8 @@ services:
       # The demo seed stores simulated battery and solar telemetry only where the API and worker compute it.
       ENERGY_ASSETS_ALLOW_SIMULATED: ${ENERGY_ASSETS_ALLOW_SIMULATED:-true}
     depends_on:
+      secrets-setup:
+        condition: service_completed_successfully
       postgres:
         condition: service_healthy
 
@@ -105,26 +179,39 @@ services:
     build:
       context: .
       dockerfile: packages/api/Dockerfile.dev
+    entrypoint: *load-secrets
+    command: ['node', '--import', 'tsx', 'packages/api/src/index.ts']
+    volumes:
+      - ./docker/compose-secrets:/usr/local/etc/evtivity-secrets:ro
+      # Only the secrets this service uses (docker/compose-secrets/setup.mjs GRANTS).
+      - type: volume
+        source: secrets
+        target: /run/evtivity-secrets
+        read_only: true
+        volume:
+          subpath: grants/api
     restart: unless-stopped
     # The ECS stop timeout and the Kubernetes grace period are 30 s; the
     # processes drain in-flight work before exiting (docker stop waits 10 s).
     stop_grace_period: 30s
     ports:
-      - '${BIND_IP:-0.0.0.0}:${API_PORT:-7102}:${API_PORT:-7102}'
+      - '${BIND_IP:-127.0.0.1}:${API_PORT:-7102}:7102'
     mem_limit: 2g
     cpus: 1.0
     environment:
+      COMPOSE_SECRETS: JWT_SECRET SETTINGS_ENCRYPTION_KEY
       NODE_OPTIONS: --max-old-space-size=1536
       DATABASE_URL: postgres://evtivity:evtivity@postgres:5432/evtivity
       DB_POOL_MAX: ${DB_POOL_MAX:-20}
-      REDIS_URL: redis://api:${REDIS_API_PASSWORD:-api-dev-password}@redis:6379
-      API_PORT: ${API_PORT:-7102}
+      COMPOSE_REDIS_USER: api
+      COMPOSE_REDIS_PASSWORD: ${REDIS_API_PASSWORD:-}
+      API_PORT: 7102
       # Shown in System Information. Only Compose sets it.
-      BIND_IP: ${BIND_IP:-0.0.0.0}
-      OCPP_PORT: ${OCPP_PORT:-7103}
+      BIND_IP: ${BIND_IP:-127.0.0.1}
+      OCPP_PORT: 7103
       <<: *served-hosts
-      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env (scripts/docker-build.sh generates it)}
-      SETTINGS_ENCRYPTION_KEY: ${SETTINGS_ENCRYPTION_KEY:?set SETTINGS_ENCRYPTION_KEY in .env (scripts/docker-build.sh generates it)}
+      JWT_SECRET: ${JWT_SECRET:-}
+      SETTINGS_ENCRYPTION_KEY: ${SETTINGS_ENCRYPTION_KEY:-}
       PAYMENTS_ALLOW_SIMULATED: ${PAYMENTS_ALLOW_SIMULATED:-true}
       # Off by default. scripts/docker-build.sh turns it on with the tools profile:
       # driver SMS and push then go to the notify-sink dev tool, not Twilio and Expo.
@@ -166,6 +253,8 @@ services:
       retries: 3
       start_period: 10s
     depends_on:
+      secrets-setup:
+        condition: service_completed_successfully
       migrate:
         condition: service_completed_successfully
       redis:
@@ -175,21 +264,39 @@ services:
     build:
       context: .
       dockerfile: packages/ocpp/Dockerfile.dev
+    entrypoint: *load-secrets
+    command:
+      [
+        'sh',
+        '-c',
+        'exec node --max-old-space-size=3584 $${NODE_INSPECT:-} --import tsx packages/ocpp/src/start.ts',
+      ]
+    volumes:
+      - ./docker/compose-secrets:/usr/local/etc/evtivity-secrets:ro
+      # Only the secrets this service uses (docker/compose-secrets/setup.mjs GRANTS).
+      - type: volume
+        source: secrets
+        target: /run/evtivity-secrets
+        read_only: true
+        volume:
+          subpath: grants/ocpp
     restart: unless-stopped
     stop_grace_period: 30s
     ports:
-      - '${BIND_IP:-0.0.0.0}:${OCPP_PORT:-7103}:${OCPP_PORT:-7103}'
-      - '${BIND_IP:-0.0.0.0}:${OCPP_TLS_PORT:-8443}:8443'
+      - '${BIND_IP:-127.0.0.1}:${OCPP_PORT:-7103}:7103'
+      - '${BIND_IP:-127.0.0.1}:${OCPP_TLS_PORT:-8443}:8443'
       - '127.0.0.1:${OCPP_INSPECT_PORT:-9229}:9229'
     mem_limit: 4g
     cpus: 2.0
     environment:
+      COMPOSE_SECRETS: SETTINGS_ENCRYPTION_KEY
       NODE_OPTIONS: --max-old-space-size=3072
       NODE_ENV: development
       DATABASE_URL: postgres://evtivity:evtivity@postgres:5432/evtivity
       DB_POOL_MAX: ${DB_POOL_MAX:-20}
-      REDIS_URL: redis://ocpp:${REDIS_OCPP_PASSWORD:-ocpp-dev-password}@redis:6379
-      SETTINGS_ENCRYPTION_KEY: ${SETTINGS_ENCRYPTION_KEY:?set SETTINGS_ENCRYPTION_KEY in .env (scripts/docker-build.sh generates it)}
+      COMPOSE_REDIS_USER: ocpp
+      COMPOSE_REDIS_PASSWORD: ${REDIS_OCPP_PASSWORD:-}
+      SETTINGS_ENCRYPTION_KEY: ${SETTINGS_ENCRYPTION_KEY:-}
       PAYMENTS_ALLOW_SIMULATED: ${PAYMENTS_ALLOW_SIMULATED:-true}
       # Off by default. scripts/docker-build.sh turns it on with the tools profile:
       # driver SMS and push then go to the notify-sink dev tool, not Twilio and Expo.
@@ -198,7 +305,7 @@ services:
       # Loopback inside the container: no other container reaches the inspector.
       # Set NODE_INSPECT=--inspect=0.0.0.0:9229 in .env to attach from the host.
       NODE_INSPECT: ${NODE_INSPECT:-}
-      OCPP_PORT: ${OCPP_PORT:-7103}
+      OCPP_PORT: 7103
       OCPP_HEALTH_PORT: 8081
       OCPP_MAX_CONNECTIONS_PER_IP: ${OCPP_MAX_CONNECTIONS_PER_IP:-2500}
       OCPP_MAX_PENDING_AUTH_PER_IP: ${OCPP_MAX_PENDING_AUTH_PER_IP:-50}
@@ -229,6 +336,8 @@ services:
       retries: 3
       start_period: 10s
     depends_on:
+      secrets-setup:
+        condition: service_completed_successfully
       migrate:
         condition: service_completed_successfully
       redis:
@@ -245,7 +354,7 @@ services:
       # Object storage origins added to the image CSP (S3-compatible providers).
       STORAGE_IMG_SRC: ${STORAGE_IMG_SRC:-}
     ports:
-      - '${BIND_IP:-0.0.0.0}:${CSMS_PORT:-7100}:8080'
+      - '${BIND_IP:-127.0.0.1}:${CSMS_PORT:-7100}:8080'
     mem_limit: 1g
     cpus: 0.5
     healthcheck:
@@ -271,7 +380,7 @@ services:
       # Object storage origins added to the image CSP (S3-compatible providers).
       STORAGE_IMG_SRC: ${STORAGE_IMG_SRC:-}
     ports:
-      - '${BIND_IP:-0.0.0.0}:${PORTAL_PORT:-7101}:8080'
+      - '${BIND_IP:-127.0.0.1}:${PORTAL_PORT:-7101}:8080'
     mem_limit: 1g
     cpus: 0.5
     healthcheck:
@@ -288,6 +397,17 @@ services:
     build:
       context: .
       dockerfile: packages/css/Dockerfile.dev
+    entrypoint: *load-secrets
+    command: ['node', '--import', 'tsx', 'packages/css/src/index.ts']
+    volumes:
+      - ./docker/compose-secrets:/usr/local/etc/evtivity-secrets:ro
+      # Only the secrets this service uses (docker/compose-secrets/setup.mjs GRANTS).
+      - type: volume
+        source: secrets
+        target: /run/evtivity-secrets
+        read_only: true
+        volume:
+          subpath: grants/simulator
     restart: unless-stopped
     stop_grace_period: 30s
     mem_limit: 1g
@@ -295,8 +415,9 @@ services:
     environment:
       DATABASE_URL: postgres://evtivity:evtivity@postgres:5432/evtivity
       DB_POOL_MAX: ${DB_POOL_MAX:-10}
-      REDIS_URL: redis://css:${REDIS_CSS_PASSWORD:-css-dev-password}@redis:6379
-      OCPP_SERVER_URL: ws://ocpp:${OCPP_PORT:-7103}
+      COMPOSE_REDIS_USER: css
+      COMPOSE_REDIS_PASSWORD: ${REDIS_CSS_PASSWORD:-}
+      OCPP_SERVER_URL: ws://ocpp:7103
       OCPP_TLS_SERVER_URL: wss://ocpp:8443
       # The TLS address the API gives stations moved to TLS: a simulator connects
       # only to these three origins.
@@ -311,6 +432,8 @@ services:
       CSS_SFTP_HOST_KEY_SHA256: ${CSS_SFTP_HOST_KEY_SHA256:-}
       CSS_STATION_SIMS: ${CSS_STATION_SIMS:-{}}
     depends_on:
+      secrets-setup:
+        condition: service_completed_successfully
       ocpp:
         condition: service_healthy
       redis:
@@ -320,18 +443,31 @@ services:
     build:
       context: .
       dockerfile: packages/ocpi/Dockerfile.dev
+    entrypoint: *load-secrets
+    command: ['node', '--import', 'tsx', 'packages/ocpi/src/index.ts']
+    volumes:
+      - ./docker/compose-secrets:/usr/local/etc/evtivity-secrets:ro
+      # Only the secrets this service uses (docker/compose-secrets/setup.mjs GRANTS).
+      - type: volume
+        source: secrets
+        target: /run/evtivity-secrets
+        read_only: true
+        volume:
+          subpath: grants/ocpi
     restart: unless-stopped
     stop_grace_period: 30s
     ports:
-      - '${BIND_IP:-0.0.0.0}:${OCPI_PORT:-7104}:${OCPI_PORT:-7104}'
+      - '${BIND_IP:-127.0.0.1}:${OCPI_PORT:-7104}:7104'
     mem_limit: 1g
     cpus: 0.5
     environment:
+      COMPOSE_SECRETS: SETTINGS_ENCRYPTION_KEY
       DATABASE_URL: postgres://evtivity:evtivity@postgres:5432/evtivity
       DB_POOL_MAX: ${DB_POOL_MAX:-10}
-      REDIS_URL: redis://ocpi:${REDIS_OCPI_PASSWORD:-ocpi-dev-password}@redis:6379
-      SETTINGS_ENCRYPTION_KEY: ${SETTINGS_ENCRYPTION_KEY:?set SETTINGS_ENCRYPTION_KEY in .env (scripts/docker-build.sh generates it)}
-      OCPI_PORT: ${OCPI_PORT:-7104}
+      COMPOSE_REDIS_USER: ocpi
+      COMPOSE_REDIS_PASSWORD: ${REDIS_OCPI_PASSWORD:-}
+      SETTINGS_ENCRYPTION_KEY: ${SETTINGS_ENCRYPTION_KEY:-}
+      OCPI_PORT: 7104
       OCPI_BASE_URL: http://localhost:${OCPI_PORT:-7104}
       OCPI_COUNTRY_CODE: US
       OCPI_PARTY_ID: EVT
@@ -351,6 +487,8 @@ services:
       retries: 3
       start_period: 10s
     depends_on:
+      secrets-setup:
+        condition: service_completed_successfully
       migrate:
         condition: service_completed_successfully
       redis:
@@ -371,7 +509,7 @@ services:
       OCPI_SIM_BASE_URL: http://ocpi-simulator:${OCPI_SIM_PORT:-7105}
       # The CSMS advertises OCPI_BASE_URL (localhost), which is this container:
       # call the ocpi service instead.
-      OCPI_SIM_TARGET_ORIGIN: http://ocpi:${OCPI_PORT:-7104}
+      OCPI_SIM_TARGET_ORIGIN: http://ocpi:7104
       OCPI_SIM_COUNTRY_CODE: NL
       OCPI_SIM_PARTY_ID: SIM
       OCPI_SIM_NAME: OCPI Simulator
@@ -394,7 +532,7 @@ services:
       OCPI_SIM_BASE_URL: http://ocpi-cpo-sim:${OCPI_SIM_CPO_PORT:-7106}
       # The CSMS advertises OCPI_BASE_URL (localhost), which is this container:
       # call the ocpi service instead.
-      OCPI_SIM_TARGET_ORIGIN: http://ocpi:${OCPI_PORT:-7104}
+      OCPI_SIM_TARGET_ORIGIN: http://ocpi:7104
       OCPI_SIM_COUNTRY_CODE: DE
       OCPI_SIM_PARTY_ID: CPO
       OCPI_SIM_NAME: OCPI CPO Simulator
@@ -411,15 +549,28 @@ services:
     build:
       context: .
       dockerfile: packages/worker/Dockerfile.dev
+    entrypoint: *load-secrets
+    command: ['node', '--import', 'tsx', 'packages/worker/src/index.ts']
+    volumes:
+      - ./docker/compose-secrets:/usr/local/etc/evtivity-secrets:ro
+      # Only the secrets this service uses (docker/compose-secrets/setup.mjs GRANTS).
+      - type: volume
+        source: secrets
+        target: /run/evtivity-secrets
+        read_only: true
+        volume:
+          subpath: grants/worker
     restart: unless-stopped
     stop_grace_period: 30s
     mem_limit: 1g
     cpus: 0.5
     environment:
+      COMPOSE_SECRETS: SETTINGS_ENCRYPTION_KEY
       DATABASE_URL: postgres://evtivity:evtivity@postgres:5432/evtivity
       DB_POOL_MAX: ${DB_POOL_MAX:-20}
-      REDIS_URL: redis://worker:${REDIS_WORKER_PASSWORD:-worker-dev-password}@redis:6379
-      SETTINGS_ENCRYPTION_KEY: ${SETTINGS_ENCRYPTION_KEY:?set SETTINGS_ENCRYPTION_KEY in .env (scripts/docker-build.sh generates it)}
+      COMPOSE_REDIS_USER: worker
+      COMPOSE_REDIS_PASSWORD: ${REDIS_WORKER_PASSWORD:-}
+      SETTINGS_ENCRYPTION_KEY: ${SETTINGS_ENCRYPTION_KEY:-}
       PAYMENTS_ALLOW_SIMULATED: ${PAYMENTS_ALLOW_SIMULATED:-true}
       # Off by default. scripts/docker-build.sh turns it on with the tools profile:
       # driver SMS and push then go to the notify-sink dev tool, not Twilio and Expo.
@@ -429,16 +580,22 @@ services:
       # Off by default: ID TECH terminal calls go to the PSG hosts.
       PAYMENT_TERMINAL_TEST_BASE_URL: ${PAYMENT_TERMINAL_TEST_BASE_URL:-}
       ENERGY_ASSETS_ALLOW_SIMULATED: ${ENERGY_ASSETS_ALLOW_SIMULATED:-true}
-      API_PORT: ${API_PORT:-7102}
-      OCPP_PORT: ${OCPP_PORT:-7103}
-      OCPP_SERVER_URL: ws://ocpp:${OCPP_PORT:-7103}
-      API_BASE_URL: http://api:${API_PORT:-7102}
+      API_PORT: 7102
+      OCPP_PORT: 7103
+      OCPP_SERVER_URL: ws://ocpp:7103
+      API_BASE_URL: http://api:7102
       # OCSP responder of dashboard OCTT runs, reached by the ocpp container.
       OCTT_OCSP_RESPONDER_URL: ${OCTT_OCSP_RESPONDER_URL:-http://worker:7110/ocsp}
+      # Queue depth for Prometheus (prometheus.yml scrapes worker:9092); not
+      # published. Unset by default: no endpoint unless the monitoring profile
+      # runs (docker-build.sh writes WORKER_METRICS_PORT=9092 with it, PL-L4).
+      WORKER_METRICS_PORT: ${WORKER_METRICS_PORT:-}
       LOG_LEVEL: info
       NODE_ENV: development
       SMTP_HOST: mailpit
     depends_on:
+      secrets-setup:
+        condition: service_completed_successfully
       migrate:
         condition: service_completed_successfully
       redis:
@@ -575,21 +732,33 @@ services:
   # S3 (dev tools only, never in Helm, CDK or the production images). Browsers
   # upload with presigned POST and view with presigned GET straight to it, so
   # the S3 API binds BIND_IP like the CSMS; the console binds INFRA_BIND_IP.
-  # Root user evtivity / evtivity-minio (dev only); minio-setup creates the
-  # bucket evtivity-files.
+  # Root user evtivity (dev only); its password is a generated Compose secret
+  # (minio_root_password, MINIO_ROOT_PASSWORD in .env wins), never a fixed
+  # value (release review AUTH-I4): scripts/compose-secrets-env.sh prints
+  # where to read it. minio-setup creates the bucket evtivity-files.
   minio:
     image: cgr.dev/chainguard/minio@sha256:3b6e40c30ecd5cea627e382ff0b82ca841f58c52294578787043ee80c8ef7c82
     restart: unless-stopped
     command: ['server', '/data', '--address', ':9000', '--console-address', ':9001']
     environment:
       MINIO_ROOT_USER: evtivity
-      MINIO_ROOT_PASSWORD: evtivity-minio
+      MINIO_ROOT_PASSWORD_FILE: /run/evtivity-secrets/minio_root_password
     ports:
-      - '${BIND_IP:-0.0.0.0}:${MINIO_PORT:-7114}:9000'
+      - '${BIND_IP:-127.0.0.1}:${MINIO_PORT:-7114}:9000'
       - '${INFRA_BIND_IP:-127.0.0.1}:${MINIO_CONSOLE_PORT:-7115}:9001'
     # Named volume: stored files survive a recreate of the container.
     volumes:
       - miniodata:/data
+      # Only the secrets this service uses (docker/compose-secrets/setup.mjs GRANTS).
+      - type: volume
+        source: secrets
+        target: /run/evtivity-secrets
+        read_only: true
+        volume:
+          subpath: grants/minio
+    depends_on:
+      secrets-setup:
+        condition: service_completed_successfully
     mem_limit: 512m
     cpus: 0.5
     healthcheck:
@@ -603,10 +772,21 @@ services:
   minio-setup:
     image: cgr.dev/chainguard/minio-client@sha256:5b759d9e248ad9f1ab8455f8168b86a47acb1e08207d38603b504bdc5a555d7a
     depends_on:
-      - minio
-    environment:
-      MC_HOST_local: http://evtivity:evtivity-minio@minio:9000
-    command: ['mb', '--ignore-existing', 'local/evtivity-files']
+      minio:
+        condition: service_started
+      secrets-setup:
+        condition: service_completed_successfully
+    # The alias with the root password comes from the derived config.json of
+    # its grant (setup.mjs DERIVED): the client image has no shell.
+    command:
+      ['--config-dir', '/run/evtivity-secrets', 'mb', '--ignore-existing', 'local/evtivity-files']
+    volumes:
+      - type: volume
+        source: secrets
+        target: /run/evtivity-secrets
+        read_only: true
+        volume:
+          subpath: grants/minio-setup
     # Retried until MinIO answers; then it exits.
     restart: on-failure:30
     profiles:
@@ -679,6 +859,9 @@ services:
       - monitoring
 
 volumes:
+  # Generated secrets (secrets-setup). `docker compose down -v` removes it with
+  # the database: the next start generates new secrets for an empty database.
+  secrets:
   pgdata:
   redisdata:
   ftpdata:

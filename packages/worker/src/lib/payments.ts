@@ -22,7 +22,7 @@ import type {
 } from '@evtivity/payments';
 import { ALL_TEMPLATES_DIRS } from '@evtivity/services/template-dirs';
 import { config } from './config.js';
-import { portalUrl } from './portal-url.js';
+import { deploymentPortalUrl } from './portal-url.js';
 
 /**
  * Simulated provider events raised in the worker (a guest capture on the
@@ -79,7 +79,7 @@ export function terminalFlowDeps(logger: PaymentLogger & ServiceLogger): Termina
   return {
     payments: paymentContext(logger, 'payment-terminal'),
     logger,
-    portalUrl,
+    deploymentPortalUrl,
   };
 }
 

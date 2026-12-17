@@ -16,7 +16,11 @@ const state = vi.hoisted(() => ({
   settingsError: null as Error | null,
   conflict: [] as unknown[],
   values: [] as unknown[],
-  sameCode: [] as unknown[],
+  inserts: [] as string[],
+  deletes: [] as string[],
+  running: [] as unknown[],
+  usedCode: [] as unknown[],
+  selects: 0,
   locks: 0,
 }));
 
@@ -33,10 +37,11 @@ vi.mock('@evtivity/database', () => {
   chain['returning'] = vi.fn(() =>
     state.claimError != null ? Promise.reject(state.claimError) : Promise.resolve(state.claimRows),
   );
+  // The claim reads the running holds first, then the claimed code intervals.
   const select = {
     from: () => select,
     where: () => select,
-    limit: () => Promise.resolve(state.sameCode),
+    limit: () => Promise.resolve(state.selects++ === 0 ? state.running : state.usedCode),
   };
   const tx = {
     execute: vi.fn(() => {
@@ -44,13 +49,25 @@ vi.mock('@evtivity/database', () => {
       return Promise.resolve([]);
     }),
     select: vi.fn(() => select),
-    insert: vi.fn(() => chain),
+    insert: vi.fn((table: { table: string }) => {
+      state.inserts.push(table.table);
+      return chain;
+    }),
+    delete: vi.fn((table: { table: string }) => {
+      state.deletes.push(table.table);
+      return { where: () => Promise.resolve([]) };
+    }),
   };
   return {
     db: {
       transaction: (fn: (t: typeof tx) => Promise<unknown>) => fn(tx),
     },
-    stationWebPaymentHolds: { stationId: 'station_id', evseId: 'evse_id' },
+    stationWebPaymentHolds: { table: 'holds', stationId: 'station_id', evseId: 'evse_id' },
+    stationWebPaymentHoldCodes: {
+      table: 'hold_codes',
+      stationId: 'station_id',
+      codeStartedAt: 'code_started_at',
+    },
     getWebPaymentSettings: () =>
       state.settingsError != null
         ? Promise.reject(state.settingsError)
@@ -88,7 +105,11 @@ beforeEach(() => {
   state.settingsError = null;
   state.conflict = [];
   state.values = [];
-  state.sameCode = [];
+  state.inserts = [];
+  state.deletes = [];
+  state.running = [];
+  state.usedCode = [];
+  state.selects = 0;
   state.locks = 0;
   sendOcppCommandAndWait.mockResolvedValue({ commandId: 'c', response: {} });
 });
@@ -122,10 +143,22 @@ describe('holdEvseAfterScan', () => {
     const conflict = state.conflict[0] as { target: unknown[]; setWhere: unknown };
     expect(conflict.target).toEqual(['station_id', 'evse_id']);
     expect(conflict.setWhere).toBeDefined();
+    // The code interval is recorded for the station in the same transaction.
+    expect(state.inserts).toEqual(['holds', 'hold_codes']);
+    expect(state.values[1]).toEqual({ stationId: 'sta_1', codeStartedAt: SCAN.codeStartedAt });
+    expect(state.deletes).toEqual(['hold_codes']);
   });
 
-  it('takes the station lock and sends nothing when another EVSE held the same code', async () => {
-    state.sameCode = [{ evseId: 1 }];
+  it('takes the station lock and sends nothing while another EVSE of the station is held (I2c)', async () => {
+    state.running = [{ evseId: 1 }];
+    expect(await holdEvseAfterScan(SCAN, log)).toBe('already_held');
+    expect(state.locks).toBe(1);
+    expect(state.values).toHaveLength(0);
+    expect(sendOcppCommandAndWait).not.toHaveBeenCalled();
+  });
+
+  it('sends nothing when the code interval already held an EVSE of the station (I2b)', async () => {
+    state.usedCode = [{ codeStartedAt: SCAN.codeStartedAt }];
     expect(await holdEvseAfterScan(SCAN, log)).toBe('already_held');
     expect(state.locks).toBe(1);
     expect(state.values).toHaveLength(0);
@@ -135,6 +168,7 @@ describe('holdEvseAfterScan', () => {
   it('sends nothing while an earlier hold may run or for a code that is not newer', async () => {
     state.claimRows = [];
     expect(await holdEvseAfterScan(SCAN, log)).toBe('already_held');
+    expect(state.inserts).toEqual(['holds']);
     expect(sendOcppCommandAndWait).not.toHaveBeenCalled();
   });
 

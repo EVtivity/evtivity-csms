@@ -817,7 +817,7 @@ describe('payment terminal routes', () => {
       expect(m.startTerminalPaymentFlow).toHaveBeenCalledWith(
         TID,
         { amountCents: 2500, receiptEmail: 'a@example.com' },
-        expect.objectContaining({ portalUrl: expect.any(Function) }),
+        expect.objectContaining({ deploymentPortalUrl: expect.any(Function) }),
       );
       expect(m.auditPaymentTerminalAction).toHaveBeenCalledWith(
         TID,

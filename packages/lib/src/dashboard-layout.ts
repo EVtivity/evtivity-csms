@@ -87,8 +87,8 @@ export interface DashboardLayout {
  * layout (v0.1.49) stands above the map. The fleet charts follow: hidden by
  * default except for fleet users (`fleet`). The finance panels follow, then the
  * Local Controller charts (hidden by default, only while the Local Controllers
- * switch is on), and the SIM charts close the list (hidden by default, only
- * while a SIM provider is switched on).
+ * switch is on), the SIM charts (hidden by default, only while a SIM provider
+ * is switched on), and the worker charts close the list (hidden by default).
  */
 export const DASHBOARD_WIDGETS: readonly DashboardWidget[] = [
   { id: 'chart.aiInsights', defaultHidden: false, span: 'full' },
@@ -156,6 +156,11 @@ export const DASHBOARD_WIDGETS: readonly DashboardWidget[] = [
   { id: 'chart.simDataLimit', defaultHidden: true, span: 'half', sim: true },
   { id: 'chart.simDataUsage', defaultHidden: true, span: 'half', sim: true },
   { id: 'chart.simAlerts', defaultHidden: true, span: 'half', sim: true },
+  // Worker jobs and crons (logs:read and every site): hidden until shown from Customize.
+  { id: 'chart.workerJobsByQueue', defaultHidden: true, span: 'half' },
+  { id: 'chart.workerJobThroughput', defaultHidden: true, span: 'half' },
+  { id: 'chart.workerJobDuration', defaultHidden: true, span: 'half' },
+  { id: 'chart.cronJobs', defaultHidden: true, span: 'full' },
 ];
 
 /** The most items a saved layout may hold. */

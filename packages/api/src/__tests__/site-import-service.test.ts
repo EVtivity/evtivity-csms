@@ -100,11 +100,13 @@ const mockUnits = vi.hoisted(() => ({
 
 const mockPlaceStationOnLayout = vi.hoisted(() => vi.fn(() => Promise.resolve({ x: 20, y: 20 })));
 const mockMoveStationLayout = vi.hoisted(() => vi.fn(() => Promise.resolve()));
+const mockHandOffSim = vi.hoisted(() => vi.fn(() => Promise.resolve(null)));
 
 vi.mock('@evtivity/database', async () => ({
   ...(await import('./helpers/conformance-station-mocks.js')).conformanceStationMocks(),
   placeStationOnLayout: mockPlaceStationOnLayout,
   moveStationLayout: mockMoveStationLayout,
+  handOffStationSimAttachments: mockHandOffSim,
   setStationUsesUnits: mockUnits.setStationUsesUnits,
   stationUnitsFeatureOnInTx: mockUnits.featureOn,
   stationUnits: { stationId: 'station_id' },
@@ -676,6 +678,13 @@ describe('importSitesCsv', () => {
       log as never,
     );
 
+    // The SIM history so far stays with the old site (release review AZ-M2).
+    expect(mockHandOffSim).toHaveBeenCalledWith(
+      'station-1',
+      previous.siteId,
+      'usr_1',
+      expect.anything(),
+    );
     expect(vi.mocked(writeAudit)).toHaveBeenCalledWith(
       expect.objectContaining({ idColumn: 'station_id' }),
       expect.objectContaining({

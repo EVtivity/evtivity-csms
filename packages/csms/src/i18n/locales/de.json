@@ -850,6 +850,44 @@
       "noSessions": "Für diesen Zeitraum sind keine Datensitzungen gespeichert",
       "alerts": "Warnungen",
       "noAlerts": "Für diesen Zeitraum sind keine SIM-Warnungen gespeichert"
+    },
+    "worker": {
+      "jobsByQueueTitle": "Worker-Jobs nach Warteschlange",
+      "jobsByQueueInfo": "Hintergrundjobs, die der Worker in den letzten 24 Stunden gestartet hat, je Warteschlange nach Ergebnis. Unbeendete Jobs wurden vor 30 Minuten oder früher gestartet und nie beendet: Der Worker hat mittendrin angehalten, oder sie laufen noch.",
+      "throughputTitle": "Worker-Job-Durchsatz",
+      "throughputInfo": "Hintergrundjobs, die in jeder Stunde der letzten 24 Stunden gestartet wurden, abgeschlossen und fehlgeschlagen.",
+      "durationTitle": "Worker-Job-Dauer",
+      "durationInfo": "Durchschnittliche und längste Dauer der Jobs, die in den letzten 24 Stunden beendet wurden, je Warteschlange.",
+      "cronJobsTitle": "Cron-Jobs",
+      "cronJobsInfo": "Jeder geplante Job mit seinem letzten Lauf. Ein Cron-Job ist überfällig, wenn kein Lauf innerhalb von 10 Minuten nach seiner Fälligkeit gestartet ist.",
+      "completed": "Abgeschlossen",
+      "failed": "Fehlgeschlagen",
+      "running": "Läuft",
+      "unfinished": "Unbeendet",
+      "average": "Durchschnitt",
+      "longest": "Längste",
+      "seconds": "{{value}} s",
+      "jobsSummary_one": "{{formatted}} Job in den letzten 24 Stunden, {{failed}} fehlgeschlagen, {{unfinished}} unbeendet",
+      "jobsSummary_other": "{{formatted}} Jobs in den letzten 24 Stunden, {{failed}} fehlgeschlagen, {{unfinished}} unbeendet",
+      "cronSummary_one": "{{formatted}} Cron-Job, {{failed}} fehlgeschlagen, {{overdue}} überfällig",
+      "cronSummary_other": "{{formatted}} Cron-Jobs, {{failed}} fehlgeschlagen, {{overdue}} überfällig",
+      "noJobs": "Keine Worker-Jobs in den letzten 24 Stunden.",
+      "noCronJobs": "Keine Cron-Jobs.",
+      "overdue": "Überfällig",
+      "viewWorkerLogs": "Worker-Logs anzeigen",
+      "cronStatus": {
+        "completed": "Abgeschlossen",
+        "failed": "Fehlgeschlagen",
+        "running": "Läuft",
+        "pending": "Noch nicht gelaufen"
+      },
+      "columns": {
+        "name": "Cron-Job",
+        "status": "Status",
+        "lastRun": "Letzter Lauf",
+        "duration": "Dauer",
+        "schedule": "Zeitplan"
+      }
     }
   },
   "sites": {
@@ -2097,7 +2135,8 @@
           "iccidChanged": "Die Station hat eine andere ICCID gemeldet",
           "replaced": "An der Station wurde eine andere SIM eingegeben",
           "displaced": "Zu einer anderen Station verschoben",
-          "deactivated": "Die SIM wurde deaktiviert"
+          "deactivated": "Die SIM wurde deaktiviert",
+          "siteMoved": "Die Ladestation wurde an einen anderen Standort verschoben"
         },
         "columns": {
           "station": "Station",
@@ -3914,8 +3953,9 @@
     "companyCountryNone": "Nicht festgelegt",
     "companyCountryUnknown": "Das gespeicherte Land \"{{value}}\" ist kein bekanntes Land. Wählen Sie das Land aus der Liste.",
     "companyPortalUrl": "Fahrer-Portal-URL",
-    "companyPortalUrlHint": "Die Adresse des Fahrerportals für QR-Codes, Zahlungsbelege, Rückkehrseiten von Zahlungen und den Link auf der Anmeldeseite. Geben Sie eine https-Adresse ohne Abfrage oder Fragment ein, zum Beispiel https://portal.example.com (http in der Produktion nur für localhost). Läuft das Portal nur unter dieser Adresse, fügen Sie ihren Ursprung auch zu CORS_ORIGIN hinzu. Passkeys und per E-Mail gesendete Links mit einem Einmalcode (Passwort zurücksetzen, Kontoaktivierung, E-Mail-Bestätigung, Einladungen, Auszahlungseinrichtung) verwenden weiterhin die PORTAL_URL der Installation. Solange dieses Feld leer ist, verwenden alle Links PORTAL_URL.",
+    "companyPortalUrlHint": "Die Adresse des Fahrerportals für QR-Codes, Rückkehrseiten von Zahlungen und den Link auf der Anmeldeseite. Geben Sie eine https-Adresse ohne Abfrage oder Fragment ein, zum Beispiel https://portal.example.com (http in der Produktion nur für localhost). Läuft das Portal nur unter dieser Adresse, fügen Sie ihren Ursprung auch zu CORS_ORIGIN hinzu. Passkeys, per E-Mail gesendete Links mit einem Einmalcode (Passwort zurücksetzen, Kontoaktivierung, E-Mail-Bestätigung, Einladungen, Auszahlungseinrichtung) und Beleglinks von Zahlungsterminals verwenden weiterhin die PORTAL_URL der Installation. Solange dieses Feld leer ist, verwenden alle Links PORTAL_URL.",
     "companyPortalUrlInvalid": "Geben Sie eine http- oder https-Adresse wie https://portal.example.com ohne Abfrage oder Fragment ein oder lassen Sie das Feld leer.",
+    "companyPortalUrlProofHint": "Eine Änderung auf einen anderen Host erfordert eine erneute Bestätigung, da Links für Fahrer und QR-Codes der Ladestationen dann dorthin zeigen.",
     "companyLogo": "Logo",
     "pdfBranding": "PDF-Branding",
     "pdfBrandingDescription": "Logo und Fußzeile auf jedem PDF, das die Plattform erstellt: Rechnungen, Gutschriften, Flottenrechnungen und Berichte.",

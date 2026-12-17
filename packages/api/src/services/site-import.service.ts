@@ -47,6 +47,7 @@ import { siteInScope } from '../lib/site-scope.js';
 import { circuitIdAfterSiteChange } from '../lib/station-circuit.js';
 import { createStationConfigTemplate } from '../lib/station-config-template.js';
 import { applyStationSiteMove } from '@evtivity/services/maintenance.service';
+import { handOffStationSimOnSiteMove } from '@evtivity/services/sim-inventory.service';
 import { initialSiteAiInsightsSelected } from './ai-insight-scope.service.js';
 import { stationUnitsFeatureOffError } from '../lib/station-units-feature.js';
 import { reportedFieldChange } from '../lib/station-reported-fields.js';
@@ -576,6 +577,21 @@ export async function importSitesCsv(
             // moved one leaves the old site's layout for a free slot here.
             if (previous == null) await placeStationOnLayout(tx, siteId, station.id);
             else if (previous.siteId !== siteId) await moveStationLayout(tx, station.id, siteId);
+            // The SIM history so far stays with the old site (release review AZ-M2).
+            if (previous != null && previous.siteId !== siteId) {
+              await handOffStationSimOnSiteMove(
+                station.id,
+                previous.siteId,
+                {
+                  actor: {
+                    audit: actor ?? { actor: 'system', actorLabel: 'site-import' },
+                    userId: actor?.actorUserId ?? null,
+                  },
+                  ...(logger != null ? { log: logger } : {}),
+                },
+                tx,
+              );
+            }
             if (previous != null && previous.siteId !== siteId) {
               siteMoves.push({
                 stationUuid: station.id,

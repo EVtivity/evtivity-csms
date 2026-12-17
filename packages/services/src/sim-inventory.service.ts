@@ -14,6 +14,7 @@ import {
   deleteSim as deleteSimRow,
   findOrCreateSimRecord,
   getSim,
+  handOffStationSimAttachments,
   getSimByIccid,
   openSimAttachment,
   openStationAttachment,
@@ -93,7 +94,7 @@ export interface SimActor {
   userId: string | null;
 }
 
-interface ActorInput {
+export interface ActorInput {
   actor: SimActor;
   log?: ServiceLogger;
 }
@@ -745,6 +746,59 @@ async function confirmStation(
     input.log,
   );
   return outcome.result;
+}
+
+/**
+ * A station moved to another site (station PATCH, site import; release review
+ * AZ-M2): in the caller's transaction, after the station row changed, hands
+ * the station's SIM attachment over to the new site
+ * (`handOffStationSimAttachments`) and writes the SIM `detached` and
+ * `attached` rows (notes `site_moved`). The SIM stays at the station, so the
+ * station audit gets no SIM row and the data plan does not change. Every
+ * writer of a station's site calls it (guard `station-site-sim-handoff-guard.test.ts`).
+ */
+export async function handOffStationSimOnSiteMove(
+  stationId: string,
+  fromSiteId: string | null,
+  input: ActorInput,
+  executor: SimDb = db,
+): Promise<void> {
+  const handed = await handOffStationSimAttachments(
+    stationId,
+    fromSiteId,
+    input.actor.userId,
+    executor,
+  );
+  if (handed == null) return;
+  const { closed, opened } = handed;
+  await auditSafely(
+    simAuditTable(),
+    {
+      entityId: closed.simId,
+      entityIdSnapshot: closed.simId,
+      action: 'detached',
+      ...input.actor.audit,
+      before: null,
+      after: { attachment: attachmentAudit(closed) },
+      notes: 'site_moved',
+    },
+    executor,
+    input.log,
+  );
+  await auditSafely(
+    simAuditTable(),
+    {
+      entityId: opened.simId,
+      entityIdSnapshot: opened.simId,
+      action: 'attached',
+      ...input.actor.audit,
+      before: null,
+      after: { attachment: attachmentAudit(opened) },
+      notes: 'site_moved',
+    },
+    executor,
+    input.log,
+  );
 }
 
 /** Detach on the station tab: closes the station's open attachment (`detached`). Null without one. */

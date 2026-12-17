@@ -61,6 +61,11 @@ import {
 import { abortOcttRuns, octtRunnerJob } from './handlers/octt-runner.js';
 import type { OcttJobData } from './handlers/octt-runner.js';
 import { probeWorkerLockGrants } from './lib/redis-acl-probe.js';
+import {
+  createWorkerMetricsRegistry,
+  startWorkerMetricsServer,
+  stopWorkerMetricsServer,
+} from './metrics-server.js';
 
 const log = createLogger('worker');
 const REDIS_URL = process.env['REDIS_URL'] ?? 'redis://localhost:6379';
@@ -123,6 +128,42 @@ async function start(): Promise<void> {
     [QUEUE_NAMES.PAYMENT_TERMINAL_EVENTS, paymentTerminalEventsQueue],
   ]);
   setJobQueueResolver((name) => queuesByName.get(name));
+
+  // Queue depth for Prometheus, read from every queue this process owns; only
+  // while WORKER_METRICS_PORT is set (monitoring on, PL-L4).
+  const metricsPort = config.WORKER_METRICS_PORT;
+  const metricsServer =
+    metricsPort === undefined
+      ? null
+      : startWorkerMetricsServer(
+          metricsPort,
+          createWorkerMetricsRegistry(
+            [
+              cronQueue,
+              loadQueue,
+              guestSessionQueue,
+              reservationQueue,
+              octtQueue,
+              maintenanceFanoutQueue,
+              fleetBillingFanoutQueue,
+              fleetInvoiceQueue,
+              memberInvoiceQueue,
+              stationWatchQueue,
+              paymentWebhookQueue,
+              paymentStopQueue,
+              remoteStartTimeoutQueue,
+              stationMessageQueue,
+              reportQueue,
+              aiWorkerQueue,
+              aiInsightQueue,
+              driverAiQueue,
+              driverAvatarCleanupQueue,
+              paymentTerminalEventsQueue,
+            ],
+            log,
+          ),
+          log,
+        );
   setSimulatedEventSink(queueSimulatedSink());
   setReportQueue(reportQueue);
   setAiWorkerQueue(aiWorkerQueue);
@@ -307,6 +348,7 @@ async function start(): Promise<void> {
 
   const shutdown = async (): Promise<void> => {
     log.info('Worker shutting down...');
+    if (metricsServer != null) await stopWorkerMetricsServer(metricsServer);
     // A conformance run restores the CSMS settings it changed before the worker closes.
     abortOcttRuns('Worker shutting down');
     await redisRecoveryWatch.stop();

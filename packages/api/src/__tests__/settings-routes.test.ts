@@ -1,7 +1,7 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { describe, it, expect, beforeAll, afterAll, vi, beforeEach } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, afterEach, vi, beforeEach } from 'vitest';
 import Fastify from 'fastify';
 import type { FastifyInstance } from 'fastify';
 
@@ -174,11 +174,20 @@ vi.mock('../lib/mfa-factor-proof.js', async () => {
   const { z } = await import('zod');
   return { factorProof: z.object({ kind: z.string() }).loose() };
 });
+const sessionProof = vi.hoisted(() => ({ apiKey: false, proofOk: true, calls: 0 }));
 vi.mock('../lib/session-proof.js', () => ({
   sessionProofErrorFields: {},
   SESSION_PROOF_ERROR_CODES: ['VALIDATION_ERROR', 'INVALID_PASSWORD'],
-  isApiKeyRequest: () => false,
-  requireSessionProof: () => Promise.resolve(true),
+  isApiKeyRequest: () => sessionProof.apiKey,
+  requireSessionProof: async (
+    _request: unknown,
+    reply: { status: (n: number) => { send: (body: unknown) => Promise<void> } },
+  ) => {
+    sessionProof.calls++;
+    if (sessionProof.proofOk) return true;
+    await reply.status(400).send({ error: 'proof', code: 'VALIDATION_ERROR' });
+    return false;
+  },
 }));
 
 vi.mock('../middleware/rbac.js', () => ({
@@ -1310,7 +1319,8 @@ describe('Settings routes', () => {
     ['', ''],
   ])('PUT /v1/settings/company.portalUrl stores %j as %j', async (value, stored) => {
     vi.mocked(db.insert).mockClear();
-    setupDbResults([], [{ key: 'company.portalUrl', value: stored }]);
+    // The origin check reads the stored value first (none here).
+    setupDbResults([], [], [{ key: 'company.portalUrl', value: stored }]);
     const response = await app.inject({
       method: 'PUT',
       url: '/settings/company.portalUrl',
@@ -1322,6 +1332,58 @@ describe('Settings routes', () => {
       values: ReturnType<typeof vi.fn>;
     };
     expect(insertChain.values).toHaveBeenCalledWith({ key: 'company.portalUrl', value: stored });
+  });
+
+  describe('company.portalUrl origin changes (release review AZ-L1)', () => {
+    beforeEach(() => {
+      sessionProof.apiKey = false;
+      sessionProof.proofOk = true;
+      sessionProof.calls = 0;
+      vi.mocked(db.insert).mockClear();
+    });
+    afterEach(() => {
+      sessionProof.apiKey = false;
+      sessionProof.proofOk = true;
+    });
+    const putPortal = (value: string) =>
+      app.inject({
+        method: 'PUT',
+        url: '/settings/company.portalUrl',
+        headers: { authorization: `Bearer ${token}` },
+        payload: { value },
+      });
+
+    it('refuses an API key that moves the origin, with no proof asked and nothing written', async () => {
+      sessionProof.apiKey = true;
+      setupDbResults([{ value: 'https://portal.example.com' }]);
+      const res = await putPortal('https://portal-lookalike.example');
+      expect(res.statusCode).toBe(403);
+      expect(res.json().code).toBe('SESSION_REQUIRED');
+      expect(sessionProof.calls).toBe(0);
+      expect(db.insert).not.toHaveBeenCalled();
+    });
+
+    it('takes a fresh proof from a session that moves the origin, and writes nothing without it', async () => {
+      sessionProof.proofOk = false;
+      setupDbResults([{ value: 'https://portal.example.com' }]);
+      const res = await putPortal('https://portal-lookalike.example');
+      expect(res.statusCode).toBe(400);
+      expect(sessionProof.calls).toBe(1);
+      expect(db.insert).not.toHaveBeenCalled();
+    });
+
+    it('needs no proof for a path on the same origin or an unchanged value, also from an API key', async () => {
+      sessionProof.apiKey = true;
+      for (const value of ['https://portal.example.com/app', 'https://portal.example.com']) {
+        setupDbResults(
+          [{ value: 'https://portal.example.com' }],
+          [],
+          [{ key: 'company.portalUrl', value }],
+        );
+        expect((await putPortal(value)).statusCode).toBe(200);
+      }
+      expect(sessionProof.calls).toBe(0);
+    });
   });
 
   it.each([
@@ -1362,7 +1424,7 @@ describe('Settings routes', () => {
       expect(refused.json().error).toMatch(/absolute https URL/);
       expect(db.insert).not.toHaveBeenCalled();
 
-      setupDbResults([], [{ key: 'company.portalUrl', value: 'http://localhost:7101' }]);
+      setupDbResults([], [], [{ key: 'company.portalUrl', value: 'http://localhost:7101' }]);
       const loopback = await app.inject({
         method: 'PUT',
         url: '/settings/company.portalUrl',

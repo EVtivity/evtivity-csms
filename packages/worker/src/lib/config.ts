@@ -36,7 +36,9 @@ const schema = z.object({
     .default('false')
     .transform((v) => v === 'true'),
   NOTIFICATIONS_TEST_SINK_URL: z.preprocess((v) => (v === '' ? undefined : v), z.url().optional()),
-  // The portal address of the payment terminal receipt link (`<PORTAL_URL>/guest-session/<token>`).
+  // The deployment portal address: the fallback of the Company Portal URL for
+  // portal links, and always the base of links that carry a token, such as the
+  // payment terminal receipt link `<PORTAL_URL>/guest-session/<token>`.
   PORTAL_URL: z.string().default('http://localhost:7101'),
   // Allows the simulated payment terminal provider (features/payment-terminals.md).
   // Default: on when NODE_ENV is development or test, off otherwise (unset included).
@@ -52,6 +54,15 @@ const schema = z.object({
   // Allows simulated battery and solar readings in the load management cycle
   // (features/load-management.md, owner decision D13). Default: on when NODE_ENV
   // is development or test, off otherwise (unset included).
+  // The port of the worker's Prometheus endpoint (`/metrics`, BullMQ queue
+  // depth), inside the container network only: Compose publishes no port for
+  // it. Unset: no endpoint (platform review PL-L4); Compose sets it with the
+  // monitoring profile, Helm only while monitoring is enabled, CDK always
+  // (its port is open to the observability security group only).
+  WORKER_METRICS_PORT: z.preprocess(
+    (v) => (v === '' ? undefined : v),
+    z.coerce.number().int().min(1).max(65535).optional(),
+  ),
   ENERGY_ASSETS_ALLOW_SIMULATED: z
     .enum(['true', 'false'])
     .default(['development', 'test'].includes(process.env['NODE_ENV'] ?? '') ? 'true' : 'false')

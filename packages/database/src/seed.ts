@@ -114,6 +114,8 @@ import {
 } from './seed-settings.js';
 import { writeStationUnitsSetting } from './lib/station-units-setting.js';
 import { demoConfigPush } from './seed-config-pushes.js';
+import { DEMO_SESSION_HISTORY, planDemoSessionHistory } from './seed-demo-session-plan.js';
+import { fleetHistoryCandidates, selectFleetHistory } from './seed-fleet-history-plan.js';
 import {
   demoAcConnectorKw,
   demoStationProtocol,
@@ -1890,7 +1892,7 @@ async function seed(): Promise<void> {
   });
   console.log('  VIP pricing group assigned to driver@evtivity.local.');
 
-  // ------ Charging Sessions (10000 ended, plus a few active) ------
+  // ------ Charging Sessions (DEMO_SESSION_HISTORY ended, plus a few active) ------
   const sessionStatuses: Array<'completed' | 'faulted'> = [
     'completed',
     'completed',
@@ -1908,20 +1910,77 @@ async function seed(): Promise<void> {
   const activeSessionStationIdxs = stationRows
     .flatMap((s, idx) => (s.securityProfile === 3 ? [idx] : []))
     .slice(0, DEMO_ACTIVE_SESSION_COUNT);
+  // Sessions per site follow its ports, so Top Utilization by Site comes out even.
+  const siteEvseIdxs = new Map<string, number[]>(createdSites.map((site) => [site.id, []]));
+  evseStationIdx.forEach((stationIdx, evseIdx) => {
+    siteEvseIdxs.get(at(stationRows, stationIdx).siteId)?.push(evseIdx);
+  });
+  // The fleet's rolling account history (seedFleetAccountHistory) charges on the
+  // first demo station; its site's base sessions make room for those hours and
+  // stay off that station, so no fleet session is left out for a base session.
+  const historyNow = new Date();
+  const accountEvseIds = new Set(
+    createdEvses.filter((e) => e.stationId === at(createdStations, 0).id).map((e) => e.id),
+  );
+  const baseEvseIdxs = new Map(
+    [...siteEvseIdxs].map(([siteId, idxs]) => {
+      const free = idxs.filter((idx) => !accountEvseIds.has(at(createdEvses, idx).id));
+      return [siteId, free.length > 0 ? free : idxs] as const;
+    }),
+  );
+  const accountStationKw = Math.max(
+    0,
+    ...connectorRows.filter((c) => accountEvseIds.has(c.evseId)).map((c) => Number(c.maxPowerKw)),
+  );
+  const historyPlans = planDemoSessionHistory(
+    [...siteEvseIdxs].map(([key, idxs]) => ({ key, ports: idxs.length })),
+    {
+      total: DEMO_SESSION_HISTORY.sessions,
+      days: DEMO_SESSION_HISTORY.days,
+      now: historyNow,
+      others: new Map([
+        [
+          at(stationRows, 0).siteId,
+          // The sessions the fleet seed keeps: one EVSE never holds two at once.
+          selectFleetHistory({
+            candidates: fleetHistoryCandidates(historyNow, accountStationKw),
+            existingIds: new Set(),
+            evseIds: [...accountEvseIds],
+            busy: [],
+            budgetCents: null,
+          }).sessions,
+        ],
+      ]),
+      portHoursPerDay: DEMO_SESSION_HISTORY.portHoursPerDay,
+      siteVariation: DEMO_SESSION_HISTORY.siteVariation,
+      durationSpread: DEMO_SESSION_HISTORY.durationSpread,
+      rand: Math.random,
+    },
+  );
   const sessionPlans: Array<{
     status: 'active' | 'completed' | 'faulted';
     stationIdx: number;
+    evseIdx: number | null;
     startedAt: Date;
+    endedAt: Date | null;
   }> = [
-    ...Array.from({ length: 10000 }, (_, i) => ({
-      status: pick(sessionStatuses),
-      stationIdx: i % createdStations.length,
-      startedAt: randomDate(90),
-    })),
+    ...historyPlans.map((plan) => {
+      const idxs = baseEvseIdxs.get(plan.siteKey) ?? [];
+      const evseIdx = at(idxs, plan.portIndex % idxs.length);
+      return {
+        status: pick(sessionStatuses),
+        stationIdx: at(evseStationIdx, evseIdx),
+        evseIdx,
+        startedAt: plan.startedAt,
+        endedAt: plan.endedAt,
+      };
+    }),
     ...activeSessionStationIdxs.map((stationIdx) => ({
       status: 'active' as const,
       stationIdx,
+      evseIdx: null,
       startedAt: new Date(Date.now() - randomInt(5, 60) * 60 * 1000),
+      endedAt: null,
     })),
   ];
   const stopReasons = [
@@ -1957,15 +2016,18 @@ async function seed(): Promise<void> {
   }> = [];
 
   for (let i = 0; i < sessionPlans.length; i++) {
-    const { status, stationIdx, startedAt } = at(sessionPlans, i);
-    const stationEvses = createdEvses.filter(
-      (e) => e.stationId === at(createdStations, stationIdx).id,
-    );
-    const evse = stationEvses.length > 0 ? pick(stationEvses) : at(createdEvses, i);
+    const { status, stationIdx, evseIdx, startedAt, endedAt } = at(sessionPlans, i);
+    const stationEvses =
+      evseIdx == null
+        ? createdEvses.filter((e) => e.stationId === at(createdStations, stationIdx).id)
+        : [];
+    const evse =
+      evseIdx != null
+        ? at(createdEvses, evseIdx)
+        : stationEvses.length > 0
+          ? pick(stationEvses)
+          : at(createdEvses, i);
     const driver = pick(createdDrivers);
-    const durationMinutes = randomInt(5, 240);
-    const endedAt =
-      status !== 'active' ? new Date(startedAt.getTime() + durationMinutes * 60 * 1000) : null;
     const meterStart = randomInt(0, 500000);
     const energyWh = randomInt(500, 80000);
     const meterStop = status !== 'active' ? meterStart + energyWh : null;

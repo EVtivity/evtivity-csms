@@ -194,12 +194,14 @@ async function runCronJob(jobName: string, handler: JobHandlerFn): Promise<void>
   const startTime = Date.now();
   log.info({ jobName }, 'Cron job started');
 
-  await db
-    .update(cronjobs)
-    .set({ status: 'running', updatedAt: sql`now()` })
-    .where(eq(cronjobs.name, jobName));
-
+  // Inside the try: a failed status write still closes the job log row, which
+  // would otherwise stay started and count as an unfinished job.
   try {
+    await db
+      .update(cronjobs)
+      .set({ status: 'running', updatedAt: sql`now()` })
+      .where(eq(cronjobs.name, jobName));
+
     await handler(log);
 
     const durationMs = Date.now() - startTime;

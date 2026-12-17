@@ -5,7 +5,10 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
-const { putMock } = vi.hoisted(() => ({ putMock: vi.fn() }));
+const { putMock, getMock } = vi.hoisted(() => ({
+  putMock: vi.fn(),
+  getMock: vi.fn((): Promise<unknown> => Promise.reject(new Error('not mocked'))),
+}));
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
@@ -15,7 +18,8 @@ vi.mock('react-i18next', () => ({
 }));
 
 vi.mock('@/lib/api', () => ({
-  api: { put: putMock, delete: vi.fn() },
+  api: { put: putMock, get: getMock, delete: vi.fn() },
+  ApiError: class ApiError extends Error {},
 }));
 
 vi.mock('@/components/ui/toast', () => ({ useToast: () => ({ toast: vi.fn() }) }));
@@ -159,5 +163,52 @@ describe('CompanySettings week start', () => {
     await waitFor(() => {
       expect(weekStartPut()).toEqual(['/v1/settings/company.weekStart', { value: 'sunday' }]);
     });
+  });
+});
+
+describe('CompanySettings portal URL origin proof (release review AZ-L1)', () => {
+  function portalInput(): HTMLInputElement {
+    return document.getElementById('company-portal-url') as HTMLInputElement;
+  }
+  function portalPut(): unknown[] | undefined {
+    return putMock.mock.calls.find((c) => c[0] === '/v1/settings/company.portalUrl') as
+      | unknown[]
+      | undefined;
+  }
+
+  it('asks for a fresh proof before it moves the portal URL to another host, and sends it', async () => {
+    getMock.mockResolvedValue({ mfaMethod: null, factorProofKinds: ['password'] });
+    putMock.mockResolvedValue({});
+    renderSettings({ ...SETTINGS, 'company.portalUrl': 'https://portal.example.com' });
+    fireEvent.change(portalInput(), { target: { value: 'https://other.example.com' } });
+    const password = (await waitFor(() => {
+      const el = document.getElementById('company-portal-url-proof-password');
+      if (el == null) throw new Error('no proof field');
+      return el;
+    })) as HTMLInputElement;
+    submit();
+    expect(putMock).not.toHaveBeenCalled();
+    fireEvent.change(password, { target: { value: 'TestPassword1' } });
+    submit();
+    await waitFor(() => {
+      expect(portalPut()).toBeDefined();
+    });
+    expect(portalPut()?.[1]).toEqual({
+      value: 'https://other.example.com',
+      proof: { kind: 'password', password: 'TestPassword1' },
+    });
+  });
+
+  it('asks no proof for a path on the same host', async () => {
+    getMock.mockResolvedValue({ mfaMethod: null, factorProofKinds: ['password'] });
+    putMock.mockResolvedValue({});
+    renderSettings({ ...SETTINGS, 'company.portalUrl': 'https://portal.example.com' });
+    fireEvent.change(portalInput(), { target: { value: 'https://portal.example.com/app' } });
+    submit();
+    await waitFor(() => {
+      expect(portalPut()).toBeDefined();
+    });
+    expect(portalPut()?.[1]).toEqual({ value: 'https://portal.example.com/app' });
+    expect(document.getElementById('company-portal-url-proof-password')).toBeNull();
   });
 });

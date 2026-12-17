@@ -152,6 +152,7 @@ import { invoiceTemplateRoutes } from './routes/invoice-templates.js';
 import { legalDocumentRoutes } from './routes/legal-documents.js';
 import { legalDocumentSetRoutes } from './routes/legal-document-set.js';
 import { workerLogRoutes } from './routes/worker-logs.js';
+import { workerDashboardRoutes } from './routes/worker-dashboard.js';
 import { apiKeyRoutes } from './routes/api-keys.js';
 import { stationImageRoutes } from './routes/station-images.js';
 import { stationMessageTemplateRoutes } from './routes/station-message-templates.js';
@@ -397,6 +398,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
       await v1.register(legalDocumentRoutes);
       await v1.register(legalDocumentSetRoutes);
       await v1.register(workerLogRoutes);
+      await v1.register(workerDashboardRoutes);
       await v1.register(apiKeyRoutes);
       await v1.register(stationImageRoutes);
       await v1.register(stationMessageTemplateRoutes);

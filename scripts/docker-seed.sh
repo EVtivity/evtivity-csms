@@ -31,16 +31,15 @@ for arg in "$@"; do
   esac
 done
 
-if [ ! -f .env ]; then
-  echo "No .env: run scripts/docker-build.sh first." >&2
-  exit 1
-fi
-# A SEED_DEMO from the shell wins over .env, as in Compose.
+# A SEED_DEMO from the shell wins over .env, as in Compose. A stack started
+# without .env (generated secrets) needs none: the migrate service reads them.
 shell_seed_demo="${SEED_DEMO:-}"
-set -a
-# shellcheck disable=SC1091
-. ./.env
-set +a
+if [ -f .env ]; then
+  set -a
+  # shellcheck disable=SC1091
+  . ./.env
+  set +a
+fi
 SEED_DEMO="${shell_seed_demo:-${SEED_DEMO:-false}}"
 
 run_args=(--rm -e "SEED_DEMO=${SEED_DEMO:-false}")

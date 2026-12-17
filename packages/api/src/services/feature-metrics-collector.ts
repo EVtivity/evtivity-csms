@@ -7,6 +7,8 @@ import {
   db,
   isVdv463Enabled,
   operatorStationSql,
+  toDateOrNull,
+  type RawTimestamp,
 } from '@evtivity/database';
 import {
   STATION_LIMIT_STATES,
@@ -19,6 +21,8 @@ import {
   workerJobDurationAvgMs,
   workerJobDurationMaxMs,
   cronJobLastFailed,
+  workerJobsUnfinished,
+  cronJobOverdue,
   loadManagementSitesEnabled,
   loadManagementSitesOverCapacity,
   loadManagementAppliedAgeMaxSeconds,
@@ -44,6 +48,7 @@ import {
   einvoicesFailing,
   invoiceIssueProblemsLastHour,
 } from '../plugins/metrics.js';
+import { isCronOverdueRecently, unfinishedGaugeWindow } from '../lib/worker-health.js';
 
 const logger = createLogger('feature-metrics-collector');
 
@@ -66,7 +71,7 @@ function num(row: Row | undefined, key: string): number {
  * The gauges of the worker jobs and crons, load management, route-aware
  * charging, batteries and solar, the bus depot interface and critical station
  * security events. Every value
- * comes from the database (the worker exposes no metrics endpoint), so each
+ * comes from the database (the worker's endpoint serves only queue depth), so each
  * API task exports the same value and dashboards aggregate with max(). Labels
  * are bounded: queue and cron names, readiness, outcome, notice kind, asset
  * type and refusal reason; never a site, station or system id.
@@ -85,6 +90,8 @@ export async function collectFeatureMetrics(): Promise<void> {
 }
 
 async function runFeatureCollection(): Promise<void> {
+  const now = new Date();
+  const unfinished = unfinishedGaugeWindow(now);
   try {
     const [
       jobRows,
@@ -105,6 +112,7 @@ async function runFeatureCollection(): Promise<void> {
       invoiceAlertRows,
       einvoiceFailureRows,
       limitSiteRows,
+      unfinishedRows,
     ] = await Promise.all([
       // idx_worker_job_logs_started_at serves the window.
       db.execute(sql`
@@ -124,7 +132,7 @@ async function runFeatureCollection(): Promise<void> {
         GROUP BY queue
       `),
       db.execute(sql`
-        SELECT name, (status = 'failed')::int AS failed
+        SELECT name, (status = 'failed')::int AS failed, schedule, last_run_at, updated_at, created_at
         FROM cronjobs
       `),
       // The latest allocation of each site with load management on (the log
@@ -258,6 +266,16 @@ async function runFeatureCollection(): Promise<void> {
       db.execute(sql`
         SELECT limit_health FROM site_load_management WHERE is_enabled = true
       `),
+      // Jobs a stopped worker left started, in the short gauge window;
+      // idx_worker_job_logs_started_at serves it.
+      db.execute(sql`
+        SELECT queue, count(*)::int AS unfinished
+        FROM worker_job_logs
+        WHERE started_at >= ${unfinished.since}
+          AND started_at < ${unfinished.before}
+          AND status = 'started'
+        GROUP BY queue
+      `),
     ]);
 
     // Reset first, so a label that no longer has rows drops out.
@@ -276,8 +294,24 @@ async function runFeatureCollection(): Promise<void> {
       workerJobDurationMaxMs.set({ queue }, num(row, 'max_ms'));
     }
     cronJobLastFailed.reset();
+    cronJobOverdue.reset();
     for (const row of rows(cronRows)) {
-      cronJobLastFailed.set({ name: String(row['name']) }, num(row, 'failed'));
+      const name = String(row['name']);
+      cronJobLastFailed.set({ name }, num(row, 'failed'));
+      const overdue = isCronOverdueRecently(
+        {
+          schedule: String(row['schedule']),
+          lastRunAt: toDateOrNull(row['last_run_at'] as RawTimestamp),
+          updatedAt: toDateOrNull(row['updated_at'] as RawTimestamp),
+          createdAt: toDateOrNull(row['created_at'] as RawTimestamp),
+        },
+        now,
+      );
+      cronJobOverdue.set({ name }, overdue ? 1 : 0);
+    }
+    workerJobsUnfinished.reset();
+    for (const row of rows(unfinishedRows)) {
+      workerJobsUnfinished.set({ queue: String(row['queue']) }, num(row, 'unfinished'));
     }
 
     const load = rows(loadRows)[0];

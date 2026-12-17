@@ -455,6 +455,59 @@ export async function closeAttachment(
 }
 
 /**
+ * A station moved from `fromSiteId` to another site (release review AZ-M2):
+ * its SIM history so far belongs to the old site. In the caller's
+ * transaction, after the station row changed: stamps `fromSiteId` on every
+ * attachment row of the station that has no site (a station attachment
+ * without one follows the station's current site), closes the open
+ * attachment `site_moved` (which raises the SIM's history floor) and opens it
+ * again at the new site with the same source, entry vouch and confirmation,
+ * from the close time. So the site windows, the station tab and the SIM
+ * Dashboard of the new site never count the SIM's time at the old site.
+ * Null when the station holds no SIM. A station without a site before the
+ * move stamps nothing: those rows belonged to no site.
+ */
+export async function handOffStationSimAttachments(
+  stationId: string,
+  fromSiteId: string | null,
+  by: string | null,
+  executor: SimDb = db,
+): Promise<{ closed: SimAttachment; opened: SimAttachment } | null> {
+  return executor.transaction(async (tx) => {
+    if (fromSiteId != null) {
+      await tx
+        .update(simAttachments)
+        .set({ siteId: fromSiteId })
+        .where(and(eq(simAttachments.stationId, stationId), isNull(simAttachments.siteId)));
+    }
+    const [open] = await tx
+      .select()
+      .from(simAttachments)
+      .where(and(eq(simAttachments.stationId, stationId), isNull(simAttachments.detachedAt)))
+      .for('update');
+    if (open == null) return null;
+    const closed = await closeAttachment(open.id, 'site_moved', by, tx);
+    if (closed?.detachedAt == null) return null;
+    const [opened] = await tx
+      .insert(simAttachments)
+      .values({
+        simId: open.simId,
+        stationId,
+        siteId: null,
+        source: open.source,
+        attachedAt: closed.detachedAt,
+        attachedBy: open.attachedBy,
+        attachedWithAllSites: open.attachedWithAllSites,
+        confirmedAt: open.confirmedAt != null ? closed.detachedAt : null,
+        confirmedBy: open.confirmedBy,
+      })
+      .returning();
+    if (opened == null) throw new Error('SIM attachment hand-off wrote no row');
+    return { closed, opened };
+  });
+}
+
+/**
  * Raises the history floor of the matching SIMs to `at`, never lowering it
  * (GREATEST ignores a null floor).
  */

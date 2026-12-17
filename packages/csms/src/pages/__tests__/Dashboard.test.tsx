@@ -118,6 +118,18 @@ vi.mock('@/components/charts/SimDataUsageChart', () => ({
 vi.mock('@/components/charts/SimAlertsChart', () => ({
   SimAlertsChart: () => <div data-testid="chart-sim-alerts" />,
 }));
+vi.mock('@/components/charts/WorkerJobsByQueueChart', () => ({
+  WorkerJobsByQueueChart: () => <div data-testid="chart-worker-queues" />,
+}));
+vi.mock('@/components/charts/WorkerJobThroughputChart', () => ({
+  WorkerJobThroughputChart: () => <div data-testid="chart-worker-throughput" />,
+}));
+vi.mock('@/components/charts/WorkerJobDurationChart', () => ({
+  WorkerJobDurationChart: () => <div data-testid="chart-worker-duration" />,
+}));
+vi.mock('@/components/dashboard/CronJobsCard', () => ({
+  CronJobsCard: () => <div data-testid="chart-cron-jobs" />,
+}));
 vi.mock('@/hooks/use-update-check', () => ({ useUpdateCheck: () => undefined }));
 vi.mock('@/components/ai/insights/ActiveInsightsWidget', () => ({
   ActiveInsightsWidget: () => <div data-testid="active-insights" />,
@@ -865,70 +877,110 @@ describe('live health row for a site-restricted user', () => {
     );
   };
 
-  it('keeps six cards across and no Charging Units card for an all-site user without units', async () => {
+  const titlesOf = (row: HTMLElement): string[] =>
+    Array.from(row.children).map((c) => c.querySelector('h3')?.textContent ?? '');
+  const stationRow = [
+    'dashboard.totalStations',
+    'dashboard.totalPorts',
+    'dashboard.online',
+    'dashboard.uptime',
+    'dashboard.faults',
+    'dashboard.activeSessions',
+  ];
+  const activityRow = [
+    'dashboard.totalSessions',
+    'dashboard.energyDelivered',
+    'dashboard.co2Avoided',
+    'dashboard.ocppConnections',
+  ];
+  const pingCards = ['dashboard.pingLatency', 'dashboard.pingSuccessRate'];
+
+  it('lays the twelve cards of an all-site user without units in two rows of six', async () => {
     await renderDashboard('admin', ['dashboard:read'], true);
     expect(screen.getByText('dashboard.pingLatency')).toBeTruthy();
     expect(screen.queryByText('dashboard.chargingUnits')).toBeNull();
-    expect(rowOf('dashboard.totalStations').children).toHaveLength(6);
-    expect(rowOf('dashboard.totalPorts').className).toBe(
-      'grid gap-4 grid-cols-2 md:grid-cols-3 xl:grid-cols-6',
-    );
+    const stations = rowOf('dashboard.totalStations');
+    expect(titlesOf(stations)).toEqual(stationRow);
+    expect(stations.className).toBe('grid gap-4 grid-cols-2 md:grid-cols-3 xl:grid-cols-6');
+    const activity = rowOf('dashboard.totalSessions');
+    expect(titlesOf(activity)).toEqual([...activityRow, ...pingCards]);
+    expect(activity.className).toBe(statGridClass(6));
   });
 
-  it('lays the four cards left without the ping cards four across, with no gaps, without units', async () => {
+  it('lays the four activity cards left without the ping cards four across, without units', async () => {
     await renderDashboard('operator', ['dashboard:read'], false);
     expect(screen.queryByText('dashboard.pingLatency')).toBeNull();
     expect(screen.queryByText('dashboard.chargingUnits')).toBeNull();
-    const row = rowOf('dashboard.totalPorts');
-    expect(row.children).toHaveLength(4);
+    expect(titlesOf(rowOf('dashboard.totalStations'))).toEqual(stationRow);
+    const row = rowOf('dashboard.ocppConnections');
+    expect(titlesOf(row)).toEqual(activityRow);
     expect(row.className).toBe(statGridClass(4));
   });
 
-  it('puts the station, charging unit and port counts first, every row full, for an all-site user with units', async () => {
+  it('puts the station, charging unit and port counts first in one row of seven, with units', async () => {
     withUnits();
     await renderDashboard('admin', ['dashboard:read'], true);
     await screen.findByText('dashboard.chargingUnits');
-    expect(screen.getByText('dashboard.pingLatency')).toBeTruthy();
-    const counts = rowOf('dashboard.chargingUnits');
-    expect(counts).toBe(rowOf('dashboard.totalPorts'));
-    expect(counts.children).toHaveLength(6);
-    expect(counts.className).toBe('grid gap-4 grid-cols-2 md:grid-cols-3 xl:grid-cols-6');
-    const order = Array.from(counts.children).map((c) => c.textContent);
-    expect(order[0]).toContain('dashboard.totalStations');
-    expect(order[1]).toContain('dashboard.chargingUnits');
-    expect(order[2]).toContain('dashboard.totalPorts');
-    expect(rowOf('dashboard.faults').children).toHaveLength(4);
-    const ping = rowOf('dashboard.pingLatency');
-    expect(ping.children).toHaveLength(3);
-    expect(ping).toBe(rowOf('dashboard.ocppConnections'));
+    const stations = rowOf('dashboard.chargingUnits');
+    expect(titlesOf(stations)).toEqual([
+      'dashboard.totalStations',
+      'dashboard.chargingUnits',
+      ...stationRow.slice(1),
+    ]);
+    // Seven across from xl, so the health cards take two rows, the money row the third.
+    expect(stations.className).toBe(
+      'grid gap-4 grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-7 [&>*:last-child]:col-span-2 md:[&>*:last-child]:col-span-3 lg:[&>*:last-child]:col-span-2 xl:[&>*:last-child]:col-span-1',
+    );
+    const activity = rowOf('dashboard.pingLatency');
+    expect(titlesOf(activity)).toEqual([...activityRow, ...pingCards]);
+    expect(activity.className).toBe(statGridClass(6));
   });
 
-  it('lays the eleven cards without the ping cards in rows of six, three and two, with units', async () => {
+  it('lays the ten cards without the ping cards in rows of seven and four, with units', async () => {
     withUnits();
     await renderDashboard('operator', ['dashboard:read'], false);
     await screen.findByText('dashboard.chargingUnits');
     expect(screen.queryByText('dashboard.pingLatency')).toBeNull();
-    expect(rowOf('dashboard.chargingUnits').children).toHaveLength(6);
-    const middle = rowOf('dashboard.faults');
-    expect(middle.children).toHaveLength(3);
-    expect(middle.className).toBe(statGridClass(3));
-    const last = rowOf('dashboard.ocppConnections');
-    expect(last.children).toHaveLength(2);
-    expect(last).toBe(rowOf('dashboard.totalSessions'));
-    expect(last.className).toBe(statGridClass(2));
+    expect(rowOf('dashboard.chargingUnits').children).toHaveLength(7);
+    const activity = rowOf('dashboard.totalSessions');
+    expect(titlesOf(activity)).toEqual(activityRow);
+    expect(activity.className).toBe(statGridClass(4));
+  });
+});
+
+describe('Trend stat row', () => {
+  it('orders the Trend cards as the Live rows: the stations, charging activity, then money', async () => {
+    const day = (date: string) => ({ date, hasData: true, totalStations: 2, totalSessions: 5 });
+    answers.set('/v1/dashboard/snapshots/trend', () =>
+      Promise.resolve({ days: [day('2026-12-16'), day('2026-12-15')] }),
+    );
+    await renderDashboard('admin');
+    fireEvent.click(screen.getByRole('radio', { name: 'dashboard.trend' }));
+    const title = await screen.findByText('dashboard.daySessions');
+    const row = title.parentElement?.parentElement?.parentElement as HTMLElement;
+    expect(Array.from(row.children).map((c) => c.querySelector('h3')?.textContent)).toEqual([
+      'dashboard.totalStations',
+      'dashboard.online',
+      'dashboard.uptime',
+      'dashboard.totalSessions',
+      'dashboard.daySessions',
+      'dashboard.dayEnergy',
+      'dashboard.dayRevenue',
+      'dashboard.revenuePerSession',
+    ]);
   });
 });
 
 describe('stat rows fill every viewport', () => {
-  // Every card count a dashboard row can hold: Live 6, 4 (no all-site access)
-  // and the money grids 4 and 2; Historical 4, 2 and 1; Trend 8 and 6.
+  // Every card count a dashboard row can hold: Live 7, 6, 4 (no all-site access)
+  // and the money grids 4 and 2; Historical 5, 4 and 3; Trend 8 and 6.
   it.each([1, 2, 3, 4, 6, 8])('puts %i cards in whole rows on md, lg and xl', (count) => {
     for (const cols of statGridColumns(count).slice(1)) {
       expect(count % cols).toBe(0);
     }
   });
 
-  it.each([2, 3, 4, 6, 8])(
+  it.each([2, 3, 4, 6, 7, 8])(
     'puts %i cards two across on phones, an odd last card full width',
     (count) => {
       expect(statGridColumns(count)[0]).toBe(2);
@@ -950,6 +1002,13 @@ describe('stat rows fill every viewport', () => {
     expect(statGridClass(5)).toBe(
       'grid gap-4 grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 [&>*:last-child]:col-span-2 lg:[&>*:last-child]:col-span-4 xl:[&>*:last-child]:col-span-1',
     );
+  });
+
+  it('puts seven cards in one row from xl, the only count that uses seven columns', () => {
+    expect(statGridColumns(7)).toEqual([2, 3, 4, 7]);
+    for (const count of [1, 2, 3, 4, 5, 6, 8]) {
+      expect(statGridColumns(count)[3]).toBeLessThanOrEqual(6);
+    }
   });
 
   it('keeps the layouts that already filled their rows from md up', () => {
@@ -2303,5 +2362,94 @@ describe('Dashboard SIM charts', () => {
     const offeredNames = offered();
     for (const name of SIM_NAMES) expect(offeredNames).not.toContain(name);
     expect(requested.some((p) => p.startsWith(SIM_PATH))).toBe(false);
+  });
+});
+
+describe('Dashboard worker charts', () => {
+  const WORKER_IDS = [
+    'chart.workerJobsByQueue',
+    'chart.workerJobThroughput',
+    'chart.workerJobDuration',
+    'chart.cronJobs',
+  ];
+  const WORKER_NAMES = [
+    'dashboard.worker.jobsByQueueTitle',
+    'dashboard.worker.throughputTitle',
+    'dashboard.worker.durationTitle',
+    'dashboard.worker.cronJobsTitle',
+  ];
+  const WORKER_TEST_IDS = [
+    'chart-worker-queues',
+    'chart-worker-throughput',
+    'chart-worker-duration',
+    'chart-cron-jobs',
+  ];
+  const WORKER_PATH = '/v1/worker-logs/dashboard';
+
+  /** The layout the API answers, the worker items shown or hidden. */
+  function layoutReply(shown: boolean): void {
+    const layout = resolveDashboardLayout(null);
+    answers.set(LAYOUT_PATH, () =>
+      Promise.resolve({
+        layout: {
+          ...layout,
+          charts: layout.charts.map((c) =>
+            WORKER_IDS.includes(c.id) ? { ...c, hidden: !shown } : c,
+          ),
+        },
+        customized: shown,
+      }),
+    );
+  }
+
+  const offered = (): string[] => {
+    fireEvent.click(screen.getByRole('button', { name: 'dashboard.customize' }));
+    return screen
+      .getAllByRole('button', { name: 'dashboard.showWidget' })
+      .map((b) => b.textContent);
+  };
+
+  it('hides them by default, offers them under Customize and fetches nothing yet', async () => {
+    layoutReply(false);
+    await renderDashboard('admin', ['dashboard:read', 'logs:read']);
+    for (const id of WORKER_TEST_IDS) expect(screen.queryByTestId(id)).toBeNull();
+    expect(offered()).toEqual(expect.arrayContaining(WORKER_NAMES));
+    expect(requested.some((p) => p.startsWith(WORKER_PATH))).toBe(false);
+  });
+
+  it('renders the shown charts and asks each request for only the parts its charts show', async () => {
+    layoutReply(true);
+    await renderDashboard('admin', ['dashboard:read', 'logs:read']);
+    const charts = screen.getByTestId('dashboard-charts');
+    for (const id of WORKER_TEST_IDS) expect(within(charts).getByTestId(id)).toBeTruthy();
+    await waitFor(() => {
+      expect(requested).toEqual(
+        expect.arrayContaining([
+          `${WORKER_PATH}?parts=queues`,
+          `${WORKER_PATH}?parts=hours`,
+          `${WORKER_PATH}?parts=crons`,
+        ]),
+      );
+    });
+    // The queue and duration charts share one request.
+    expect(requested.filter((p) => p === `${WORKER_PATH}?parts=queues`)).toHaveLength(1);
+  });
+
+  it('shows and offers them only with logs:read', async () => {
+    layoutReply(true);
+    await renderDashboard('admin', ['dashboard:read', 'stations:read']);
+    for (const id of WORKER_TEST_IDS) expect(screen.queryByTestId(id)).toBeNull();
+    const offeredNames = offered();
+    for (const name of WORKER_NAMES) expect(offeredNames).not.toContain(name);
+    expect(requested.some((p) => p.startsWith(WORKER_PATH))).toBe(false);
+  });
+
+  it('shows and offers them only to a user with access to every site', async () => {
+    layoutReply(true);
+    await renderDashboard('operator', ['dashboard:read', 'logs:read'], false);
+    for (const id of WORKER_TEST_IDS) expect(screen.queryByTestId(id)).toBeNull();
+    const offeredNames = offered();
+    for (const name of WORKER_NAMES) expect(offeredNames).not.toContain(name);
+    expect(requested.some((p) => p.startsWith(WORKER_PATH))).toBe(false);
   });
 });

@@ -849,6 +849,44 @@
       "noSessions": "該期間沒有已儲存的數據工作階段",
       "alerts": "警示",
       "noAlerts": "該期間沒有已儲存的 SIM 卡警示"
+    },
+    "worker": {
+      "jobsByQueueTitle": "依佇列區分的 Worker 工作",
+      "jobsByQueueInfo": "Worker 在過去 24 小時內啟動的背景工作，依佇列和結果區分。未完成的工作在 30 分鐘或更早之前啟動且從未結束：Worker 在中途停止，或工作仍在執行。",
+      "throughputTitle": "Worker 工作吞吐量",
+      "throughputInfo": "過去 24 小時內每小時啟動的背景工作，分為已完成和失敗。",
+      "durationTitle": "Worker 工作時長",
+      "durationInfo": "過去 24 小時內結束的工作的平均時長和最長時長，依佇列區分。",
+      "cronJobsTitle": "排程工作",
+      "cronJobsInfo": "每個排程工作及其最近一次執行。若在預定時間後 10 分鐘內沒有開始執行，則該排程工作為逾期。",
+      "completed": "已完成",
+      "failed": "失敗",
+      "running": "執行中",
+      "unfinished": "未完成",
+      "average": "平均",
+      "longest": "最長",
+      "seconds": "{{value}} 秒",
+      "jobsSummary_one": "過去 24 小時內 {{formatted}} 個工作，{{failed}} 個失敗，{{unfinished}} 個未完成",
+      "jobsSummary_other": "過去 24 小時內 {{formatted}} 個工作，{{failed}} 個失敗，{{unfinished}} 個未完成",
+      "cronSummary_one": "{{formatted}} 個排程工作，{{failed}} 個失敗，{{overdue}} 個逾期",
+      "cronSummary_other": "{{formatted}} 個排程工作，{{failed}} 個失敗，{{overdue}} 個逾期",
+      "noJobs": "過去 24 小時內沒有 Worker 工作。",
+      "noCronJobs": "沒有排程工作。",
+      "overdue": "逾期",
+      "viewWorkerLogs": "檢視 Worker 日誌",
+      "cronStatus": {
+        "completed": "已完成",
+        "failed": "失敗",
+        "running": "執行中",
+        "pending": "尚未執行"
+      },
+      "columns": {
+        "name": "排程工作",
+        "status": "狀態",
+        "lastRun": "最近執行",
+        "duration": "時長",
+        "schedule": "排程"
+      }
     }
   },
   "sites": {
@@ -2096,7 +2134,8 @@
           "iccidChanged": "充電樁回報了另一個 ICCID",
           "replaced": "在充電樁上輸入了另一張 SIM",
           "displaced": "移到了另一個充電樁",
-          "deactivated": "SIM 已停用"
+          "deactivated": "SIM 已停用",
+          "siteMoved": "充電樁已移至其他充電站"
         },
         "columns": {
           "station": "充電樁",
@@ -3912,8 +3951,9 @@
     "companyCountryNone": "未設定",
     "companyCountryUnknown": "已儲存的國家「{{value}}」不是已知國家。請從清單中選擇國家。",
     "companyPortalUrl": "駕駛員入口網站網址",
-    "companyPortalUrlHint": "用於 QR 碼、付款收據、付款返回頁面以及登入頁面連結的駕駛員入口網站位址。請輸入不含查詢或片段的 https 位址，例如 https://portal.example.com（正式環境中僅 localhost 可使用 http）。如果入口網站只在此位址運作，也請將其來源加入 CORS_ORIGIN。通行金鑰以及含有一次性代碼的電子郵件連結（重設密碼、帳戶啟用、電子郵件驗證、邀請、收款設定）仍使用部署的 PORTAL_URL。此欄位為空時，所有連結都使用 PORTAL_URL。",
+    "companyPortalUrlHint": "用於 QR 碼、付款返回頁面以及登入頁面連結的駕駛員入口網站位址。請輸入不含查詢或片段的 https 位址，例如 https://portal.example.com（正式環境中僅 localhost 可使用 http）。如果入口網站只在此位址運作，也請將其來源加入 CORS_ORIGIN。通行金鑰、含有一次性代碼的電子郵件連結（重設密碼、帳戶啟用、電子郵件驗證、邀請、收款設定）以及付款終端機收據連結仍使用部署的 PORTAL_URL。此欄位為空時，所有連結都使用 PORTAL_URL。",
     "companyPortalUrlInvalid": "請輸入 http 或 https 位址（例如 https://portal.example.com），不含查詢或片段，或將此欄位留空。",
+    "companyPortalUrlProofHint": "將位址改為其他主機需要重新確認，因為駕駛員連結和充電樁 QR 碼隨後會指向該位址。",
     "companyLogo": "標誌",
     "pdfBranding": "PDF 品牌",
     "pdfBrandingDescription": "平台產生的每個 PDF（發票、貸項通知單、車隊發票和報告）上列印的標誌和頁尾。",

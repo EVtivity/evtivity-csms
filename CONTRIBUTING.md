@@ -10,6 +10,8 @@ You indicate agreement by checking the CLA checkbox in your pull request.
 
 ## Getting Started
 
+`main` holds the latest stable release. Prereleases (betas) are on the `next` branch, which can be ahead of `main`. Pull requests target `main`; maintainers carry a merged change into the next prerelease.
+
 1. Fork the repository.
 2. Create a feature branch from `main`.
 3. Make your changes.

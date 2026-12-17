@@ -430,15 +430,23 @@ describe('dashboard layout routes', () => {
       lcState.enabled = true;
       const on = (await send('GET')).json();
       expect(on.layout.charts[0]).toEqual({ id: 'chart.localControllerBudget', hidden: false });
-      // The two the user never placed enter hidden at the end.
-      expect(on.layout.charts.slice(-2)).toEqual([
+      // The two the user never placed enter hidden at the end, before the four worker charts.
+      expect(on.layout.charts.slice(-6, -4)).toEqual([
         { id: 'chart.localControllerStatus', hidden: true },
         { id: 'chart.localControllerHeldMessages', hidden: true },
       ]);
 
-      // The default layout while on: all three, hidden, at the end.
+      // The default layout while on: all three, hidden, right before the four worker charts.
       const reset = (await send('DELETE')).json();
-      expect(reset.layout.charts.slice(-3)).toEqual(lcIds.map((id) => ({ id, hidden: true })));
+      expect(reset.layout.charts.slice(-7, -4)).toEqual(lcIds.map((id) => ({ id, hidden: true })));
+      expect(reset.layout.charts.slice(-4)).toEqual(
+        [
+          'chart.workerJobsByQueue',
+          'chart.workerJobThroughput',
+          'chart.workerJobDuration',
+          'chart.cronJobs',
+        ].map((id) => ({ id, hidden: true })),
+      );
     } finally {
       lcState.enabled = false;
     }
@@ -471,7 +479,8 @@ describe('dashboard layout routes', () => {
       simState.oneNce = true;
       const on = (await send('GET')).json();
       expect(on.layout.charts[0]).toEqual({ id: 'chart.simAlerts', hidden: false });
-      expect(on.layout.charts.slice(-3)).toEqual(
+      // Before the four worker charts, which close every layout.
+      expect(on.layout.charts.slice(-7, -4)).toEqual(
         ['chart.simStates', 'chart.simDataLimit', 'chart.simDataUsage'].map((id) => ({
           id,
           hidden: true,
@@ -481,7 +490,7 @@ describe('dashboard layout routes', () => {
       simState.oneNce = false;
       simState.hologram = true;
       const reset = (await send('DELETE')).json();
-      expect(reset.layout.charts.slice(-4)).toEqual(simIds.map((id) => ({ id, hidden: true })));
+      expect(reset.layout.charts.slice(-8, -4)).toEqual(simIds.map((id) => ({ id, hidden: true })));
     } finally {
       simState.hologram = false;
       simState.oneNce = false;

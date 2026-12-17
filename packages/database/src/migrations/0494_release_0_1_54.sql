@@ -885,4 +885,27 @@ DO $$ BEGIN
     FOREIGN KEY ("station_id") REFERENCES "charging_stations"("id") ON DELETE CASCADE;
 EXCEPTION WHEN duplicate_object THEN NULL;
 END $$;
+--> statement-breakpoint
+-- One code interval holds at most one EVSE of a station (release review OO-L3).
+CREATE TABLE IF NOT EXISTS "station_web_payment_hold_codes" (
+  "station_id" text NOT NULL,
+  "code_started_at" timestamp with time zone NOT NULL,
+  "created_at" timestamp with time zone DEFAULT now() NOT NULL,
+  CONSTRAINT "station_web_payment_hold_codes_station_id_code_started_at_pk" PRIMARY KEY ("station_id", "code_started_at")
+);
+--> statement-breakpoint
+DO $$ BEGIN
+  ALTER TABLE "station_web_payment_hold_codes" ADD CONSTRAINT "station_web_payment_hold_codes_station_id_charging_stations_id_fk"
+    FOREIGN KEY ("station_id") REFERENCES "charging_stations"("id") ON DELETE CASCADE;
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
 -- end of dynamic QR code settings block
+--> statement-breakpoint
+-- SIM attachment hand-off on a station site move (release review AZ-M2): the
+-- detach reason site_moved. Dropped and added again, so a rerun keeps one
+-- constraint with every reason.
+ALTER TABLE "sim_attachments" DROP CONSTRAINT IF EXISTS "sim_attachments_detach_reason_check";
+--> statement-breakpoint
+ALTER TABLE "sim_attachments" ADD CONSTRAINT "sim_attachments_detach_reason_check"
+  CHECK ("detach_reason" IS NULL OR "detach_reason" IN ('detached', 'iccid_changed', 'replaced', 'displaced', 'deactivated', 'site_moved'));
+-- end of SIM site move block

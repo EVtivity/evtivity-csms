@@ -61,8 +61,9 @@ echo ""
 
 # Network binding of the user-facing ports. Default YES: bind 0.0.0.0, so the
 # stack answers on localhost and on the LAN IP (phone, tablet, another laptop
-# on the same network). Pick "n" to keep it loopback-only. The answer is saved
-# as BIND_IP in .env, so later `docker compose` commands bind the same way; a
+# on the same network). Pick "n" to keep it loopback-only (127.0.0.1, also the
+# docker-compose.yml default when BIND_IP is unset). The answer is saved as
+# BIND_IP in .env, so later `docker compose` commands bind the same way; a
 # BIND_IP already in .env skips the question.
 LAN_IP=$(ipconfig getifaddr en0 2>/dev/null || ipconfig getifaddr en1 2>/dev/null || hostname -I 2>/dev/null | awk '{print $1}' || echo "")
 if [ -z "${BIND_IP:-}" ]; then
@@ -102,6 +103,8 @@ fi
 read -rp "Start monitoring (prometheus, grafana, loki, alloy)? [y/N] " monitoring
 if [[ "$monitoring" == "y" || "$monitoring" == "Y" ]]; then
   PROFILES+=(--profile monitoring)
+  # The worker's /metrics endpoint listens only with a port (PL-L4); Prometheus scrapes it.
+  env_file_set "$REPO_ROOT/.env" WORKER_METRICS_PORT 9092
 fi
 
 # Restart postgres and redis (wipes all DB + Redis data and reseeds). Default
@@ -114,12 +117,15 @@ fi
 
 # docker-compose.yml has no defaults for the JWT secret and the settings key:
 # write random ones into .env (scripts/lib/compose-secrets.sh). A database
-# volume that stays keeps the settings key its stored credentials need.
+# volume that stays keeps the settings key its stored credentials need, and a
+# stack started without .env keeps the key generated in its secrets volume.
 VOLUME_EXISTS=no
-if [ "$RESTART_DATA" != "y" ] && docker volume inspect "${PROJECT}_pgdata" > /dev/null 2>&1; then
-  VOLUME_EXISTS=yes
+SECRETS_VOLUME_EXISTS=no
+if [ "$RESTART_DATA" != "y" ]; then
+  if docker volume inspect "${PROJECT}_pgdata" > /dev/null 2>&1; then VOLUME_EXISTS=yes; fi
+  if docker volume inspect "${PROJECT}_secrets" > /dev/null 2>&1; then SECRETS_VOLUME_EXISTS=yes; fi
 fi
-ensure_compose_secrets "$REPO_ROOT/.env" "$VOLUME_EXISTS"
+ensure_compose_secrets "$REPO_ROOT/.env" "$VOLUME_EXISTS" "$SECRETS_VOLUME_EXISTS"
 set -a
 # shellcheck disable=SC1091
 . "$REPO_ROOT/.env"
@@ -180,7 +186,8 @@ docker compose up -d postgres redis
 # reaches the service users without restarting Redis.
 echo "Waiting for redis to be ready..."
 # The default user is off: sign in as the dev-only admin user (docker/redis/start.sh).
-until docker compose exec -T redis sh -c 'redis-cli --user admin --pass "$REDIS_ADMIN_PASSWORD" --no-auth-warning ping' 2>/dev/null | grep -q PONG; do
+# The password goes in REDISCLI_AUTH, never on the command line.
+until docker compose exec -T redis sh -c 'REDISCLI_AUTH="${REDIS_ADMIN_PASSWORD:-$(cat /run/evtivity-secrets/redis_admin_password)}" redis-cli --user admin --no-auth-warning ping' 2>/dev/null | grep -q PONG; do
   sleep 1
 done
 docker compose exec -T redis sh /usr/local/etc/redis/start.sh --reload

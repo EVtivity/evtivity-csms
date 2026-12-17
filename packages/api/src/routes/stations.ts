@@ -96,6 +96,7 @@ import { requestStationMessageRepush } from '@evtivity/services/station-message.
 import { applyStationSiteMove } from '@evtivity/services/maintenance.service';
 import {
   enterStationIccid,
+  handOffStationSimOnSiteMove,
   stationsAffectedByIccidEntry,
 } from '@evtivity/services/sim-inventory.service';
 import {
@@ -2313,6 +2314,16 @@ export function stationRoutes(app: FastifyInstance): void {
               );
             }
           }
+          // The site before the move, read under the row lock, decides the SIM
+          // hand-off below.
+          const [siteBefore] =
+            body.siteId !== undefined
+              ? await tx
+                  .select({ siteId: chargingStations.siteId })
+                  .from(chargingStations)
+                  .where(eq(chargingStations.id, id))
+                  .for('update')
+              : [];
           const [updated] = await tx
             .update(chargingStations)
             .set(updates)
@@ -2348,6 +2359,15 @@ export function stationRoutes(app: FastifyInstance): void {
           // station on a free slot of the new site.
           if (beforeStation != null && beforeStation.siteId !== updated.siteId) {
             await moveStationLayout(tx, updated.id, updated.siteId);
+          }
+          // The SIM history so far stays with the old site (release review AZ-M2).
+          if (siteBefore != null && siteBefore.siteId !== updated.siteId) {
+            await handOffStationSimOnSiteMove(
+              updated.id,
+              siteBefore.siteId,
+              { actor: { audit: getAuditActor(request), userId }, log: request.log },
+              tx,
+            );
           }
 
           if (body.isSimulator !== undefined) {

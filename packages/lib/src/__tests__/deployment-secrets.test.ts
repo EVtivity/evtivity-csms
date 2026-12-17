@@ -48,4 +48,12 @@ describe('deployment secrets', () => {
     expect([settingsKey]).toEqual([...KNOWN_SETTINGS_ENCRYPTION_KEYS]);
     expect(jwtSecrets.sort()).toEqual([...KNOWN_JWT_SECRETS].sort());
   });
+
+  it('matches the published values the Compose entrypoint warns about', () => {
+    const script = readFileSync(resolve(ROOT, 'docker/compose-secrets/load.sh'), 'utf8');
+    const list = (name: string): string[] =>
+      (new RegExp(`^${name}='([^']*)'$`, 'm').exec(script)?.[1] ?? '').split(' ').filter(Boolean);
+    expect(list('KNOWN_SETTINGS_KEYS').sort()).toEqual([...KNOWN_SETTINGS_ENCRYPTION_KEYS].sort());
+    expect(list('KNOWN_JWT_SECRETS').sort()).toEqual([...KNOWN_JWT_SECRETS].sort());
+  });
 });

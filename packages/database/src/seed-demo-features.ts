@@ -40,6 +40,7 @@ import { seedDemoAcRatings } from './seed-demo-ac-ratings.js';
 import { seedDemoCssSupply } from './seed-demo-css-supply.js';
 import { seedEuropeDemo } from './seed-demo-europe.js';
 import { demoAcConnectorKw } from './seed-station-defs.js';
+import { DEMO_SESSION_HISTORY, planSiteSessions } from './seed-demo-session-plan.js';
 import { seedDemoVehicleAcPhases, seedDemoVehicleLooks } from './seed-demo-vehicles.js';
 import { seedDemoDriverAvatars } from './seed-demo-avatars.js';
 import {
@@ -67,7 +68,7 @@ export const DAY_MS = 86_400_000;
 const HOUR_MS = 3_600_000;
 const MINUTE_MS = 60_000;
 
-/** How far back the demo sessions of Plug and Charge and free vend go. */
+/** How far back the demo sessions of Plug and Charge go. */
 export const DEMO_FEATURE_DAYS = 30;
 
 /** The OCPP 2.1 SP3 demo stations (indices 976 and 977 of the demo seed) of Plug and Charge. */
@@ -91,6 +92,8 @@ export const FREE_VEND_DEMO = {
   restore21Id: 'ctm_demofreevnd3',
   restore16Id: 'ctm_demofreevnd4',
   sessionCount: 30,
+  /** How far a free vend session's duration strays from the mean, as a share of it. */
+  durationSpread: 0.3,
   stations: [
     {
       id: 'sta_demofreevnd1',
@@ -389,24 +392,32 @@ export async function seedPncDemo(
 
 // ---------- Free vend ----------
 
-/** The free vend sessions: AC sessions of 3 to 25 kWh, zero cost, no driver and no token. */
+/**
+ * The free vend sessions over the base demo history window, with the charging
+ * hours per port the base demo sites get, so the site's utilization matches
+ * theirs: short AC top-ups at the connector's power, zero cost, no driver and
+ * no token.
+ */
 export function freeVendSessionPlan(now: Date, stationCount: number): DemoSessionPlan[] {
   const rand = demoRandom(4242);
-  return Array.from({ length: FREE_VEND_DEMO.sessionCount }, (_, i) => {
-    const dayAgo = 1 + (i % DEMO_FEATURE_DAYS);
-    const day = new Date(now.getTime() - dayAgo * DAY_MS);
-    day.setUTCHours(0, 0, 0, 0);
-    const startedAt = new Date(
-      day.getTime() + demoBetween(rand, 12, 23) * HOUR_MS + demoBetween(rand, 0, 59) * MINUTE_MS,
-    );
-    const endedAt = new Date(startedAt.getTime() + demoBetween(rand, 30, 180) * MINUTE_MS);
+  const connectorW = demoAcConnectorKw(32) * 1000;
+  return planSiteSessions({
+    ports: stationCount,
+    count: FREE_VEND_DEMO.sessionCount,
+    days: DEMO_SESSION_HISTORY.days,
+    now,
+    portHoursPerDay: DEMO_SESSION_HISTORY.portHoursPerDay,
+    durationSpread: FREE_VEND_DEMO.durationSpread,
+    rand,
+  }).map((plan, i) => {
+    const hours = (plan.endedAt.getTime() - plan.startedAt.getTime()) / HOUR_MS;
     return {
       id: `ses_demofv${pad(i + 1, 6)}`,
       transactionNumber: i + 1,
-      stationIndex: i % Math.max(stationCount, 1),
-      startedAt,
-      endedAt,
-      energyWh: demoBetween(rand, 3_000, 25_000),
+      stationIndex: plan.portIndex,
+      startedAt: plan.startedAt,
+      endedAt: plan.endedAt,
+      energyWh: Math.max(1, Math.round(hours * connectorW * (0.8 + 0.2 * rand()))),
       costCents: 0,
     };
   });
@@ -472,7 +483,7 @@ export async function seedFreeVendDemo(
   vendorId: string | null,
 ): Promise<number> {
   const demo = FREE_VEND_DEMO;
-  const enabledAt = new Date(ctx.now.getTime() - (DEMO_FEATURE_DAYS + 5) * DAY_MS);
+  const enabledAt = new Date(ctx.now.getTime() - (DEMO_SESSION_HISTORY.days + 5) * DAY_MS);
   await sql`
     INSERT INTO sites (id, name, address, city, state, postal_code, country, latitude, longitude,
       timezone, hours_of_operation, free_vend_enabled, created_at, updated_at)

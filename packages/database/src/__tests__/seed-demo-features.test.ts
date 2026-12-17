@@ -26,6 +26,7 @@ import {
   simSessionPlan,
   simStatusOf,
 } from '../seed-demo-features.js';
+import { DEMO_SESSION_HISTORY } from '../seed-demo-session-plan.js';
 import { demoStationProtocol } from '../seed-station-defs.js';
 import { demoRandom } from '../lib/demo-random.js';
 
@@ -144,15 +145,16 @@ describe('Plug and Charge plan', () => {
 });
 
 describe('free vend plan', () => {
-  it('plans zero cost sessions over the last 30 days on both stations', () => {
+  it('plans zero cost sessions over the demo history window on both stations', () => {
     const sessions = freeVendSessionPlan(now, FREE_VEND_DEMO.stations.length);
     expect(sessions).toHaveLength(FREE_VEND_DEMO.sessionCount);
     for (const s of sessions) {
       expect(s.id).toMatch(ID);
       expect(s.costCents).toBe(0);
+      expect(s.energyWh).toBeGreaterThan(0);
       expect(s.endedAt.getTime()).toBeLessThan(now.getTime());
       expect(s.startedAt.getTime()).toBeGreaterThan(
-        now.getTime() - (DEMO_FEATURE_DAYS + 1) * DAY_MS,
+        now.getTime() - DEMO_SESSION_HISTORY.days * DAY_MS,
       );
     }
     expect(new Set(sessions.map((s) => s.stationIndex))).toEqual(new Set([0, 1]));

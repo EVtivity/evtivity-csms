@@ -1,8 +1,10 @@
+# Every update targets next, the prerelease branch: main holds stable releases only.
 # Base image updates. The production Dockerfiles pin their base images by
 # digest; Dependabot proposes the new digest (and patch or minor tags) weekly.
 version: 2
 updates:
   - package-ecosystem: docker
+    target-branch: next
     directories:
       - /packages/api
       - /packages/csms
@@ -26,6 +28,7 @@ updates:
   # Workflow actions are pinned by full commit SHA with the version as a
   # comment; Dependabot proposes the new SHA and comment weekly.
   - package-ecosystem: github-actions
+    target-branch: next
     directory: /
     schedule:
       interval: weekly

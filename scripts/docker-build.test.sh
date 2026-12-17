@@ -40,6 +40,15 @@ ensure_compose_secrets "$env" no > /dev/null 2>&1
 check "a second run keeps the generated JWT_SECRET" "$first" "$(env_file_value "$env" JWT_SECRET)"
 check "one JWT_SECRET line" 1 "$(grep -c '^JWT_SECRET=' "$env")"
 
+# A moved Redis host port (REDIS_PORT) goes into the new REDIS_URL, also when
+# the default example URL of .env.example is rewritten.
+env="$work/redis-port.env"
+printf '%s\n' 'REDIS_PORT=16379' 'REDIS_URL=redis://admin:admin-dev-password@localhost:6379' > "$env"
+ensure_compose_secrets "$env" no > /dev/null 2>&1
+check "REDIS_URL uses REDIS_PORT" \
+  "redis://admin:$(env_file_value "$env" REDIS_ADMIN_PASSWORD)@localhost:16379" \
+  "$(env_file_value "$env" REDIS_URL)"
+
 # The published example values of .env.example are replaced on a new stack.
 env="$work/example.env"
 printf '%s\n' 'API_PORT=7102' 'JWT_SECRET=dev-jwt-secret-change-in-production!!' \
@@ -110,6 +119,84 @@ check "example SETTINGS_ENCRYPTION_KEY filled" yes \
   "$(is_random "$(env_file_value "$env" SETTINGS_ENCRYPTION_KEY)")"
 check "the committed example holds no settings key" "" \
   "$(env_file_value "$SCRIPT_DIR/../.env.example" SETTINGS_ENCRYPTION_KEY)"
+
+# A stack started without .env (generated secrets volume): no settings key is
+# written, with or without a database volume, so the generated key stays in use.
+for db in no yes; do
+  env="$work/secrets-volume-$db.env"
+  : > "$env"
+  ensure_compose_secrets "$env" "$db" yes > /dev/null 2>&1
+  check "secrets volume, database $db: no settings key written" "" \
+    "$(env_file_value "$env" SETTINGS_ENCRYPTION_KEY)"
+  check "secrets volume, database $db: JWT_SECRET still written" yes \
+    "$(is_random "$(env_file_value "$env" JWT_SECRET)")"
+done
+# A settings key already in .env is kept beside a secrets volume.
+env="$work/secrets-volume-own.env"
+printf '%s\n' 'SETTINGS_ENCRYPTION_KEY=own-settings-key-0123456789abcdef0123' > "$env"
+ensure_compose_secrets "$env" yes yes > /dev/null 2>&1
+check "secrets volume: own settings key kept" own-settings-key-0123456789abcdef0123 \
+  "$(env_file_value "$env" SETTINGS_ENCRYPTION_KEY)"
+# The built-in key beside a secrets volume (and no database) is kept, not replaced:
+# the volume stores it and the services would refuse a new one.
+env="$work/secrets-volume-builtin.env"
+printf '%s\n' 'SETTINGS_ENCRYPTION_KEY=dev-encryption-key-32chars-long!' > "$env"
+ensure_compose_secrets "$env" no yes > /dev/null 2>&1
+check "secrets volume: built-in key kept" 'dev-encryption-key-32chars-long!' \
+  "$(env_file_value "$env" SETTINGS_ENCRYPTION_KEY)"
+
+# write_volume_secrets_to_env (scripts/compose-secrets-env.sh): the stored values reach
+# the env file, never the output.
+store="$work/store"
+mkdir -p "$store"
+printf '%s' 'stored-settings-key-0123456789abcdef0123' > "$store/settings_encryption_key"
+printf '%s' 'stored-admin-password-0123456789abcdef' > "$store/redis_admin_password"
+read_store() { [ -f "$store/$1" ] && cat "$store/$1"; }
+env="$work/host.env"
+printf '%s\n' 'REDIS_PORT=16379' > "$env"
+out="$(write_volume_secrets_to_env "$env" read_store 2>&1)"
+check "host env gets the stored settings key" stored-settings-key-0123456789abcdef0123 \
+  "$(env_file_value "$env" SETTINGS_ENCRYPTION_KEY)"
+check "host env gets the stored admin password" stored-admin-password-0123456789abcdef \
+  "$(env_file_value "$env" REDIS_ADMIN_PASSWORD)"
+check "host REDIS_URL uses the admin user and REDIS_PORT" \
+  "redis://admin:stored-admin-password-0123456789abcdef@localhost:16379" "$(env_file_value "$env" REDIS_URL)"
+check "host env output holds no value" no "$([[ "$out" == *stored-* ]] && echo yes || echo no)"
+env="$work/host-other-key.env"
+printf '%s\n' 'SETTINGS_ENCRYPTION_KEY=another-key-0123456789abcdef01234567' > "$env"
+set +e
+write_volume_secrets_to_env "$env" read_store > /dev/null 2>&1
+status=$?
+set -e
+check "host env with another settings key refused" 1 "$status"
+check "host env with another settings key unchanged" another-key-0123456789abcdef01234567 \
+  "$(env_file_value "$env" SETTINGS_ENCRYPTION_KEY)"
+check "host env with another settings key gets no admin password" "" \
+  "$(env_file_value "$env" REDIS_ADMIN_PASSWORD)"
+env="$work/host-own-admin.env"
+printf '%s\n' 'REDIS_ADMIN_PASSWORD=own-admin' > "$env"
+write_volume_secrets_to_env "$env" read_store > /dev/null 2>&1
+check "host env keeps its own admin password" own-admin "$(env_file_value "$env" REDIS_ADMIN_PASSWORD)"
+
+# The env file holds the generated secrets: owner read and write only (PL-L2),
+# also when it existed with a wider mode, and when created from the example.
+file_mode() { stat -c '%a' "$1" 2>/dev/null || stat -f '%Lp' "$1"; }
+env="$work/mode.env"
+printf '%s\n' 'API_PORT=7102' > "$env"
+chmod 644 "$env"
+ensure_compose_secrets "$env" no > /dev/null 2>&1
+check "env file is mode 600 after ensure_compose_secrets" 600 "$(file_mode "$env")"
+example="$work/mode.env.example"
+printf '%s\n' 'JWT_SECRET=' > "$example"
+chmod 644 "$example"
+env="$work/mode-new.env"
+(umask 022 && ensure_env_file "$env" "$example" > /dev/null)
+check "env file created from the example is mode 600" 600 "$(file_mode "$env")"
+env="$work/mode-host.env"
+: > "$env"
+chmod 644 "$env"
+write_volume_secrets_to_env "$env" read_store > /dev/null 2>&1
+check "env file is mode 600 after write_volume_secrets_to_env" 600 "$(file_mode "$env")"
 
 echo "docker-build secrets: $passes passed, $failures failed"
 [ "$failures" -eq 0 ]

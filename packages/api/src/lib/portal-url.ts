@@ -15,12 +15,22 @@ export function portalUrl(): Promise<string> {
 }
 
 /**
+ * The deployment portal address (PORTAL_URL, no trailing slash) for links that
+ * carry a token: one-time tokens and the guest session token of the payment
+ * terminal receipt link (owner decision 2026-12-17). Never the Company Portal
+ * URL, so a settings change cannot send a token to another host.
+ */
+export function deploymentPortalUrl(): Promise<string> {
+  return Promise.resolve(config.PORTAL_URL.trim().replace(/\/+$/, ''));
+}
+
+/**
  * The portal addresses a browser may run the portal from: the resolved one
  * first, then PORTAL_URL while the two differ.
  */
 export async function portalUrls(): Promise<string[]> {
   const resolved = await portalUrl();
-  const deployment = config.PORTAL_URL.trim().replace(/\/+$/, '');
+  const deployment = await deploymentPortalUrl();
   return resolved === deployment ? [resolved] : [resolved, deployment];
 }
 

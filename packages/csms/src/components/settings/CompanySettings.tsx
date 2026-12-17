@@ -49,6 +49,13 @@ import { ChargerPlateColorFields, chargerPlateColorErrors } from './ChargerPlate
 import { SaveError } from '@/components/ui/field-error';
 import { FormField } from '@/components/ui/form-field';
 import { useHasCompanyWidePermission } from '@/lib/auth';
+import { useMfaStatus } from '@/components/profile/mfa-status';
+import {
+  FactorProofField,
+  proofRejection,
+  type FactorProof,
+  type ProofRejection,
+} from '@/components/FactorProofField';
 
 const CURRENCY_NAMES: Record<SupportedCurrency, string> = {
   USD: 'US Dollar',
@@ -149,6 +156,13 @@ function companyValuesFrom(settings: Record<string, unknown> | undefined): Compa
   };
 }
 
+/** The origin of a portal URL, empty for an empty or unreadable one. */
+function portalUrlOrigin(value: string): string {
+  const trimmed = value.trim();
+  if (trimmed === '') return '';
+  return URL.parse(trimmed)?.origin ?? '';
+}
+
 interface CompanySettingsProps {
   settings: Record<string, unknown> | undefined;
   svgDataUri: string | null;
@@ -243,10 +257,27 @@ export function CompanySettings({
     normalizePortalUrl(companyPortalUrl) == null
       ? t('settings.companyPortalUrlInvalid')
       : undefined;
+  // The portal URL decides where driver links and station QR codes point: a
+  // move to another origin needs a fresh proof from the session (release
+  // review AZ-L1, the case 709 rule).
+  const { data: mfaStatus } = useMfaStatus();
+  const proofKinds = mfaStatus?.factorProofKinds ?? [];
+  const [portalProof, setPortalProof] = useState<FactorProof | null>(null);
+  const [portalProofFailure, setPortalProofFailure] = useState<ProofRejection | null>(null);
+  const [portalProofAsked, setPortalProofAsked] = useState(false);
+  const [portalProofRound, setPortalProofRound] = useState(0);
+  const portalNeedsProof =
+    proofKinds.length > 0 &&
+    portalUrlOrigin(companyPortalUrl) !== portalUrlOrigin(loadedCompany.portalUrl);
 
   const companyMutation = useMutation({
-    mutationFn: (vals: CompanyValues) =>
-      Promise.all([
+    mutationFn: async (vals: CompanyValues) => {
+      // The portal URL first: a refused proof saves nothing else.
+      await api.put('/v1/settings/company.portalUrl', {
+        value: vals.portalUrl,
+        ...(portalNeedsProof && portalProof != null ? { proof: portalProof } : {}),
+      });
+      return Promise.all([
         api.put('/v1/settings/company.name', { value: vals.name }),
         api.put('/v1/settings/company.currency', { value: vals.currency }),
         api.put('/v1/settings/company.priceDisplay', { value: vals.priceDisplay }),
@@ -263,13 +294,13 @@ export function CompanySettings({
         api.put('/v1/settings/company.state', { value: vals.state }),
         api.put('/v1/settings/company.zip', { value: vals.zip }),
         api.put('/v1/settings/company.country', { value: vals.country }),
-        api.put('/v1/settings/company.portalUrl', { value: vals.portalUrl }),
         api.put('/v1/settings/company.themeColor', { value: vals.themeColor }),
         api.put('/v1/settings/company.chargerColorAc', { value: vals.chargerColorAc.trim() }),
         api.put('/v1/settings/company.chargerColorDc', { value: vals.chargerColorDc.trim() }),
         api.put('/v1/settings/company.metaDescription', { value: vals.metaDescription }),
         api.put('/v1/settings/company.metaKeywords', { value: vals.metaKeywords }),
-      ]),
+      ]);
+    },
     onSuccess: () => {
       void invalidateSettings();
     },
@@ -278,8 +309,15 @@ export function CompanySettings({
   const saveCompany = (): void => {
     const sent = companyValues;
     companyMutation.mutate(sent, {
+      onError: (err: unknown) => {
+        setPortalProofFailure(proofRejection(err));
+      },
       onSuccess: () => {
         takeNextCompanyLoad(sent);
+        setPortalProof(null);
+        setPortalProofAsked(false);
+        setPortalProofFailure(null);
+        setPortalProofRound((n) => n + 1);
       },
     });
   };
@@ -651,6 +689,10 @@ export function CompanySettings({
             setPlateColorsSubmitted(true);
             if (Object.keys(chargerPlateColorErrors(companyValues)).length > 0) return;
             if (portalUrlError != null) return;
+            if (portalNeedsProof && portalProof == null) {
+              setPortalProofAsked(true);
+              return;
+            }
             // A different tax basis reinterprets every stored tariff price:
             // confirm before saving it.
             if (companyTaxBasis !== savedTaxBasis) {
@@ -887,6 +929,18 @@ export function CompanySettings({
               }}
             />
           </FormField>
+          {canWriteSystem && portalNeedsProof && (
+            <FactorProofField
+              key={`company-portal-url-${String(portalProofRound)}`}
+              idPrefix="company-portal-url-proof"
+              kinds={proofKinds}
+              codeMethod={mfaStatus?.mfaMethod ?? null}
+              description={t('settings.companyPortalUrlProofHint')}
+              onChange={setPortalProof}
+              rejection={portalProofFailure}
+              showMissing={portalProofAsked}
+            />
+          )}
 
           <SaveButton access={canWriteSystem} isPending={companyMutation.isPending} />
           {companyMutation.isSuccess && <SavedMessage>{t('settings.companySaved')}</SavedMessage>}

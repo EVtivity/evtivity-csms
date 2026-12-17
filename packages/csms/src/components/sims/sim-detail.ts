@@ -107,6 +107,7 @@ const REASON_KEYS: Record<string, ParseKeys> = {
   replaced: 'sims.detail.attachments.reason.replaced',
   displaced: 'sims.detail.attachments.reason.displaced',
   deactivated: 'sims.detail.attachments.reason.deactivated',
+  site_moved: 'sims.detail.attachments.reason.siteMoved',
 };
 
 /** Why an attachment was closed, in plain words; an unknown reason shows as it came. */

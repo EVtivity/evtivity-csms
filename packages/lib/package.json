@@ -347,6 +347,9 @@
     "./dashboard-layout": {
       "import": "./src/dashboard-layout.ts"
     },
+    "./worker-metrics": {
+      "import": "./src/worker-metrics.ts"
+    },
     "./signal-grade": {
       "import": "./src/signal-grade.ts"
     },

@@ -261,7 +261,17 @@ The Helm chart and the AWS CDK app track stable releases only. See [Helm chart a
 
 ### Run locally with Docker
 
-Docker is the only requirement. `./scripts/docker-build.sh` creates `.env` with random secrets, builds the images and starts the stack. With the default answers the CSMS answers on http://localhost:7100 and on your LAN IP. To load the demo data, set `SEED_DEMO=true` in `.env` and run `./scripts/docker-seed.sh`. To run a second stack on the same machine, set `COMPOSE_PROJECT_NAME` and free host ports in `.env` (see `.env.example`). Full steps: [Quick Start](https://www.evtivity.com/docs/getting-started/quick-start/).
+Docker is the only requirement:
+
+```bash
+git clone https://github.com/evtivity/evtivity-csms.git && cd evtivity-csms && docker compose up
+```
+
+Requires Docker Engine 26 or later (Docker Desktop 4.29 or later). No `.env` is needed. On the first start the `secrets-setup` service stores the JWT secret, settings encryption key and Redis passwords in the stack's `secrets` volume: the values set in `.env`, else random ones. Every later start reuses them, so deleting `.env` changes nothing. While a value is set in `.env`, it wins over the stored one; the settings key in `.env` must equal the stored key, since it encrypts the stored credentials. `docker compose down -v` removes the secrets together with the database. Sign in at http://localhost:7100 as `admin@evtivity.local` with `admin123`. Without `BIND_IP` the CSMS, portal, API, OCPP and OCPI ports listen on 127.0.0.1 only. To let stations, phones or other computers on your network connect, set `BIND_IP=0.0.0.0` in `.env` and run `docker compose up -d` again.
+
+To run services on the host (`npm run dev:*`) next to a stack started without `.env`, run `./scripts/compose-secrets-env.sh`: it writes the stored settings key and Redis admin password into `.env` without printing them.
+
+`./scripts/docker-build.sh` is the guided alternative: it creates `.env` with random secrets, asks for the profiles and bind address, builds the images and starts the stack. With the default answers the CSMS answers on http://localhost:7100 and on your LAN IP. To load the demo data, set `SEED_DEMO=true` in `.env` and run `./scripts/docker-seed.sh`. To run a second stack on the same machine, set `COMPOSE_PROJECT_NAME` and free host ports in `.env` (see `.env.example`). Full steps: [Quick Start](https://www.evtivity.com/docs/getting-started/quick-start/).
 
 ### Database storage
 

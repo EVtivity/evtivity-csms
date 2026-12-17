@@ -8,3 +8,10 @@ scrape_configs:
       - targets: ['api:9091']
     metrics_path: /metrics
     scrape_interval: 60s
+
+  # The worker's queue depth (BullMQ), on a port Compose does not publish.
+  - job_name: evtivity-worker
+    static_configs:
+      - targets: ['worker:9092']
+    metrics_path: /metrics
+    scrape_interval: 60s

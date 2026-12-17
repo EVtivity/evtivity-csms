@@ -257,10 +257,17 @@ const simStatusResponse = z
             attachedAt: z.string(),
             detachedAt: z.string().nullable().describe('Null while the SIM is attached'),
             detachReason: z
-              .enum(['detached', 'iccid_changed', 'replaced', 'displaced', 'deactivated'])
+              .enum([
+                'detached',
+                'iccid_changed',
+                'replaced',
+                'displaced',
+                'deactivated',
+                'site_moved',
+              ])
               .nullable()
               .describe(
-                'Why it closed: detached by a person, the station reported another SIM, another SIM entered, taken by another station, or the SIM deactivated',
+                'Why it closed: detached by a person, the station reported another SIM, another SIM entered, taken by another station, the SIM deactivated, or the station moved to another site (the attachment opens again there)',
               ),
             confirmed: z.boolean().describe('A person with access to every site confirmed it'),
           })

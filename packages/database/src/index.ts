@@ -900,6 +900,7 @@ export {
   openSimAttachment,
   attachSimToStation,
   closeAttachment,
+  handOffStationSimAttachments,
   raiseStationSimHistoryFloor,
   raiseTerminalSimHistoryFloor,
   openTerminalAttachment,

@@ -132,6 +132,7 @@ function makeChain() {
 
 const mockPlaceStationOnLayout = vi.hoisted(() => vi.fn(() => Promise.resolve({ x: 20, y: 20 })));
 const mockMoveStationLayout = vi.hoisted(() => vi.fn(() => Promise.resolve()));
+const mockHandOffSim = vi.hoisted(() => vi.fn(() => Promise.resolve(null)));
 const mockMarkSitePlanStale = vi.hoisted(() => vi.fn(() => Promise.resolve(true)));
 
 const mockStationUnitsFeatureOn = vi.hoisted(() => vi.fn(() => Promise.resolve(true)));
@@ -173,6 +174,7 @@ vi.mock('@evtivity/database', async () => {
     readStationDataPlans: vi.fn(() => Promise.resolve(new Map())),
     placeStationOnLayout: mockPlaceStationOnLayout,
     moveStationLayout: mockMoveStationLayout,
+    handOffStationSimAttachments: mockHandOffSim,
     stationUnitsFeatureOnInTx: mockStationUnitsFeatureOn,
     markSitePlanStale: mockMarkSitePlanStale,
     client: {},
@@ -902,8 +904,15 @@ describe('Station routes - handler logic', () => {
       const moved = { ...station, siteId: 'sit_000000000002' };
 
       mockAddJob.mockClear();
-      // 1: the target site exists, 2: before SELECT, 3: UPDATE returning
-      setupDbResults([{ id: 'sit_000000000002' }], [station], [moved]);
+      // 1: the target site exists, 2: before SELECT, 3: the site under the
+      // row lock, 4: UPDATE returning
+      mockHandOffSim.mockClear();
+      setupDbResults(
+        [{ id: 'sit_000000000002' }],
+        [station],
+        [{ siteId: station.siteId }],
+        [moved],
+      );
       const response = await app.inject({
         method: 'PATCH',
         url: `/stations/${VALID_STATION_ID}`,
@@ -911,6 +920,13 @@ describe('Station routes - handler logic', () => {
         payload: { siteId: 'sit_000000000002' },
       });
       expect(response.statusCode).toBe(200);
+      // The SIM history so far stays with the old site (release review AZ-M2).
+      expect(mockHandOffSim).toHaveBeenCalledWith(
+        VALID_STATION_ID,
+        station.siteId,
+        expect.anything(),
+        expect.anything(),
+      );
       // The new site's depot plan replans with the station (the old site was none).
       expect(mockMarkSitePlanStale).toHaveBeenCalledWith(
         'sit_000000000002',
@@ -1129,11 +1145,12 @@ describe('Station routes - handler logic', () => {
         createdAt: '2024-01-01T00:00:00.000Z',
         updatedAt: '2024-01-01T00:00:00.000Z',
       };
-      // 1: the target site exists, 2: before SELECT, 3: UPDATE returning,
-      // 4: the station's EVSEs
+      // 1: the target site exists, 2: before SELECT, 3: the site under the
+      // row lock, 4: UPDATE returning, 5: the station's EVSEs
       setupDbResults(
         [{ id: 'sit_000000000002' }],
         [{ ...base, siteId: 'sit_000000000001' }],
+        [{ siteId: 'sit_000000000001' }],
         [{ ...base, siteId: 'sit_000000000002' }],
         [{ id: 'evs_000000000001' }],
       );

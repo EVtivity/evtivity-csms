@@ -385,7 +385,7 @@ const updateSettingBody = z.object({
   proof: factorProof
     .optional()
     .describe(
-      'Fresh proof of the account, required from a signed-in session (not from an API key) when the value changes an AI provider base URL (ai.<provider>.baseUrl): a factor it holds, else its password',
+      'Fresh proof of the account, required from a signed-in session (not from an API key) when the value changes an AI provider base URL (ai.<provider>.baseUrl) or the origin of the Company Portal URL (company.portalUrl): a factor it holds, else its password',
     ),
 });
 
@@ -1125,6 +1125,42 @@ async function isFileStorageConfigured(log: FastifyBaseLogger): Promise<boolean>
   }
 }
 
+/** The origin of a Company Portal URL value; empty for an empty or unreadable one. */
+function portalUrlOrigin(value: unknown): string {
+  if (typeof value !== 'string' || value.trim() === '') return '';
+  return URL.parse(value.trim())?.origin ?? '';
+}
+
+/**
+ * The Company Portal URL decides where driver links, station QR codes after
+ * their next Enable or rotate, and the security template, reCAPTCHA and 3D
+ * Secure allowlists point (release review AZ-L1, the case 709 rule). A change
+ * of its origin through the generic PUT, PATCH or DELETE (a new host, or a
+ * delete back to PORTAL_URL) answers 403 SESSION_REQUIRED to an API key and
+ * takes a fresh proof from a session. A path change on the same origin and an
+ * unchanged value write as before. False when a refusal was sent.
+ */
+async function requirePortalUrlOriginProof(
+  request: FastifyRequest,
+  reply: FastifyReply,
+  next: string | null,
+): Promise<boolean> {
+  const [before] = await db
+    .select({ value: settings.value })
+    .from(settings)
+    .where(eq(settings.key, COMPANY_PORTAL_URL_KEY));
+  if (portalUrlOrigin(before?.value) === portalUrlOrigin(next ?? '')) return true;
+  if (isApiKeyRequest(request)) {
+    await reply.status(403).send({
+      error: 'The Company Portal URL moves to another address only from a signed-in session',
+      code: 'SESSION_REQUIRED',
+    });
+    return false;
+  }
+  const { proof } = (request.body ?? {}) as { proof?: z.infer<typeof factorProof> };
+  return requireSessionProof(request, reply, proof);
+}
+
 /**
  * Writes an AI provider base URL (`ai.<provider>.baseUrl`) for the generic
  * PUT, PATCH and DELETE (security case 760, the case 709 rule). The base URL
@@ -1783,7 +1819,7 @@ export function settingsRoutes(app: FastifyInstance): void {
         response: {
           200: itemResponse(settingItem),
           400: errorWith(
-            'Invalid setting value, or a missing or wrong proof for an AI base URL change',
+            'Invalid setting value, or a missing or wrong proof for an AI base URL or Company Portal URL origin change',
             [
               ERROR_CODES.VALIDATION_ERROR,
               ERROR_CODES.AI_BASE_URL_INVALID,
@@ -1792,7 +1828,7 @@ export function settingsRoutes(app: FastifyInstance): void {
             sessionProofErrorFields,
           ),
           403: errorWith(
-            'Writing this key needs a further settings permission, or an API key changes an AI base URL',
+            'Writing this key needs a further settings permission, or an API key changes an AI base URL or the Company Portal URL origin',
             [ERROR_CODES.INSUFFICIENT_PERMISSIONS, ERROR_CODES.SESSION_REQUIRED],
           ),
           404: errorWith('Setting not found', [ERROR_CODES.SETTING_NOT_FOUND]),
@@ -1824,6 +1860,12 @@ export function settingsRoutes(app: FastifyInstance): void {
       }
       if (isAiBaseUrlSettingKey(key)) {
         return writeAiBaseUrlSetting(request, reply, key, String(normalized.value), 'update');
+      }
+      if (
+        key === COMPANY_PORTAL_URL_KEY &&
+        !(await requirePortalUrlOriginProof(request, reply, String(normalized.value)))
+      ) {
+        return;
       }
       try {
         await assertPaymentProviderWritable(key, normalized.value);
@@ -1898,7 +1940,7 @@ export function settingsRoutes(app: FastifyInstance): void {
         response: {
           200: itemResponse(settingItem),
           400: errorWith(
-            'Invalid setting value, or a missing or wrong proof for an AI base URL change',
+            'Invalid setting value, or a missing or wrong proof for an AI base URL or Company Portal URL origin change',
             [
               ERROR_CODES.VALIDATION_ERROR,
               ERROR_CODES.AI_BASE_URL_INVALID,
@@ -1907,7 +1949,7 @@ export function settingsRoutes(app: FastifyInstance): void {
             sessionProofErrorFields,
           ),
           403: errorWith(
-            'Writing this key needs a further settings permission, or an API key changes an AI base URL',
+            'Writing this key needs a further settings permission, or an API key changes an AI base URL or the Company Portal URL origin',
             [ERROR_CODES.INSUFFICIENT_PERMISSIONS, ERROR_CODES.SESSION_REQUIRED],
           ),
           404: errorWith('Setting not found', [ERROR_CODES.SETTING_NOT_FOUND]),
@@ -1939,6 +1981,12 @@ export function settingsRoutes(app: FastifyInstance): void {
       }
       if (isAiBaseUrlSettingKey(key)) {
         return writeAiBaseUrlSetting(request, reply, key, String(normalized.value), 'upsert');
+      }
+      if (
+        key === COMPANY_PORTAL_URL_KEY &&
+        !(await requirePortalUrlOriginProof(request, reply, String(normalized.value)))
+      ) {
+        return;
       }
       try {
         await assertPaymentProviderWritable(key, normalized.value);
@@ -2017,12 +2065,12 @@ export function settingsRoutes(app: FastifyInstance): void {
         response: {
           200: itemResponse(settingItem),
           400: errorWith(
-            'Setting managed by the CSMS, or a missing or wrong proof for an AI base URL change',
+            'Setting managed by the CSMS, or a missing or wrong proof for an AI base URL or Company Portal URL origin change',
             [ERROR_CODES.VALIDATION_ERROR, ...SESSION_PROOF_ERROR_CODES],
             sessionProofErrorFields,
           ),
           403: errorWith(
-            'Writing this key needs a further settings permission, or an API key changes an AI base URL',
+            'Writing this key needs a further settings permission, or an API key changes an AI base URL or the Company Portal URL origin',
             [ERROR_CODES.INSUFFICIENT_PERMISSIONS, ERROR_CODES.SESSION_REQUIRED],
           ),
           404: errorWith('Setting not found', [ERROR_CODES.SETTING_NOT_FOUND]),
@@ -2055,6 +2103,12 @@ export function settingsRoutes(app: FastifyInstance): void {
       }
       if (isAiBaseUrlSettingKey(key)) {
         return writeAiBaseUrlSetting(request, reply, key, null, 'delete');
+      }
+      if (
+        key === COMPANY_PORTAL_URL_KEY &&
+        !(await requirePortalUrlOriginProof(request, reply, null))
+      ) {
+        return;
       }
       const [row] = await db.delete(settings).where(eq(settings.key, key)).returning();
       if (row == null) {

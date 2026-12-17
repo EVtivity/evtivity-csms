@@ -850,6 +850,44 @@
       "noSessions": "No data sessions stored for this period",
       "alerts": "Alerts",
       "noAlerts": "No SIM alerts stored for this period"
+    },
+    "worker": {
+      "jobsByQueueTitle": "Worker Jobs by Queue",
+      "jobsByQueueInfo": "Background jobs the worker started in the last 24 hours, per queue, by outcome. Unfinished jobs started 30 minutes ago or more and never finished: the worker stopped in the middle of them, or they still run.",
+      "throughputTitle": "Worker Job Throughput",
+      "throughputInfo": "Background jobs started in each hour of the last 24 hours, completed and failed.",
+      "durationTitle": "Worker Job Duration",
+      "durationInfo": "Average and longest duration of the jobs that finished in the last 24 hours, per queue.",
+      "cronJobsTitle": "Cron Jobs",
+      "cronJobsInfo": "Every scheduled job with its last run. A cron job is overdue when no run started within 10 minutes of its due time.",
+      "completed": "Completed",
+      "failed": "Failed",
+      "running": "Running",
+      "unfinished": "Unfinished",
+      "average": "Average",
+      "longest": "Longest",
+      "seconds": "{{value}} s",
+      "jobsSummary_one": "{{formatted}} job in the last 24 hours, {{failed}} failed, {{unfinished}} unfinished",
+      "jobsSummary_other": "{{formatted}} jobs in the last 24 hours, {{failed}} failed, {{unfinished}} unfinished",
+      "cronSummary_one": "{{formatted}} cron job, {{failed}} failed, {{overdue}} overdue",
+      "cronSummary_other": "{{formatted}} cron jobs, {{failed}} failed, {{overdue}} overdue",
+      "noJobs": "No worker jobs in the last 24 hours.",
+      "noCronJobs": "No cron jobs.",
+      "overdue": "Overdue",
+      "viewWorkerLogs": "View Worker Logs",
+      "cronStatus": {
+        "completed": "Completed",
+        "failed": "Failed",
+        "running": "Running",
+        "pending": "Not Run Yet"
+      },
+      "columns": {
+        "name": "Cron Job",
+        "status": "Status",
+        "lastRun": "Last Run",
+        "duration": "Duration",
+        "schedule": "Schedule"
+      }
     }
   },
   "sites": {
@@ -2097,7 +2135,8 @@
           "iccidChanged": "The station reported another ICCID",
           "replaced": "Another SIM was entered on the station",
           "displaced": "Moved to another station",
-          "deactivated": "The SIM was deactivated"
+          "deactivated": "The SIM was deactivated",
+          "siteMoved": "The station moved to another site"
         },
         "columns": {
           "station": "Station",
@@ -3914,8 +3953,9 @@
     "companyCountryNone": "Not set",
     "companyCountryUnknown": "The stored country \"{{value}}\" is not a known country. Pick the country from the list.",
     "companyPortalUrl": "Driver Portal URL",
-    "companyPortalUrlHint": "The driver portal address for QR codes, payment receipts, payment return pages and the sign-in page link. Enter an https address without a query or fragment, such as https://portal.example.com (http only for localhost in production). If the portal runs only at this address, also add its origin to CORS_ORIGIN. Passkeys and emailed links that carry a one-time code (password reset, account activation, email verification, invitations, payout onboarding) keep using the PORTAL_URL of the deployment. While this field is empty, every link uses PORTAL_URL.",
+    "companyPortalUrlHint": "The driver portal address for QR codes, payment return pages and the sign-in page link. Enter an https address without a query or fragment, such as https://portal.example.com (http only for localhost in production). If the portal runs only at this address, also add its origin to CORS_ORIGIN. Passkeys, emailed links that carry a one-time code (password reset, account activation, email verification, invitations, payout onboarding) and payment terminal receipt links keep using the PORTAL_URL of the deployment. While this field is empty, every link uses PORTAL_URL.",
     "companyPortalUrlInvalid": "Enter an http or https address such as https://portal.example.com, without a query or fragment, or leave the field empty.",
+    "companyPortalUrlProofHint": "Changing the address to another host needs a fresh confirmation, because driver links and station QR codes then point there.",
     "companyLogo": "Logo",
     "pdfBranding": "PDF Branding",
     "pdfBrandingDescription": "The logo and footer printed on every PDF the platform creates: invoices, credit notes, fleet invoices and reports.",

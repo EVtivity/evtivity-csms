@@ -29,7 +29,11 @@ export function simVisibleWhere(siteIds: readonly string[]): SQL {
  * `sims.sessions_synced_at`) falls inside a period the SIM was
  * confirmed-attached to a station of one of the sites (attached to closed,
  * open without an end): what a site-restricted reader may see of its fetch
- * state. False for a null time. A correlated condition on `sims`.
+ * state. False for a null time. A correlated condition on `sims`. An
+ * attachment counts by the site stored on it, else its station's current
+ * site: a station site change stamps the old site on the station's rows and
+ * opens the attachment again (release review AZ-M2), and a payment terminal
+ * attachment stores its site at attach time (security case 276).
  */
 export function fetchedInSiteWindowsSql(at: SQL, siteIds: readonly string[]): SQL {
   return inSimSiteWindowsSql(sql`${sims.id}`, at, siteIds);
@@ -47,7 +51,7 @@ export function inSimSiteWindowsSql(simIdExpr: SQL, at: SQL, siteIds: readonly s
     WHERE win_a.sim_id = ${simIdExpr} AND win_a.confirmed_at IS NOT NULL
       AND win_a.attached_at <= ${at}
       AND (win_a.detached_at IS NULL OR win_a.detached_at >= ${at})
-      AND COALESCE(win_cs.site_id, win_a.site_id) IN (${sql.join(
+      AND COALESCE(win_a.site_id, win_cs.site_id) IN (${sql.join(
         siteIds.map((siteId) => sql`${siteId}`),
         sql`, `,
       )})))`;
@@ -64,7 +68,7 @@ export function simVisibleSql(simIdExpr: SQL, siteIds: readonly string[]): SQL {
     LEFT JOIN charging_stations vis_cs ON vis_cs.id = vis_a.station_id
     WHERE vis_a.sim_id = ${simIdExpr} AND vis_a.detached_at IS NULL
       AND vis_a.confirmed_at IS NOT NULL
-      AND COALESCE(vis_cs.site_id, vis_a.site_id) IN (${sql.join(
+      AND COALESCE(vis_a.site_id, vis_cs.site_id) IN (${sql.join(
         siteIds.map((siteId) => sql`${siteId}`),
         sql`, `,
       )}))`;

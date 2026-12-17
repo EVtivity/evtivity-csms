@@ -42,6 +42,7 @@ import { bayToPosition, sameLayoutSettings } from '@evtivity/lib/site-layout';
 import { ENERGY_ASSET_READING_TTL_RANGE } from '@evtivity/load-rules/energy-supply';
 import { db } from './config.js';
 import { writeAudit } from './lib/audit.js';
+import { handOffStationSimAttachments } from './lib/sim-inventory.js';
 import {
   paymentTerminalAuditLog,
   siteAuditLog,
@@ -403,6 +404,8 @@ async function seedSite(
             notes: 'Site layout demo: moved to the site of its charger type',
           },
         );
+        // A demo SIM's history stays with the old site (release review AZ-M2).
+        await handOffStationSimAttachments(station.id, from.siteId, null);
       }
     }
     // Another station holding the station id (an operator's own CS-3001), or a

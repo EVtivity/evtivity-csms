@@ -1358,6 +1358,144 @@ groups:
         noDataState: OK
         execErrState: Error
 
+      - uid: feat-worker-jobs-unfinished
+        title: Worker Jobs Unfinished
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: prometheus
+            model:
+              expr: 'sum(max by (queue) (worker_jobs_unfinished))'
+              refId: A
+          - refId: B
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params:
+                      - 0
+                  operator:
+                    type: and
+              refId: C
+        for: 15m
+        annotations:
+          summary: 'A worker job started 30 to 90 minutes ago never finished: the worker stopped mid-job or the job hangs'
+        labels:
+          severity: warning
+        noDataState: OK
+        execErrState: Error
+
+      - uid: feat-cron-job-overdue
+        title: Cron Job Overdue
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: prometheus
+            model:
+              expr: 'sum(max by (name) (cron_job_overdue))'
+              refId: A
+          - refId: B
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params:
+                      - 0
+                  operator:
+                    type: and
+              refId: C
+        for: 10m
+        annotations:
+          summary: 'A cron job missed a due time in the last 70 minutes: the worker or its scheduler may be down'
+        labels:
+          severity: warning
+        noDataState: OK
+        execErrState: Error
+
+      - uid: feat-worker-queue-backlog
+        title: Worker Queue Backlog
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: prometheus
+            model:
+              expr: 'max(max by (queue) (worker_queue_jobs{state="waiting"}))'
+              refId: A
+          - refId: B
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params:
+                      - 200
+                  operator:
+                    type: and
+              refId: C
+        for: 15m
+        annotations:
+          summary: 'A worker queue has held more than 200 jobs ready to run for 15 minutes: the workers do not keep up or have stopped'
+        labels:
+          severity: warning
+        noDataState: OK
+        execErrState: Error
+
       - uid: feat-critical-security-event
         title: Critical Station Security Event
         condition: C

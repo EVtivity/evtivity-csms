@@ -19,7 +19,7 @@ const DEFAULT_AUDIENCE_WIDGETS = DASHBOARD_WIDGETS.filter(
 ).length;
 
 describe('dashboard layout', () => {
-  it('has unique ids and hides only the four new charts and the security events card by default', () => {
+  it('has unique ids and hides only the four new charts, the security events card and the worker charts by default', () => {
     const ids = DASHBOARD_WIDGETS.map((w) => w.id);
     expect(new Set(ids).size).toBe(ids.length);
     expect(
@@ -35,11 +35,15 @@ describe('dashboard layout', () => {
         .map((w) => w.id)
         .sort(),
     ).toEqual([
+      'chart.cronJobs',
       'chart.evsesByConnectorType',
       'chart.freeVend',
       'chart.locationsByCity',
       'chart.plugAndCharge',
       'chart.securityEvents',
+      'chart.workerJobDuration',
+      'chart.workerJobThroughput',
+      'chart.workerJobsByQueue',
     ]);
     for (const w of DASHBOARD_WIDGETS) {
       expect(w.id.startsWith('chart.')).toBe(true);
@@ -320,9 +324,10 @@ describe('dashboard finance panels', () => {
     'chart.financePaymentsToAssign',
   ];
 
-  it('closes the default layout with the four finance panels, half width and shown', () => {
+  it('ends the default layout with the four finance panels, half width and shown, before the worker charts', () => {
     const def = defaultDashboardLayout();
-    expect(def.charts.slice(-4)).toEqual(FINANCE.map((id) => ({ id, hidden: false })));
+    // The four worker charts, hidden, follow them (their own describe).
+    expect(def.charts.slice(-8, -4)).toEqual(FINANCE.map((id) => ({ id, hidden: false })));
     for (const id of FINANCE) {
       expect(DASHBOARD_WIDGETS.find((w) => w.id === id)?.span).toBe('half');
     }
@@ -338,7 +343,7 @@ describe('dashboard finance panels', () => {
     };
     const resolved = resolveDashboardLayout(saved);
     expect(resolved.charts.slice(0, 2)).toEqual(saved.charts);
-    expect(resolved.charts.slice(-4)).toEqual(FINANCE.map((id) => ({ id, hidden: false })));
+    expect(resolved.charts.slice(-8, -4)).toEqual(FINANCE.map((id) => ({ id, hidden: false })));
   });
 });
 
@@ -363,9 +368,9 @@ describe('dashboard Local Controller charts', () => {
     }
   });
 
-  it('closes the layout with the Local Controller charts, hidden, while the switch is on', () => {
+  it('puts the Local Controller charts, hidden, before the worker charts while the switch is on', () => {
     const on = defaultDashboardLayout({ localControllersEnabled: true });
-    expect(on.charts.slice(-3)).toEqual(LC.map((id) => ({ id, hidden: true })));
+    expect(on.charts.slice(-7, -4)).toEqual(LC.map((id) => ({ id, hidden: true })));
     expect(DASHBOARD_WIDGETS.find((w) => w.id === 'chart.localControllerBudget')?.span).toBe(
       'full',
     );
@@ -383,7 +388,7 @@ describe('dashboard Local Controller charts', () => {
     };
     const resolved = resolveDashboardLayout(saved, { localControllersEnabled: true });
     expect(resolved.charts.slice(0, 2)).toEqual(saved.charts);
-    expect(resolved.charts.slice(-3)).toEqual(LC.map((id) => ({ id, hidden: true })));
+    expect(resolved.charts.slice(-7, -4)).toEqual(LC.map((id) => ({ id, hidden: true })));
   });
 
   it('skips the saved Local Controller items while the switch is off, without refusing them', () => {
@@ -422,9 +427,10 @@ describe('dashboard SIM charts', () => {
     }
   });
 
-  it('closes the layout with the SIM charts, hidden, while a SIM provider is on', () => {
+  it('puts the SIM charts, hidden, before the worker charts while a SIM provider is on', () => {
     const on = defaultDashboardLayout({ simProvidersEnabled: true });
-    expect(on.charts.slice(-4)).toEqual(SIM.map((id) => ({ id, hidden: true })));
+    // The four worker charts close the registry, right after the SIM charts.
+    expect(on.charts.slice(-8, -4)).toEqual(SIM.map((id) => ({ id, hidden: true })));
     for (const id of SIM) {
       expect(DASHBOARD_WIDGETS.find((w) => w.id === id)?.defaultHidden).toBe(true);
     }
@@ -442,7 +448,7 @@ describe('dashboard SIM charts', () => {
     };
     const resolved = resolveDashboardLayout(saved, { simProvidersEnabled: true });
     expect(resolved.charts.slice(0, 2)).toEqual(saved.charts);
-    expect(resolved.charts.slice(-4)).toEqual(SIM.map((id) => ({ id, hidden: true })));
+    expect(resolved.charts.slice(-8, -4)).toEqual(SIM.map((id) => ({ id, hidden: true })));
   });
 
   it('skips the saved SIM items while no SIM provider is on, without refusing them', () => {
@@ -461,6 +467,51 @@ describe('dashboard SIM charts', () => {
       id: 'chart.simDataLimit',
       hidden: false,
     });
+  });
+});
+
+describe('dashboard worker charts', () => {
+  const WORKER = [
+    'chart.workerJobsByQueue',
+    'chart.workerJobThroughput',
+    'chart.workerJobDuration',
+    'chart.cronJobs',
+  ];
+
+  it('closes every default layout with the worker charts, hidden, whatever the audience', () => {
+    expect(DASHBOARD_WIDGETS.slice(-4).map((w) => w.id)).toEqual(WORKER);
+    for (const audience of [
+      {},
+      { fleetUser: true },
+      { simProvidersEnabled: true, localControllersEnabled: true },
+      { fleetsEnabled: false },
+    ]) {
+      expect(defaultDashboardLayout(audience).charts.slice(-4)).toEqual(
+        WORKER.map((id) => ({ id, hidden: true })),
+      );
+    }
+    expect(DASHBOARD_WIDGETS.find((w) => w.id === 'chart.cronJobs')?.span).toBe('full');
+  });
+
+  it('adds them hidden at the end of a layout saved before them and keeps a shown one', () => {
+    const saved = {
+      version: 1,
+      charts: [
+        { id: 'chart.cronJobs', hidden: false },
+        { id: 'chart.energy', hidden: true },
+      ],
+    };
+    expect(dashboardLayoutProblem(saved)).toBeNull();
+    const resolved = resolveDashboardLayout(saved);
+    expect(resolved.charts[0]).toEqual({ id: 'chart.cronJobs', hidden: false });
+    expect(resolved.charts.slice(-3)).toEqual(
+      WORKER.slice(0, 3).map((id) => ({ id, hidden: true })),
+    );
+    const before = resolveDashboardLayout({
+      version: 1,
+      charts: [{ id: 'chart.energy', hidden: false }],
+    });
+    expect(before.charts.slice(-4)).toEqual(WORKER.map((id) => ({ id, hidden: true })));
   });
 });
 

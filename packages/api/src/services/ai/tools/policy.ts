@@ -158,6 +158,7 @@ export const AI_TOOL_POLICY: Readonly<Record<string, ToolPolicy>> = {
   createOwnAccessLog: N,
   listAccessLogs: R,
   listWorkerLogs: R,
+  getWorkerDashboard: N,
   // Audit
   listAudit: R,
   listEntityAudit: R,

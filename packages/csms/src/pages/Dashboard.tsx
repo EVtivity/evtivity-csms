@@ -80,6 +80,16 @@ import { SimDataLimitChart } from '@/components/charts/SimDataLimitChart';
 import { SimDataUsageChart } from '@/components/charts/SimDataUsageChart';
 import { SimAlertsChart } from '@/components/charts/SimAlertsChart';
 import { SIM_DASHBOARD_KEY, type SimDashboardData } from '@/components/charts/sim-dashboard-data';
+import { WorkerJobsByQueueChart } from '@/components/charts/WorkerJobsByQueueChart';
+import { WorkerJobThroughputChart } from '@/components/charts/WorkerJobThroughputChart';
+import { WorkerJobDurationChart } from '@/components/charts/WorkerJobDurationChart';
+import { CronJobsCard } from '@/components/dashboard/CronJobsCard';
+import { WorkerLogsFooter } from '@/components/dashboard/WorkerLogsFooter';
+import {
+  WORKER_DASHBOARD_KEY,
+  WORKER_LOGS_PATH,
+  type WorkerDashboardData,
+} from '@/components/charts/worker-dashboard-data';
 import { arrayMove } from '@dnd-kit/sortable';
 import {
   dashboardWidget,
@@ -479,6 +489,9 @@ function DashboardBody({
   // The SIM charts: the SIM routes' permission, while a SIM provider is on.
   const canReadSims = useHasPermission('sims:read');
   const simView = operatorView && canReadSims && featureFlags.flags.simProviderEnabled;
+  // The worker charts: the Worker Logs permission and access to every site, as that tab.
+  const canReadLogs = useHasPermission('logs:read');
+  const workerView = operatorView && canReadLogs && hasAllSiteAccess;
 
   const statsQuery = useQuery({
     queryKey: ['dashboard', 'stats'],
@@ -633,6 +646,30 @@ function DashboardBody({
       api.get<SimDashboardData>(`/v1/sims/dashboard?parts=alerts&${simAlertsRange.dateQuery}`),
     refetchInterval: REFETCH_INTERVAL,
     enabled: simView && isChartShown('chart.simAlerts'),
+  });
+
+  // The queue and duration charts share one read; the throughput chart and the cron table their own.
+  const workerQueues = useQuery({
+    queryKey: [...WORKER_DASHBOARD_KEY, 'queues'],
+    queryFn: () => api.get<WorkerDashboardData>('/v1/worker-logs/dashboard?parts=queues'),
+    refetchInterval: REFETCH_INTERVAL,
+    enabled:
+      workerView &&
+      (isChartShown('chart.workerJobsByQueue') || isChartShown('chart.workerJobDuration')),
+  });
+
+  const workerHours = useQuery({
+    queryKey: [...WORKER_DASHBOARD_KEY, 'hours'],
+    queryFn: () => api.get<WorkerDashboardData>('/v1/worker-logs/dashboard?parts=hours'),
+    refetchInterval: REFETCH_INTERVAL,
+    enabled: workerView && isChartShown('chart.workerJobThroughput'),
+  });
+
+  const workerCrons = useQuery({
+    queryKey: [...WORKER_DASHBOARD_KEY, 'crons'],
+    queryFn: () => api.get<WorkerDashboardData>('/v1/worker-logs/dashboard?parts=crons'),
+    refetchInterval: REFETCH_INTERVAL,
+    enabled: workerView && isChartShown('chart.cronJobs'),
   });
 
   const {
@@ -1122,79 +1159,38 @@ function DashboardBody({
       />
     );
 
-    // Without station units the two rows of six stay as they were; Charging
-    // Units shows only while a station of the user's sites has units.
-    const healthRows =
-      stats?.hasStationUnits !== true ? (
-        <>
-          <StatGrid>
-            {totalStationsCard}
-            {onlineCard}
-            {uptimeCard}
-            {activeSessionsCard}
-            {faultsCard}
-            {co2Card}
-          </StatGrid>
+    // Two health rows, then the money row (owner request 2026-12-17). The
+    // station network: the counts (stations, their physical chargers, their
+    // ports), their state and what charges now; Charging Units shows only while
+    // a station of the user's sites has units (7 or 6 cards).
+    // Then charging totals and OCPP connectivity; the ping cards cover every
+    // site, so a site-restricted user's row holds four (6 or 4 cards).
+    const healthRows = (
+      <>
+        <StatGrid>
+          {totalStationsCard}
+          {stats?.hasStationUnits === true && chargingUnitsCard}
+          {totalPortsCard}
+          {onlineCard}
+          {uptimeCard}
+          {faultsCard}
+          {activeSessionsCard}
+        </StatGrid>
 
-          {/* The ping cards cover every site: a site-restricted user's row holds four. */}
-          <StatGrid>
-            {energyCard}
-            {totalSessionsCard}
-            {ocppCard}
-            {hasAllSiteAccess && (
-              <>
-                {pingLatencyCard}
-                {pingSuccessCard}
-              </>
-            )}
-            {totalPortsCard}
-          </StatGrid>
-        </>
-      ) : (
-        <>
-          {/* The counts first: stations, their physical chargers, their ports. */}
-          <StatGrid>
-            {totalStationsCard}
-            {chargingUnitsCard}
-            {totalPortsCard}
-            {onlineCard}
-            {uptimeCard}
-            {activeSessionsCard}
-          </StatGrid>
-
-          {/*
-            The ping cards cover every site, so a site-restricted user gets 11
-            cards in all: rows of 6, 3 and 2 instead of 6, 4 and 3, every row full.
-          */}
-          {hasAllSiteAccess ? (
+        <StatGrid>
+          {totalSessionsCard}
+          {energyCard}
+          {co2Card}
+          {ocppCard}
+          {hasAllSiteAccess && (
             <>
-              <StatGrid>
-                {faultsCard}
-                {co2Card}
-                {energyCard}
-                {totalSessionsCard}
-              </StatGrid>
-              <StatGrid>
-                {ocppCard}
-                {pingLatencyCard}
-                {pingSuccessCard}
-              </StatGrid>
-            </>
-          ) : (
-            <>
-              <StatGrid>
-                {faultsCard}
-                {co2Card}
-                {energyCard}
-              </StatGrid>
-              <StatGrid>
-                {totalSessionsCard}
-                {ocppCard}
-              </StatGrid>
+              {pingLatencyCard}
+              {pingSuccessCard}
             </>
           )}
-        </>
-      );
+        </StatGrid>
+      </>
+    );
 
     return (
       <>
@@ -1377,61 +1373,54 @@ function DashboardBody({
           />
         </StatGrid>
 
+        {/* As the Live rows: the stations, then charging activity, then money. */}
         <StatGrid>
           <StatCard
-            title={t('dashboard.dayEnergy')}
-            value={formatEnergy(s.dayEnergyWh)}
-            info={t('dashboard.historicalInfo.dayEnergy', d)}
+            title={t('dashboard.totalSessions')}
+            value={s.totalSessions}
+            info={t('dashboard.historicalInfo.totalSessions', d)}
           />
           <StatCard
             title={t('dashboard.daySessions')}
             value={s.daySessions}
             info={t('dashboard.historicalInfo.daySessions', d)}
           />
-          {canSeeMoney && (
-            <>
-              <StatCard
-                title={t('dashboard.dayRevenue')}
-                value={formatMoney(money(s.dayRevenueCents), companyCurrency)}
-                info={t('dashboard.historicalInfo.dayRevenue', d)}
-              />
-              <StatCard
-                title={t('dashboard.dayTransactions')}
-                value={money(s.dayTransactions)}
-                info={t('dashboard.historicalInfo.dayTransactions', d)}
-              />
-            </>
-          )}
+          <StatCard
+            title={t('dashboard.dayEnergy')}
+            value={formatEnergy(s.dayEnergyWh)}
+            info={t('dashboard.historicalInfo.dayEnergy', d)}
+          />
         </StatGrid>
 
-        <StatGrid>
-          {canSeeMoney && (
-            <>
-              <StatCard
-                title={t('dashboard.totalRevenue')}
-                value={formatMoney(money(s.totalRevenueCents), companyCurrency)}
-                info={t('dashboard.historicalInfo.totalRevenue', d)}
-              />
-              <StatCard
-                title={t('dashboard.revenuePerSession')}
-                value={formatMoney(money(s.avgRevenueCentsPerSession), companyCurrency)}
-                info={t('dashboard.historicalInfo.revenuePerSession', d)}
-              />
-            </>
-          )}
-          <StatCard
-            title={t('dashboard.totalSessions')}
-            value={s.totalSessions}
-            info={t('dashboard.historicalInfo.totalSessions', d)}
-          />
-          {canSeeMoney && (
+        {canSeeMoney && (
+          <StatGrid>
+            <StatCard
+              title={t('dashboard.totalRevenue')}
+              value={formatMoney(money(s.totalRevenueCents), companyCurrency)}
+              info={t('dashboard.historicalInfo.totalRevenue', d)}
+            />
+            <StatCard
+              title={t('dashboard.dayRevenue')}
+              value={formatMoney(money(s.dayRevenueCents), companyCurrency)}
+              info={t('dashboard.historicalInfo.dayRevenue', d)}
+            />
+            <StatCard
+              title={t('dashboard.revenuePerSession')}
+              value={formatMoney(money(s.avgRevenueCentsPerSession), companyCurrency)}
+              info={t('dashboard.historicalInfo.revenuePerSession', d)}
+            />
             <StatCard
               title={t('dashboard.totalTransactions')}
               value={money(s.totalTransactions)}
               info={t('dashboard.historicalInfo.totalTransactions', d)}
             />
-          )}
-        </StatGrid>
+            <StatCard
+              title={t('dashboard.dayTransactions')}
+              value={money(s.dayTransactions)}
+              info={t('dashboard.historicalInfo.dayTransactions', d)}
+            />
+          </StatGrid>
+        )}
       </>
     );
   }
@@ -1465,6 +1454,7 @@ function DashboardBody({
       to: newest != null ? formatCalendarDate(newest.date) : '',
     };
 
+    // As the Live rows: the stations, then charging activity, then money.
     return (
       <StatGrid>
         <TrendStatCard
@@ -1486,10 +1476,22 @@ function DashboardBody({
           info={t('dashboard.trendInfo.uptime', tr)}
         />
         <TrendStatCard
+          title={t('dashboard.totalSessions')}
+          value={Math.round(avg('totalSessions'))}
+          data={pluck('totalSessions')}
+          info={t('dashboard.trendInfo.totalSessions', tr)}
+        />
+        <TrendStatCard
           title={t('dashboard.daySessions')}
           value={Math.round(avg('daySessions'))}
           data={pluck('daySessions')}
           info={t('dashboard.trendInfo.daySessions', tr)}
+        />
+        <TrendStatCard
+          title={t('dashboard.dayEnergy')}
+          value={formatEnergy(Math.round(avg('dayEnergyWh')))}
+          data={pluck('dayEnergyWh')}
+          info={t('dashboard.trendInfo.dayEnergy', tr)}
         />
         {canSeeMoney && (
           <TrendStatCard
@@ -1499,12 +1501,6 @@ function DashboardBody({
             info={t('dashboard.trendInfo.dayRevenue', tr)}
           />
         )}
-        <TrendStatCard
-          title={t('dashboard.dayEnergy')}
-          value={formatEnergy(Math.round(avg('dayEnergyWh')))}
-          data={pluck('dayEnergyWh')}
-          info={t('dashboard.trendInfo.dayEnergy', tr)}
-        />
         {canSeeMoney && (
           <TrendStatCard
             title={t('dashboard.revenuePerSession')}
@@ -1513,12 +1509,6 @@ function DashboardBody({
             info={t('dashboard.trendInfo.revenuePerSession', tr)}
           />
         )}
-        <TrendStatCard
-          title={t('dashboard.totalSessions')}
-          value={Math.round(avg('totalSessions'))}
-          data={pluck('totalSessions')}
-          info={t('dashboard.trendInfo.totalSessions', tr)}
-        />
       </StatGrid>
     );
   }
@@ -1881,6 +1871,52 @@ function DashboardBody({
           actions={dateControl(simAlertsRange)}
           info={t('dashboard.sims.alertsInfo')}
           state={queryState(simAlerts)}
+        />
+      ),
+    },
+    'chart.workerJobsByQueue': {
+      name: t('dashboard.worker.jobsByQueueTitle'),
+      visible: workerView,
+      render: () => (
+        <WorkerJobsByQueueChart
+          data={workerQueues.data}
+          info={t('dashboard.worker.jobsByQueueInfo')}
+          state={queryState(workerQueues)}
+          footer={<WorkerLogsFooter to={WORKER_LOGS_PATH} />}
+        />
+      ),
+    },
+    'chart.workerJobThroughput': {
+      name: t('dashboard.worker.throughputTitle'),
+      visible: workerView,
+      render: () => (
+        <WorkerJobThroughputChart
+          data={workerHours.data}
+          info={t('dashboard.worker.throughputInfo')}
+          state={queryState(workerHours)}
+        />
+      ),
+    },
+    'chart.workerJobDuration': {
+      name: t('dashboard.worker.durationTitle'),
+      visible: workerView,
+      render: () => (
+        <WorkerJobDurationChart
+          data={workerQueues.data}
+          info={t('dashboard.worker.durationInfo')}
+          state={queryState(workerQueues)}
+        />
+      ),
+    },
+    'chart.cronJobs': {
+      name: t('dashboard.worker.cronJobsTitle'),
+      visible: workerView,
+      render: () => (
+        <CronJobsCard
+          data={workerCrons.data}
+          info={t('dashboard.worker.cronJobsInfo')}
+          state={queryState(workerCrons)}
+          footer={<WorkerLogsFooter to={`${WORKER_LOGS_PATH}&queue=cron-jobs`} />}
         />
       ),
     },

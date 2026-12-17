@@ -501,6 +501,20 @@ describe('cron-worker processor dispatch', () => {
     expect(setCalls[0]).toMatchObject({ status: 'running' });
   });
 
+  it('closes the job log as failed when the running status write fails, without running the handler', async () => {
+    dbUpdateWhere.mockRejectedValueOnce(new Error('db down'));
+    const { createCronWorker } = cronWorkerModule;
+    createCronWorker({}, lockRedis);
+
+    await expect(capturedProcessor?.(makeJob('dashboard-snapshot'))).rejects.toThrow('db down');
+    expect(mockLogJobStarted).toHaveBeenCalledTimes(1);
+    expect(mockLogJobFailed).toHaveBeenCalledTimes(1);
+    expect(mockLogJobFailed.mock.calls[0]?.[0]).toBe(42);
+    expect(mockLogJobFailed.mock.calls[0]?.[2]).toBe('db down');
+    expect(handlerMocks.dashboardSnapshotHandler).not.toHaveBeenCalled();
+    expect(mockLogJobCompleted).not.toHaveBeenCalled();
+  });
+
   it('uses "Unknown error" when a handler throws a non-Error', async () => {
     handlerMocks.reportSchedulerHandler.mockRejectedValueOnce('weird');
     const { createCronWorker } = cronWorkerModule;

@@ -1,9 +1,14 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { and, eq, lt, lte, ne, sql } from 'drizzle-orm';
+import { and, eq, gt, lt, lte, sql } from 'drizzle-orm';
 import type { FastifyBaseLogger } from 'fastify';
-import { db, getWebPaymentSettings, stationWebPaymentHolds } from '@evtivity/database';
+import {
+  db,
+  getWebPaymentSettings,
+  stationWebPaymentHoldCodes,
+  stationWebPaymentHolds,
+} from '@evtivity/database';
 import { clampHoldSeconds } from '@evtivity/lib/web-payment-settings';
 import { isOcpp21 } from '@evtivity/lib/ocpp-version';
 import { sendOcppCommandAndWait } from '@evtivity/services/ocpp-command';
@@ -13,7 +18,7 @@ import type { QrScan } from './web-payment.service.js';
 // CSMS sends NotifyWebPaymentStarted so the station shows the scan was taken
 // and keeps local users off that EVSE for `timeout` seconds or until a
 // RequestStartTransaction (C25.FR.22). The only writer of
-// station_web_payment_holds. Every failure leaves the EVSE without a hold and
+// station_web_payment_holds and station_web_payment_hold_codes. Every failure leaves the EVSE without a hold and
 // never touches the driver's payment.
 
 /** The station's answer wait: nothing waits on it, it only decides the log line. */
@@ -32,14 +37,24 @@ export type WebPaymentHoldOutcome =
   | 'failed';
 
 /**
+ * How long a claimed code interval is kept. A code validates while the current
+ * interval is its own, the one before or the one after, so at most
+ * 2 x ValidityTime (at most 7200 s) after its interval starts; the margin
+ * covers clock skew between the API pods and the database.
+ */
+const HOLD_CODE_RETENTION = sql`interval '3 hours'`;
+
+/**
  * Claims the hold of an EVSE for a scanned code, in one transaction under a
  * per-station lock, on the database clock. It succeeds only when no hold the
- * CSMS sent can still run on that EVSE (`held_until` passed), the code is newer
- * than the one of its last hold, and no other EVSE of the station was held for
- * the same code: the one-time password does not name the EVSE, so one code
- * must not hold every EVSE. A repeated validate of one code and a new scan
- * during a hold never send again. The claim is written before the send: a lost
- * send leaves the EVSE claimed, never held twice.
+ * CSMS sent can still run on any EVSE of the station (one running hold per
+ * station, I2c: someone who reads the display holds at most one EVSE at a
+ * time), the code interval never held an EVSE of the station (I2b: the
+ * one-time password does not name the EVSE, so one code must not hold a second
+ * EVSE, also after the first moved on to a newer code), and the code is newer
+ * than the one of the EVSE's last hold. A repeated validate of one code and a
+ * new scan during a hold never send again. The claim is written before the
+ * send: a lost send leaves the EVSE claimed, never held twice.
  */
 export async function claimWebPaymentHold(
   scan: Pick<QrScan, 'stationDbId' | 'evseId' | 'codeStartedAt'>,
@@ -50,18 +65,28 @@ export async function claimWebPaymentHold(
     await tx.execute(
       sql`SELECT pg_advisory_xact_lock(hashtextextended(${`evtivity:web-payment-hold:${scan.stationDbId}`}, 0))`,
     );
-    const sameCode = await tx
+    const running = await tx
       .select({ evseId: stationWebPaymentHolds.evseId })
       .from(stationWebPaymentHolds)
       .where(
         and(
           eq(stationWebPaymentHolds.stationId, scan.stationDbId),
-          eq(stationWebPaymentHolds.codeStartedAt, scan.codeStartedAt),
-          ne(stationWebPaymentHolds.evseId, scan.evseId),
+          gt(stationWebPaymentHolds.heldUntil, sql`now()`),
         ),
       )
       .limit(1);
-    if (sameCode.length > 0) return false;
+    if (running.length > 0) return false;
+    const usedCode = await tx
+      .select({ codeStartedAt: stationWebPaymentHoldCodes.codeStartedAt })
+      .from(stationWebPaymentHoldCodes)
+      .where(
+        and(
+          eq(stationWebPaymentHoldCodes.stationId, scan.stationDbId),
+          eq(stationWebPaymentHoldCodes.codeStartedAt, scan.codeStartedAt),
+        ),
+      )
+      .limit(1);
+    if (usedCode.length > 0) return false;
     const rows = await tx
       .insert(stationWebPaymentHolds)
       .values({
@@ -79,20 +104,44 @@ export async function claimWebPaymentHold(
         )}`,
       })
       .returning({ stationId: stationWebPaymentHolds.stationId });
-    return rows.length > 0;
+    if (rows.length === 0) return false;
+    // A plain insert: a second claim of the code (only without the lock)
+    // raises on the primary key and rolls the whole claim back, toward no hold.
+    await tx
+      .insert(stationWebPaymentHoldCodes)
+      .values({ stationId: scan.stationDbId, codeStartedAt: scan.codeStartedAt });
+    await tx
+      .delete(stationWebPaymentHoldCodes)
+      .where(
+        and(
+          eq(stationWebPaymentHoldCodes.stationId, scan.stationDbId),
+          lt(stationWebPaymentHoldCodes.codeStartedAt, sql`now() - ${HOLD_CODE_RETENTION}`),
+        ),
+      );
+    return true;
   });
 }
 
 /**
  * After an Enable or rotate (a new secret, maybe a new ValidityTime): the code
- * intervals start over, so the stored code of each EVSE no longer orders new
- * codes. `held_until` stays, so a hold that still runs is never extended.
+ * intervals start over and the old codes no longer validate, so neither the
+ * stored code of each EVSE nor the claimed code intervals order or refuse new
+ * codes. `held_until` stays, so a hold that still runs is never extended and
+ * still refuses a new one.
  */
 export async function resetWebPaymentHoldCodes(stationDbId: string): Promise<void> {
-  await db
-    .update(stationWebPaymentHolds)
-    .set({ codeStartedAt: sql`'-infinity'::timestamptz`, updatedAt: sql`now()` })
-    .where(eq(stationWebPaymentHolds.stationId, stationDbId));
+  await db.transaction(async (tx) => {
+    await tx.execute(
+      sql`SELECT pg_advisory_xact_lock(hashtextextended(${`evtivity:web-payment-hold:${stationDbId}`}, 0))`,
+    );
+    await tx
+      .update(stationWebPaymentHolds)
+      .set({ codeStartedAt: sql`'-infinity'::timestamptz`, updatedAt: sql`now()` })
+      .where(eq(stationWebPaymentHolds.stationId, stationDbId));
+    await tx
+      .delete(stationWebPaymentHoldCodes)
+      .where(eq(stationWebPaymentHoldCodes.stationId, stationDbId));
+  });
 }
 
 /**

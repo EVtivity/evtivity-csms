@@ -72,8 +72,9 @@ export async function simSiteWindows(
 ): Promise<SimInterval[] | null> {
   if (siteIds == null) return null;
   if (siteIds.length === 0) return [];
-  // A station attachment counts by the station's site, a payment terminal
-  // attachment by the site stored on it at attach time (security case 276).
+  // An attachment counts by the site stored on it (a payment terminal's at
+  // attach time, security case 276; a moved station's old site, release
+  // review AZ-M2), else by its station's current site.
   const spans = await db
     .select({ from: simAttachments.attachedAt, to: simAttachments.detachedAt })
     .from(simAttachments)
@@ -82,7 +83,7 @@ export async function simSiteWindows(
       and(
         eq(simAttachments.simId, simId),
         isNotNull(simAttachments.confirmedAt),
-        inArray(sql`COALESCE(${chargingStations.siteId}, ${simAttachments.siteId})`, siteIds),
+        inArray(sql`COALESCE(${simAttachments.siteId}, ${chargingStations.siteId})`, siteIds),
       ),
     );
   return mergeIntervals(spans.map((s) => ({ from: s.from, to: s.to ?? OPEN_WINDOW_END })));

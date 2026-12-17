@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
+import { WORKER_METRIC_NAMES } from '@evtivity/lib/worker-metrics';
 import { register } from '../plugins/metrics.js';
 
 const GRAFANA = fileURLToPath(new URL('../../../../prometheus/grafana/', import.meta.url));
@@ -126,10 +127,14 @@ function ruleQueries(): Query[] {
   return out;
 }
 
-/** Every series name the registry exports (histograms add _bucket, _sum and _count). */
+/**
+ * Every series name the API registry and the worker endpoint export
+ * (histograms add _bucket, _sum and _count). The worker's names come from the
+ * shared list its registry is built from.
+ */
 async function exportedNames(): Promise<{ all: Set<string>; api: string[] }> {
-  const all = new Set<string>(LINUX_ONLY_DEFAULT_METRICS);
-  const api: string[] = [];
+  const all = new Set<string>([...LINUX_ONLY_DEFAULT_METRICS, ...WORKER_METRIC_NAMES]);
+  const api: string[] = [...WORKER_METRIC_NAMES];
   for (const metric of await register.getMetricsAsJSON()) {
     all.add(metric.name);
     const type = String(metric.type);
@@ -160,7 +165,7 @@ describe('promqlMetricNames', () => {
 });
 
 describe('Grafana dashboards and alert rules', () => {
-  it('query only metrics the API registers', async () => {
+  it('query only metrics the API or the worker export', async () => {
     const { all } = await exportedNames();
     const queries = [...dashboardQueries(), ...ruleQueries()];
     expect(queries.length).toBeGreaterThan(50);
@@ -172,7 +177,7 @@ describe('Grafana dashboards and alert rules', () => {
     expect(missing).toEqual([]);
   });
 
-  it('show every metric the API registers for operators', async () => {
+  it('show every metric the API registers and the worker exports for operators', async () => {
     const { api } = await exportedNames();
     const shown = new Set(
       [...dashboardQueries(), ...ruleQueries()].flatMap((q) => promqlMetricNames(q.expr)),

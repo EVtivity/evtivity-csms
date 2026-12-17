@@ -850,6 +850,44 @@
       "noSessions": "No hay sesiones de datos guardadas para este periodo",
       "alerts": "Alertas",
       "noAlerts": "No hay alertas de SIM guardadas para este periodo"
+    },
+    "worker": {
+      "jobsByQueueTitle": "Trabajos del worker por cola",
+      "jobsByQueueInfo": "Trabajos en segundo plano que el worker inició en las últimas 24 horas, por cola y resultado. Los trabajos sin terminar empezaron hace 30 minutos o más y nunca terminaron: el worker se detuvo a mitad, o siguen en ejecución.",
+      "throughputTitle": "Rendimiento de trabajos del worker",
+      "throughputInfo": "Trabajos en segundo plano iniciados en cada hora de las últimas 24 horas, completados y fallidos.",
+      "durationTitle": "Duración de trabajos del worker",
+      "durationInfo": "Duración media y máxima de los trabajos que terminaron en las últimas 24 horas, por cola.",
+      "cronJobsTitle": "Tareas cron",
+      "cronJobsInfo": "Cada tarea programada con su última ejecución. Una tarea cron está atrasada cuando ninguna ejecución empezó en los 10 minutos siguientes a su hora prevista.",
+      "completed": "Completados",
+      "failed": "Fallidos",
+      "running": "En ejecución",
+      "unfinished": "Sin terminar",
+      "average": "Media",
+      "longest": "Máxima",
+      "seconds": "{{value}} s",
+      "jobsSummary_one": "{{formatted}} trabajo en las últimas 24 horas, {{failed}} fallidos, {{unfinished}} sin terminar",
+      "jobsSummary_other": "{{formatted}} trabajos en las últimas 24 horas, {{failed}} fallidos, {{unfinished}} sin terminar",
+      "cronSummary_one": "{{formatted}} tarea cron, {{failed}} fallidas, {{overdue}} atrasadas",
+      "cronSummary_other": "{{formatted}} tareas cron, {{failed}} fallidas, {{overdue}} atrasadas",
+      "noJobs": "No hay trabajos del worker en las últimas 24 horas.",
+      "noCronJobs": "No hay tareas cron.",
+      "overdue": "Atrasada",
+      "viewWorkerLogs": "Ver registros del worker",
+      "cronStatus": {
+        "completed": "Completada",
+        "failed": "Fallida",
+        "running": "En ejecución",
+        "pending": "Aún sin ejecutar"
+      },
+      "columns": {
+        "name": "Tarea cron",
+        "status": "Estado",
+        "lastRun": "Última ejecución",
+        "duration": "Duración",
+        "schedule": "Programación"
+      }
     }
   },
   "sites": {
@@ -2097,7 +2135,8 @@
           "iccidChanged": "La estación informó otro ICCID",
           "replaced": "Se introdujo otra SIM en la estación",
           "displaced": "Movida a otra estación",
-          "deactivated": "La SIM se desactivó"
+          "deactivated": "La SIM se desactivó",
+          "siteMoved": "La estación se trasladó a otra ubicación"
         },
         "columns": {
           "station": "Estación",
@@ -3914,8 +3953,9 @@
     "companyCountryNone": "Sin definir",
     "companyCountryUnknown": "El país guardado \"{{value}}\" no es un país conocido. Elija el país de la lista.",
     "companyPortalUrl": "URL del Portal de Conductores",
-    "companyPortalUrlHint": "La dirección del portal del conductor para los códigos QR, los recibos de pago, las páginas de retorno de pagos y el enlace de la página de inicio de sesión. Introduzca una dirección https sin consulta ni fragmento, como https://portal.example.com (http solo para localhost en producción). Si el portal solo funciona en esta dirección, añada también su origen a CORS_ORIGIN. Las llaves de acceso y los enlaces enviados por correo con un código de un solo uso (restablecer contraseña, activación de cuenta, verificación de correo, invitaciones, configuración de pagos) siguen usando la PORTAL_URL de la instalación. Mientras este campo esté vacío, todos los enlaces usan PORTAL_URL.",
+    "companyPortalUrlHint": "La dirección del portal del conductor para los códigos QR, las páginas de retorno de pagos y el enlace de la página de inicio de sesión. Introduzca una dirección https sin consulta ni fragmento, como https://portal.example.com (http solo para localhost en producción). Si el portal solo funciona en esta dirección, añada también su origen a CORS_ORIGIN. Las llaves de acceso, los enlaces enviados por correo con un código de un solo uso (restablecer contraseña, activación de cuenta, verificación de correo, invitaciones, configuración de pagos) y los enlaces de recibo de los terminales de pago siguen usando la PORTAL_URL de la instalación. Mientras este campo esté vacío, todos los enlaces usan PORTAL_URL.",
     "companyPortalUrlInvalid": "Introduzca una dirección http o https como https://portal.example.com, sin consulta ni fragmento, o deje el campo vacío.",
+    "companyPortalUrlProofHint": "Cambiar la dirección a otro host requiere una nueva confirmación, porque los enlaces para conductores y los códigos QR de las estaciones apuntarán allí.",
     "companyLogo": "Logotipo",
     "pdfBranding": "Marca en PDF",
     "pdfBrandingDescription": "El logotipo y el pie de página que se imprimen en cada PDF que crea la plataforma: facturas, notas de crédito, facturas de flota e informes.",

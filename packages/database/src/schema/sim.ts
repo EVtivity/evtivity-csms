@@ -25,13 +25,18 @@ import { paymentTerminals } from './payment-terminals.js';
 export const SIM_ATTACHMENT_SOURCES = ['reported', 'entered', 'attached', 'imported'] as const;
 export type SimAttachmentSource = (typeof SIM_ATTACHMENT_SOURCES)[number];
 
-/** Why an attachment was closed. `deactivated`: the SIM was made inactive. */
+/**
+ * Why an attachment was closed. `deactivated`: the SIM was made inactive.
+ * `site_moved`: its station moved to another site; the same attachment opens
+ * again at the new site (release review AZ-M2).
+ */
 export const SIM_DETACH_REASONS = [
   'detached',
   'iccid_changed',
   'replaced',
   'displaced',
   'deactivated',
+  'site_moved',
 ] as const;
 export type SimDetachReason = (typeof SIM_DETACH_REASONS)[number];
 
@@ -107,10 +112,13 @@ export const simAttachments = pgTable(
     paymentTerminalId: text('payment_terminal_id').references(() => paymentTerminals.id, {
       onDelete: 'cascade',
     }),
-    // A payment terminal attachment: the terminal's site when it was attached.
-    // A site change of the terminal closes the attachment, so this is the
-    // site of the whole window (the SIM site windows read it, security case
-    // 276). Null for a station attachment, which follows the station.
+    // The site of the attachment's whole window, which the SIM site windows
+    // read before the station's site. A payment terminal attachment: the
+    // terminal's site when it was attached; a site change of the terminal
+    // closes the attachment (security case 276). A station attachment: null
+    // while the station is at the site it had then (it follows the station);
+    // a station site change stamps the old site on every row of the station
+    // that has none and opens the attachment again (release review AZ-M2).
     siteId: text('site_id').references(() => sites.id, { onDelete: 'set null' }),
     source: varchar('source', { length: 16 }).$type<SimAttachmentSource>().notNull(),
     attachedAt: timestamp('attached_at', { withTimezone: true }).notNull().defaultNow(),
@@ -133,7 +141,7 @@ export const simAttachments = pgTable(
     ),
     check(
       'sim_attachments_detach_reason_check',
-      sql`${table.detachReason} IS NULL OR ${table.detachReason} IN ('detached', 'iccid_changed', 'replaced', 'displaced', 'deactivated')`,
+      sql`${table.detachReason} IS NULL OR ${table.detachReason} IN ('detached', 'iccid_changed', 'replaced', 'displaced', 'deactivated', 'site_moved')`,
     ),
     uniqueIndex('uq_sim_attachments_open_sim')
       .on(table.simId)

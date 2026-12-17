@@ -849,6 +849,44 @@
       "noSessions": "该时段没有已存储的数据会话",
       "alerts": "警报",
       "noAlerts": "该时段没有已存储的 SIM 卡警报"
+    },
+    "worker": {
+      "jobsByQueueTitle": "按队列划分的 Worker 任务",
+      "jobsByQueueInfo": "Worker 在过去 24 小时内启动的后台任务，按队列和结果划分。未完成的任务在 30 分钟或更早之前启动且从未结束：Worker 在中途停止，或任务仍在运行。",
+      "throughputTitle": "Worker 任务吞吐量",
+      "throughputInfo": "过去 24 小时内每小时启动的后台任务，分为已完成和失败。",
+      "durationTitle": "Worker 任务时长",
+      "durationInfo": "过去 24 小时内结束的任务的平均时长和最长时长，按队列划分。",
+      "cronJobsTitle": "定时任务",
+      "cronJobsInfo": "每个定时任务及其最近一次运行。若在计划时间后 10 分钟内没有开始运行，则该定时任务为逾期。",
+      "completed": "已完成",
+      "failed": "失败",
+      "running": "运行中",
+      "unfinished": "未完成",
+      "average": "平均",
+      "longest": "最长",
+      "seconds": "{{value}} 秒",
+      "jobsSummary_one": "过去 24 小时内 {{formatted}} 个任务，{{failed}} 个失败，{{unfinished}} 个未完成",
+      "jobsSummary_other": "过去 24 小时内 {{formatted}} 个任务，{{failed}} 个失败，{{unfinished}} 个未完成",
+      "cronSummary_one": "{{formatted}} 个定时任务，{{failed}} 个失败，{{overdue}} 个逾期",
+      "cronSummary_other": "{{formatted}} 个定时任务，{{failed}} 个失败，{{overdue}} 个逾期",
+      "noJobs": "过去 24 小时内没有 Worker 任务。",
+      "noCronJobs": "没有定时任务。",
+      "overdue": "逾期",
+      "viewWorkerLogs": "查看 Worker 日志",
+      "cronStatus": {
+        "completed": "已完成",
+        "failed": "失败",
+        "running": "运行中",
+        "pending": "尚未运行"
+      },
+      "columns": {
+        "name": "定时任务",
+        "status": "状态",
+        "lastRun": "最近运行",
+        "duration": "时长",
+        "schedule": "计划"
+      }
     }
   },
   "sites": {
@@ -2096,7 +2134,8 @@
           "iccidChanged": "充电桩报告了另一个 ICCID",
           "replaced": "在充电桩上输入了另一张 SIM",
           "displaced": "移到了另一个充电桩",
-          "deactivated": "SIM 已停用"
+          "deactivated": "SIM 已停用",
+          "siteMoved": "充电桩已移至其他充电站"
         },
         "columns": {
           "station": "充电桩",
@@ -3912,8 +3951,9 @@
     "companyCountryNone": "未设置",
     "companyCountryUnknown": "已保存的国家“{{value}}”不是已知国家。请从列表中选择国家。",
     "companyPortalUrl": "驾驶员门户网址",
-    "companyPortalUrlHint": "用于二维码、付款收据、支付返回页面和登录页面链接的驾驶员门户地址。请输入不含查询或片段的 https 地址，例如 https://portal.example.com（生产环境中仅 localhost 可使用 http）。如果门户只在此地址运行，还请将其来源添加到 CORS_ORIGIN。通行密钥以及包含一次性代码的邮件链接（重置密码、账户激活、邮箱验证、邀请、收款设置）仍使用部署的 PORTAL_URL。此字段为空时，所有链接都使用 PORTAL_URL。",
+    "companyPortalUrlHint": "用于二维码、支付返回页面和登录页面链接的驾驶员门户地址。请输入不含查询或片段的 https 地址，例如 https://portal.example.com（生产环境中仅 localhost 可使用 http）。如果门户只在此地址运行，还请将其来源添加到 CORS_ORIGIN。通行密钥、包含一次性代码的邮件链接（重置密码、账户激活、邮箱验证、邀请、收款设置）以及支付终端收据链接仍使用部署的 PORTAL_URL。此字段为空时，所有链接都使用 PORTAL_URL。",
     "companyPortalUrlInvalid": "请输入 http 或 https 地址（例如 https://portal.example.com），不含查询或片段，或将此字段留空。",
+    "companyPortalUrlProofHint": "将地址改为其他主机需要重新确认，因为驾驶员链接和充电桩二维码随后会指向该地址。",
     "companyLogo": "标志",
     "pdfBranding": "PDF 品牌",
     "pdfBrandingDescription": "平台生成的每个 PDF（发票、贷项通知单、车队发票和报告）上打印的徽标和页脚。",

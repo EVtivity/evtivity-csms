@@ -19,6 +19,7 @@ vi.mock('../../lib/portal-url.js', async () => {
       .replace(/\/+$/, '');
   return {
     portalUrl: vi.fn(() => Promise.resolve(deployment())),
+    deploymentPortalUrl: vi.fn(() => Promise.resolve(deployment())),
     portalUrls: vi.fn(() => Promise.resolve([deployment()])),
     portalBrowserBase: vi.fn(() => Promise.resolve(deployment())),
   };

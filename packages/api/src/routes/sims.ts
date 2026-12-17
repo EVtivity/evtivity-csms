@@ -395,7 +395,7 @@ const attachmentItemSchema = z
     detachReason: z
       .string()
       .nullable()
-      .describe('detached, iccid_changed, replaced, displaced or deactivated'),
+      .describe('detached, iccid_changed, replaced, displaced, deactivated or site_moved'),
   })
   .loose()
   .describe('One attachment of the SIM');

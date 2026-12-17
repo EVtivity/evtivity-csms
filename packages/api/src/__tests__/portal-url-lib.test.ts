@@ -46,6 +46,12 @@ describe('API portal URL resolver', () => {
     await expect(mod.portalUrls()).resolves.toEqual(['https://env.example.com']);
   });
 
+  it('keeps token links on PORTAL_URL while a Company Portal URL is set', async () => {
+    db.resolvePortalUrl.mockResolvedValue('https://company-portal.example.com');
+    await expect(mod.deploymentPortalUrl()).resolves.toBe('https://env.example.com');
+    expect(db.resolvePortalUrl).not.toHaveBeenCalled();
+  });
+
   it('builds a 3D Secure return from the portal address the page runs on', async () => {
     db.resolvePortalUrl.mockResolvedValue('https://portal.example.com/app');
     await expect(mod.portalBrowserBase('https://env.example.com')).resolves.toBe(

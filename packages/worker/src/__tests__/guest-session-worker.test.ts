@@ -60,7 +60,7 @@ vi.mock('../lib/payments.js', () => ({
   terminalFlowDeps: () => ({
     payments: paymentCtx,
     logger: mockLog,
-    portalUrl: () => Promise.resolve('http://portal'),
+    deploymentPortalUrl: () => Promise.resolve('http://portal'),
   }),
 }));
 
@@ -333,7 +333,7 @@ describe('createGuestSessionWorker', () => {
     // A terminal-paid session shows its receipt link after the finalization.
     expect(mockFinishTerminalSession).toHaveBeenCalledWith(
       'ses_42',
-      expect.objectContaining({ portalUrl: expect.any(Function) }),
+      expect.objectContaining({ deploymentPortalUrl: expect.any(Function) }),
     );
     expect(mockLogJobCompleted).toHaveBeenCalledTimes(1);
   });
