@@ -52,11 +52,6 @@ export const ONENCE_HISTORY_DAYS = 7;
 export const ONENCE_REPORTING_DELAY_HOURS = 1;
 /** The largest events page the v2 API allows (live: 1001 answers 400). */
 export const ONENCE_EVENT_PAGE_SIZE = 1000;
-/**
- * Events read for the status: the newest page, enough for the last data session
- * (live 2026-12-15: a charger opened and closed one a minute while it settled).
- */
-export const ONENCE_STATUS_EVENT_PAGE_SIZE = 100;
 /** At most this many event pages per Refresh (10000 events, owner decision 2026-10-29). */
 export const ONENCE_EVENT_PAGE_CAP = 10;
 /**
@@ -179,6 +174,14 @@ interface EventRead {
   coveredFrom: string | null;
 }
 
+/** One events page as read: its events, the count it held and its paging headers. */
+interface EventPage {
+  events: OneNceEvent[];
+  read: number;
+  currentPage: number | null;
+  totalPages: number | null;
+}
+
 interface Memo<T> {
   at: number;
   value: Promise<T>;
@@ -203,6 +206,7 @@ export class OneNceProvider implements SimProvider {
   private readonly sessionDetailFields: boolean;
   private readonly simReads = new Map<string, Memo<OneNceSim>>();
   private readonly eventReads = new Map<string, Memo<EventRead>>();
+  private readonly eventPages = new Map<string, Memo<EventPage>>();
 
   constructor(options: OneNceProviderOptions) {
     const clientOptions: OneNceClientOptions = {
@@ -434,22 +438,17 @@ export class OneNceProvider implements SimProvider {
   /**
    * The end time of the SIM's newest closed data session (its Delete PDP
    * Context event) and the APN of its newest PDP event, from the newest events
-   * page. The status reply has neither (live 2026-12-15). A failed read leaves
-   * both null; a rate limit or refused credentials fail the status.
+   * page. The status reply has neither (live 2026-12-15). The status starts a
+   * Refresh, so it reads that page fresh; the sessions read that follows takes
+   * it from the page memo, so one Refresh reads each events page once. A failed
+   * read leaves both null; a rate limit or refused credentials fail the status.
    */
   private async lastPdpEvents(
     iccid: string,
   ): Promise<{ endedAt: string | null; apn: string | null }> {
     let events: OneNceEvent[];
     try {
-      const reply = await this.request({
-        method: 'GET',
-        path: `/v2/sims/${iccid}/events`,
-        label: '/v2/sims/{iccid}/events',
-        query: { page: 1, pageSize: ONENCE_STATUS_EVENT_PAGE_SIZE },
-        badRequest: 'unavailable',
-      });
-      events = newestFirst(pickEvents(reply.body).events);
+      events = newestFirst((await this.readEventPage(iccid, 1, { fresh: true })).events);
     } catch (err: unknown) {
       if (
         err instanceof SimProviderError &&
@@ -508,6 +507,38 @@ export class OneNceProvider implements SimProvider {
     return this.memo(this.eventReads, key, () => this.fetchEvents(iccid, range), options);
   }
 
+  /**
+   * One events page, read once per Refresh: the status reads the newest page
+   * fresh, the sessions read takes it from here and reads the older pages fresh.
+   */
+  private readEventPage(
+    iccid: string,
+    page: number,
+    options: { fresh?: boolean } = {},
+  ): Promise<EventPage> {
+    return this.memo(
+      this.eventPages,
+      `${iccid}|${String(page)}`,
+      () => this.fetchEventPage(iccid, page),
+      options,
+    );
+  }
+
+  private async fetchEventPage(iccid: string, page: number): Promise<EventPage> {
+    const reply = await this.request({
+      method: 'GET',
+      path: `/v2/sims/${iccid}/events`,
+      label: '/v2/sims/{iccid}/events',
+      query: { page, pageSize: ONENCE_EVENT_PAGE_SIZE },
+      badRequest: 'unavailable',
+    });
+    return {
+      ...pickEvents(reply.body),
+      currentPage: headerInt(reply.headers, 'x-current-page'),
+      totalPages: headerInt(reply.headers, 'x-total-pages'),
+    };
+  }
+
   private async fetchEvents(iccid: string, range: SimTimeRange | undefined): Promise<EventRead> {
     // By event id: a page boundary can move while the pages are read, and 1NCE
     // may send an event again (a repeated id is a retransmission).
@@ -518,23 +549,18 @@ export class OneNceProvider implements SimProvider {
     // (live). Read pages until the last page, a page reaching before the
     // range, or the page cap.
     for (let page = 1; page <= ONENCE_EVENT_PAGE_CAP; page += 1) {
-      const reply = await this.request({
-        method: 'GET',
-        path: `/v2/sims/${iccid}/events`,
-        label: '/v2/sims/{iccid}/events',
-        query: { page, pageSize: ONENCE_EVENT_PAGE_SIZE },
-        badRequest: 'unavailable',
-      });
+      // The newest page may come from the status read of the same Refresh.
+      const reply = await this.readEventPage(iccid, page, { fresh: page > 1 });
       // A page past the last one answers the last page again (live), with
       // `X-Current-Page` naming the page it holds.
-      const current = headerInt(reply.headers, 'x-current-page');
+      const current = reply.currentPage;
       if (current != null && current !== page) return { events: events(), coveredFrom: null };
-      const { events: read, read: count } = pickEvents(reply.body);
+      const { events: read, read: count } = reply;
       for (const event of read) {
         byId.set(event.id, event);
         if (oldest == null || event.timestamp < oldest) oldest = event.timestamp;
       }
-      const pages = headerInt(reply.headers, 'x-total-pages');
+      const pages = reply.totalPages;
       if (count < ONENCE_EVENT_PAGE_SIZE || (pages != null && page >= pages)) {
         return { events: events(), coveredFrom: null };
       }

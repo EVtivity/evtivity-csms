@@ -245,6 +245,30 @@ describe('sendZoneConfig', () => {
     );
     expect(send).not.toHaveBeenCalled();
   });
+
+  it('sends an offline controller nothing and records nothing the allocation reads', async () => {
+    const send = vi.fn().mockResolvedValue({ response: { status: 'Accepted' } });
+    expect(await sendZoneConfig(send, zone({ online: false }), config, log)).toBe('offline');
+    expect(await sendZoneConfig(send, zone({ online: false }), config, log, true)).toBe('offline');
+    expect(send).not.toHaveBeenCalled();
+    // zone_config_hash is the allocation's input (configAccepted): untouched.
+    expect(state.queries).toEqual([]);
+  });
+
+  it('sends a controller coming back online the current configuration once', async () => {
+    const send = vi.fn().mockResolvedValue({ response: { status: 'Accepted' } });
+    expect(await sendZoneConfig(send, zone({ online: false }), config, log)).toBe('offline');
+    expect(send).not.toHaveBeenCalled();
+    // First online cycle: the accepted boot cleared the hash, the configuration goes out.
+    expect(await sendZoneConfig(send, zone({ online: true }), config, log)).toBe('accepted');
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0]?.[0]).toBe('LC01');
+    // Next cycle reads the stored hash: nothing more.
+    expect(
+      await sendZoneConfig(send, zone({ online: true, configHash: config.hash }), config, log),
+    ).toBe('unchanged');
+    expect(send).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('zoneBudgetUnconfirmed (CSMS review M1)', () => {
@@ -321,5 +345,20 @@ describe('budget only after the zone configuration is accepted (owner decision 2
     );
     expect(offline.lc?.isOnline).toBe(false);
     expect(offline.sent).toBe(false);
+  });
+
+  it('allocates an offline controller the same with the zone configuration send skipped', async () => {
+    const offline = zone({ online: false, configHash: null, zoneStatus: status('h1') });
+    const before = await sentTo(offline, 'h1');
+    const snapshot = structuredClone(offline);
+    const send = vi.fn();
+    const config = zoneConfigOf(tree()[0]?.children[0] as HierarchyNode, 'equal_share');
+    expect(await sendZoneConfig(send, offline, config, { warn: vi.fn() })).toBe('offline');
+    expect(offline).toEqual(snapshot);
+    const after = await sentTo(offline, 'h1');
+    expect(after).toEqual(before);
+    // Counted offline and unbound at the panel capacity, no budget, either way.
+    expect(after.sent).toBe(false);
+    expect(after.reservedKw).toBe(45);
   });
 });

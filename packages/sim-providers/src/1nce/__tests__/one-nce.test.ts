@@ -11,7 +11,6 @@ import {
   ONENCE_PDP_EVENT_TYPES,
   ONENCE_REPORTING_DELAY_HOURS,
   ONENCE_SESSION_DETAIL_FIELDS,
-  ONENCE_STATUS_EVENT_PAGE_SIZE,
   OneNceProvider,
   oneNceFactory,
   pdpEventKind,
@@ -294,7 +293,7 @@ describe('1NCE adapter: status', () => {
       `/v2/sims/${ICCID}`,
       `/v2/sims/${ICCID}/status`,
       `/v2/sims/${ICCID}/quota/data`,
-      `/v2/sims/${ICCID}/events?page=1&pageSize=${String(ONENCE_STATUS_EVENT_PAGE_SIZE)}`,
+      `/v2/sims/${ICCID}/events?page=1&pageSize=1000`,
     ]);
   });
 
@@ -709,7 +708,67 @@ describe('1NCE adapter: alerts', () => {
       `/v2/sims/${ICCID}`,
       `/v2/sims/${ICCID}/status`,
       `/v2/sims/${ICCID}/quota/data`,
-      `/v2/sims/${ICCID}/events?page=1&pageSize=${String(ONENCE_STATUS_EVENT_PAGE_SIZE)}`,
+      // The status read the newest page; the sessions and alerts reuse it.
+      `/v2/sims/${ICCID}/events?page=1&pageSize=1000`,
+    ]);
+  });
+
+  it('reads each events page once in a Refresh that pages to the cap, and fresh in the next', async () => {
+    const events = [];
+    const total = ONENCE_EVENT_PAGE_SIZE * ONENCE_EVENT_PAGE_CAP + 5;
+    for (let i = 0; i < total; i += 1) events.push(pdpEvent('delete', i, i * 10_000));
+    const pages = eventsRoute(events);
+    const { provider, calls } = makeProvider((url) => {
+      const path = url.pathname.replace('/management-api', '');
+      if (path === `/v2/sims/${ICCID}`) return { body: simBody() };
+      if (path === `/v2/sims/${ICCID}/status`) return { body: { status: {} } };
+      if (path === `/v2/sims/${ICCID}/quota/data`) return { body: {} };
+      return pages(url);
+    });
+    const ref = { providerSimId: ICCID };
+    const refresh = async () => {
+      const status = await provider.getStatus(ref);
+      const sessions = await provider.listSessions(ref, { range: range(7) });
+      await provider.listAlerts(ref, { range: range(7) });
+      return { status, sessions };
+    };
+    const eventCalls = () => calls.filter((c) => c.includes('/events'));
+    const expected = Array.from(
+      { length: ONENCE_EVENT_PAGE_CAP },
+      (_, i) => `/v2/sims/${ICCID}/events?page=${String(i + 1)}&pageSize=1000`,
+    );
+
+    const first = await refresh();
+    expect(eventCalls()).toEqual(expected);
+    expect(first.status.lastSessionAt).toBe(at(0));
+    expect(first.sessions.items[0]?.endedAt).toBe(at(0));
+    expect(first.sessions.coveredFrom).toBe(
+      at((ONENCE_EVENT_PAGE_SIZE * ONENCE_EVENT_PAGE_CAP - 1) * 10_000),
+    );
+
+    // The next Refresh reads every page again: the status starts it fresh.
+    await refresh();
+    expect(eventCalls()).toEqual([...expected, ...expected]);
+  });
+
+  it('reads the newest page again for the sessions when the status read of it failed', async () => {
+    let down = true;
+    const events = eventsRoute([pdpEvent('delete', 1, 3_600_000)]);
+    const { provider, calls } = makeProvider((url) => {
+      const path = url.pathname.replace('/management-api', '');
+      if (path === `/v2/sims/${ICCID}`) return { body: simBody() };
+      if (path === `/v2/sims/${ICCID}/status`) return { body: { status: {} } };
+      if (path === `/v2/sims/${ICCID}/quota/data`) return { body: {} };
+      if (down) return { status: 503, body: { error_code: 503, message: 'x' } };
+      return events(url);
+    });
+    const ref = { providerSimId: ICCID };
+    expect((await provider.getStatus(ref)).lastSessionAt).toBeNull();
+    down = false;
+    const sessions = await provider.listSessions(ref, { range: range(7) });
+    expect(sessions.items.map((s) => s.endedAt)).toEqual([at(3_600_000)]);
+    expect(calls.filter((c) => c.includes('/events'))).toEqual([
+      `/v2/sims/${ICCID}/events?page=1&pageSize=1000`,
       `/v2/sims/${ICCID}/events?page=1&pageSize=1000`,
     ]);
   });

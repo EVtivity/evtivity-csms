@@ -2057,6 +2057,75 @@ describe('station message delivery rule', () => {
     expect(mockAddJob).not.toHaveBeenCalled();
   });
 
+  describe('transaction screens after a boot', () => {
+    const SESSIONS = [{ id: 'ses_1' }, { id: 'ses_2' }];
+    // The boot render's reads and writes (station, forget, three accepted slots), then the sessions.
+    const bootRender = (): unknown[][] => [[STATION_ROW], [], [], [], [], [], [], [], [], SESSIONS];
+    const transactionAdds = () =>
+      mockAddJob.mock.calls.filter(([name]) => name === STATION_MESSAGE_JOBS.TRANSACTION);
+
+    it('queues the transaction screen of each active session after the boot render', async () => {
+      const order: string[] = [];
+      mockSendAndWait.mockImplementation(async (...args: unknown[]) => {
+        order.push('send');
+        return acceptingStation()(...(args as [string, string, Record<string, unknown>, string]));
+      });
+      mockAddJob.mockImplementation(async () => {
+        order.push('queue');
+      });
+      setupDbResults(...bootRender());
+
+      await runStationRefresh({ ...REFRESH_JOB, afterBoot: true }, mockLogger, runInline);
+
+      expect(dbCallIndex).toBe(bootRender().length);
+      expect(transactionAdds().map(([, data]) => data)).toEqual(
+        SESSIONS.map(({ id }) => ({
+          sessionId: id,
+          internalStationId: INTERNAL_STATION_ID,
+          stationOcppId: STATION_OCPP_ID,
+          ocppProtocol: 'ocpp2.1',
+          eventType: 'updated',
+        })),
+      );
+      // Through the transaction job and its debounce id, after the slots were forgotten and sent.
+      expect(transactionAdds()[0]?.[2]).toMatchObject({
+        deduplication: expect.objectContaining({ id: 'smt.ses_1' }),
+      });
+      expect(order).toEqual(['send', 'send', 'send', 'queue', 'queue']);
+    });
+
+    it('queues none on a refresh that is not a boot', async () => {
+      setupDbResults([STATION_ROW], [], [], [], [], [], [], [], SESSIONS);
+      await runStationRefresh(REFRESH_JOB, mockLogger, runInline);
+      expect(transactionAdds()).toEqual([]);
+    });
+
+    it('queues none for OCPP 1.6 or with station messages off', async () => {
+      setupDbResults([STATION_ROW], [], [], [], SESSIONS, SESSIONS);
+      await runStationRefresh(
+        { ...REFRESH_JOB, ocppProtocol: 'ocpp1.6', afterBoot: true },
+        mockLogger,
+        runInline,
+      );
+      mockIsStationMessageEnabled.mockResolvedValue(false);
+      setupDbResults(SESSIONS, SESSIONS);
+      await runStationRefresh({ ...REFRESH_JOB, afterBoot: true }, mockLogger, runInline);
+      expect(transactionAdds()).toEqual([]);
+    });
+
+    it('leaves the screens to the cron tick when the queue add fails', async () => {
+      setupDbResults(...bootRender());
+      mockAddJob.mockRejectedValue(new Error('redis down'));
+      await expect(
+        runStationRefresh({ ...REFRESH_JOB, afterBoot: true }, mockLogger, runInline),
+      ).resolves.toBeUndefined();
+      expect(mockLogger.warn).toHaveBeenCalledWith(
+        expect.objectContaining({ stationId: STATION_OCPP_ID }),
+        'Transaction screens not queued after the boot; the charging refresh sends them',
+      );
+    });
+  });
+
   it('queues a transaction retry when a session end clear fails', async () => {
     mockSendAndWait.mockResolvedValue(answers.closed);
     setupDbResults([{ ocppMessageId: STATION_MESSAGE_SLOT_CHARGING }]);

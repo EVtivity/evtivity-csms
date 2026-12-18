@@ -321,19 +321,24 @@ interface Logger {
   warn: (obj: unknown, msg?: string) => void;
 }
 
-export type ZoneConfigDelivery = 'accepted' | 'rejected' | 'unreachable' | 'unchanged';
+export type ZoneConfigDelivery = 'accepted' | 'rejected' | 'unreachable' | 'unchanged' | 'offline';
 
 /**
  * Sends a controller its zone configuration when the hash it last accepted
- * differs (P7), and records the hash once it accepted (plan 7.6).
+ * differs (P7), and records the hash once it accepted (plan 7.6). An offline
+ * controller is sent nothing: the send is not queued, so it could only fail,
+ * and the allocation already counts the controller offline and unbound. Its
+ * accepted boot clears the stored hash, so the first cycle that reads it
+ * online sends the current configuration.
  */
 export async function sendZoneConfig(
   send: SendCommand,
-  zone: Pick<DelegatedZone, 'controllerDbId' | 'controllerOcppId' | 'configHash'>,
+  zone: Pick<DelegatedZone, 'controllerDbId' | 'controllerOcppId' | 'configHash' | 'online'>,
   config: ZoneConfig,
   logger: Logger,
   force = false,
 ): Promise<ZoneConfigDelivery> {
+  if (!zone.online) return 'offline';
   if (!force && zone.configHash === config.hash) return 'unchanged';
   if (sending.has(zone.controllerDbId)) return 'unchanged';
   sending.add(zone.controllerDbId);

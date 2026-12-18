@@ -1174,8 +1174,49 @@ async function retryStationRefresh(
 }
 
 /**
+ * Queues the transaction screen render of each active session of a station
+ * that just booted. Runs after the boot render forgot the station's slots, so
+ * the 9001 to 9003 screen goes out again at once instead of on the next cron
+ * tick. Fail-open: a failed read or add leaves the screen to that tick.
+ */
+async function enqueueBootTransactionScreens(
+  job: StationRefreshJob,
+  log: ServiceLogger,
+): Promise<void> {
+  if (!isOcpp2x(job.ocppProtocol)) return;
+  try {
+    if (!(await isStationMessageEnabled())) return;
+    const sessions = await db
+      .select({ id: chargingSessions.id })
+      .from(chargingSessions)
+      .where(
+        and(
+          eq(chargingSessions.stationId, job.internalStationId),
+          eq(chargingSessions.status, 'active'),
+        ),
+      );
+    for (const session of sessions) {
+      // No chargingState: the render keeps the state the station last reported.
+      await enqueueStationTransaction({
+        sessionId: session.id,
+        internalStationId: job.internalStationId,
+        stationOcppId: job.stationOcppId,
+        ocppProtocol: job.ocppProtocol,
+        eventType: 'updated',
+      });
+    }
+  } catch (err: unknown) {
+    log.warn(
+      { stationId: job.stationOcppId, error: err },
+      'Transaction screens not queued after the boot; the charging refresh sends them',
+    );
+  }
+}
+
+/**
  * Re-renders the Idle, Faulted and Unavailable screens of one station, all of
- * them after a boot. A failed delivery queues a retry.
+ * them after a boot, and after a boot queues the transaction screen of each
+ * active session. A failed delivery queues a retry.
  */
 export async function runStationRefresh(
   job: StationRefreshJob,
@@ -1193,6 +1234,7 @@ export async function runStationRefresh(
     );
   });
   await retryStationRefresh(job, outcome, log);
+  if (job.afterBoot === true) await enqueueBootTransactionScreens(job, log);
 }
 
 /**
