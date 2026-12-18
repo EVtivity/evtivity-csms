@@ -1,6 +1,6 @@
 {
   "name": "@evtivity/ocpp-protocol",
-  "version": "0.1.54-beta.6",
+  "version": "0.1.54-beta.7",
   "private": false,
   "description": "OCPP 1.6, 2.0.1 and 2.1 framing, generated types, validators and registries, the 1.6 charging profile translation and the station credential masking rule of the EVtivity CSMS.",
   "license": "BUSL-1.1",
