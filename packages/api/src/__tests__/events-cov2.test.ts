@@ -63,7 +63,7 @@ import { startCacheInvalidateListener } from '../services/cache-invalidate-liste
 import {
   closeUserEventStreams,
   eventStreamRoutes,
-  eventReadPermission,
+  eventReadPermissions,
   isEventPermitted,
   isEventVisible,
   SITELESS_EVENT_TYPES,
@@ -150,6 +150,8 @@ describe('event stream fan-out', () => {
     handler(JSON.stringify({ type: 'ai.x', siteId: 'sit_b', n: 1 }));
     handler(JSON.stringify({ type: 'ai.x', siteId: 'sit_a', n: 2 }));
     handler('not-json{');
+    // No type: reaches no client, all-site included (fail closed).
+    handler(JSON.stringify({ siteId: 'sit_a', n: 0 }));
     handler(JSON.stringify({ type: 'ai.x', n: 3 }));
     handler(JSON.stringify({ eventType: 'token.changed', stationId: 'sta_1', n: 4 }));
     handler(JSON.stringify({ eventType: 'token.changed', tokenId: 'tok_1', n: 5 }));
@@ -161,7 +163,9 @@ describe('event stream fan-out', () => {
     const scopedText = scoped.chunks.join('');
     expect(adminText).toContain('data: {"type":"ai.x","siteId":"sit_b","n":1}\n\n');
     expect(adminText).toContain('"n":2');
-    expect(adminText).toContain('data: not-json{\n\n');
+    expect(adminText).not.toContain('not-json');
+    expect(adminText).not.toContain('"n":0');
+    expect(scopedText).not.toContain('"n":0');
     expect(adminText).toContain('"n":3');
     expect(adminText).toContain('"n":4');
     expect(scopedText).not.toContain('"n":1');
@@ -183,6 +187,7 @@ describe('event stream fan-out', () => {
     const handler = handlers[0]!;
 
     handler(JSON.stringify({ type: 'ai.x', n: 1 }));
+    handler(JSON.stringify({ eventType: 'invoice.changed', n: 3 }));
     handler(JSON.stringify({ eventType: 'token.changed', tokenId: 'tok_1', n: 2 }));
     await admin.waitFor('"n":2');
 
@@ -332,17 +337,33 @@ describe('event stream fan-out', () => {
     getUserSiteIds.mockResolvedValue(null);
     setMockFinanceUser('usr_fin');
     getUserPermissions.mockImplementation((userId: string) =>
-      Promise.resolve(userId === 'usr_fin' ? ['tokens:read', 'invoices:read'] : ['tokens:read']),
+      Promise.resolve(
+        userId === 'usr_fin'
+          ? ['tokens:read', 'invoices:read', 'payments:read', 'audit:read', 'logs:read']
+          : ['tokens:read'],
+      ),
     );
     const finance = await openStream(port, app.jwt.sign({ userId: 'usr_fin', roleId: 'rol_5' }));
     const operator = await openStream(port, app.jwt.sign({ userId: 'usr_op', roleId: 'rol_1' }));
     const handler = handlers[0]!;
     handler(JSON.stringify({ type: 'token.changed', tokenId: 'tok_1', n: 1 }));
+    handler(JSON.stringify({ eventType: 'invoice.changed', n: 2 }));
+    handler(JSON.stringify({ eventType: 'ledger.changed', n: 3 }));
+    handler(JSON.stringify({ eventType: 'audit.changed', n: 4 }));
+    handler(JSON.stringify({ eventType: 'access.log', category: 'worker', n: 5 }));
     handler(JSON.stringify({ type: 'ai.x', n: 9 }));
     await finance.waitFor('"n":9');
     await operator.waitFor('"n":9');
     expect(operator.chunks.join('')).toContain('"type":"token.changed"');
     expect(finance.chunks.join('')).not.toContain('"type":"token.changed"');
+    // The finance allow-list keeps invoice, ledger and audit events, and drops
+    // worker log events even with a stored logs:read row.
+    expect(finance.chunks.join('')).toContain('"eventType":"invoice.changed"');
+    expect(finance.chunks.join('')).toContain('"eventType":"ledger.changed"');
+    expect(finance.chunks.join('')).toContain('"eventType":"audit.changed"');
+    expect(finance.chunks.join('')).not.toContain('"category":"worker"');
+    expect(operator.chunks.join('')).not.toContain('invoice.changed');
+    expect(operator.chunks.join('')).not.toContain('audit.changed');
     finance.req.destroy();
     operator.req.destroy();
     getUserPermissions.mockImplementation(() =>
@@ -474,19 +495,19 @@ describe('event stream fan-out', () => {
 
 describe('event types follow the read permission', () => {
   it('maps each family to the read permission of its page', () => {
-    expect(eventReadPermission('session.updated')).toBe('sessions:read');
-    expect(eventReadPermission('supportCase.newMessage')).toBe('support:read');
-    expect(eventReadPermission('reservation.changed')).toBe('reservations:read');
-    expect(eventReadPermission('driver.updated')).toBe('drivers:read');
-    expect(eventReadPermission('invoice.Sent')).toBe('invoices:read');
-    expect(eventReadPermission('token.changed')).toBe('tokens:read');
-    expect(eventReadPermission('authorize.attempt')).toBe('tokens:read');
-    expect(eventReadPermission('station.status')).toBe('stations:read');
-    expect(eventReadPermission('ocpp.health')).toBe('stations:read');
+    expect(eventReadPermissions('session.updated')).toEqual(['sessions:read']);
+    expect(eventReadPermissions('supportCase.newMessage')).toEqual(['support:read']);
+    expect(eventReadPermissions('reservation.changed')).toEqual(['reservations:read']);
+    expect(eventReadPermissions('driver.updated')).toEqual(['drivers:read']);
+    expect(eventReadPermissions('invoice.Sent')).toEqual(['invoices:read']);
+    expect(eventReadPermissions('token.changed')).toEqual(['tokens:read']);
+    expect(eventReadPermissions('authorize.attempt')).toEqual(['tokens:read']);
+    expect(eventReadPermissions('station.status')).toEqual(['stations:read']);
+    expect(eventReadPermissions('ocpp.health')).toEqual(['stations:read']);
     // Payment events reach every client, without their reasons (eventForClient).
-    expect(eventReadPermission('payment.settled')).toBeNull();
+    expect(eventReadPermissions('payment.settled')).toBeNull();
     // A family in neither list reaches no client.
-    expect(eventReadPermission('something.else')).toBe(false);
+    expect(eventReadPermissions('something.else')).toBe(false);
   });
 
   it('keeps a support-only client away from session events and lets it see case events', () => {
@@ -494,7 +515,10 @@ describe('event types follow the read permission', () => {
     expect(isEventPermitted(supportOnly, { eventType: 'session.updated' })).toBe(false);
     expect(isEventPermitted(supportOnly, { eventType: 'supportCase.created' })).toBe(true);
     expect(isEventPermitted(['sessions:write'], { eventType: 'session.updated' })).toBe(true);
-    expect(isEventPermitted(supportOnly, undefined)).toBe(true);
+    // A payload that is not an object or names no type reaches no client.
+    expect(isEventPermitted(supportOnly, undefined)).toBe(false);
+    expect(isEventPermitted(['*'], 'text')).toBe(false);
+    expect(isEventPermitted(['sessions:read'], { sessionId: 's1' })).toBe(false);
   });
 });
 

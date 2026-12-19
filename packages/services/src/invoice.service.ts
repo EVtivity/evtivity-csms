@@ -16,6 +16,7 @@ import {
   allocateInvoiceNumber,
   invoiceNumberTakenError,
   raiseInvoiceIssueAlert,
+  announceInvoiceChange,
 } from '@evtivity/database';
 import {
   chargedCostBreakdown,
@@ -603,6 +604,7 @@ async function insertInvoiceWithSnapshot(
       })
       .returning(),
   );
+  announceInvoiceChange();
   if (inserted == null) throw new Error('Failed to create invoice');
   let invoice = inserted;
   if (reverseChargeDecision.refusal != null) {
@@ -1026,6 +1028,7 @@ export async function voidInvoice(invoiceId: string): Promise<VoidResult | null>
       .set({ status: 'void', updatedAt: new Date() })
       .where(and(eq(invoices.id, invoiceId), eq(invoices.status, 'draft')))
       .returning();
+    announceInvoiceChange();
     // The row is locked, so its status cannot have changed since the select.
     if (updated == null) throw notVoidableError(before.status);
 

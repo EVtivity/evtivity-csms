@@ -65,6 +65,24 @@ env_file_set() {
 # Prints the Compose project name: COMPOSE_PROJECT_NAME from the shell, else
 # from the env file, else evtivity (the `name:` of docker-compose.yml). Compose
 # reads COMPOSE_PROJECT_NAME the same way, so the volume names match.
+# lan_portal_url_default <env file> <bind ip> <lan ip> <portal host port>
+# With network access (bind IP other than 127.0.0.1) and a known LAN IP, saves
+# PORTAL_URL=http://<lan ip>:<port> in the env file, so portal links and the
+# dynamic QR code URL template reach the portal from other devices instead of
+# the docker-compose.yml default http://localhost:7101. A PORTAL_URL already set
+# in the environment or the env file is never changed. Prints one line when it
+# saves the value.
+lan_portal_url_default() {
+  local file="$1" bind_ip="$2" lan_ip="$3" port="$4" url
+  [ "$bind_ip" != "127.0.0.1" ] || return 0
+  [ -n "$lan_ip" ] || return 0
+  [ -z "${PORTAL_URL:-}" ] || return 0
+  [ -z "$(env_file_value "$file" PORTAL_URL)" ] || return 0
+  url="http://$lan_ip:$port"
+  env_file_set "$file" PORTAL_URL "$url"
+  echo "Saved PORTAL_URL=$url in .env (portal links and QR codes use the LAN IP)."
+}
+
 compose_project_name() {
   local file="$1" name="${COMPOSE_PROJECT_NAME:-}"
   [ -n "$name" ] || name="$(env_file_value "$file" COMPOSE_PROJECT_NAME)"

@@ -1,8 +1,8 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-// Every event family published on csms_events has a read permission or is
-// listed as open on purpose. The operator
+// Every event family published on csms_events (directly, through notifyChange
+// or through announceCsmsEvent) has a read permission or is listed as open on purpose. The operator
 // SSE stream refuses an event of a family in neither list, so a new family
 // fails here until it is mapped.
 
@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, it, expect } from 'vitest';
 import {
   OPEN_EVENT_FAMILIES,
-  eventReadPermission,
+  eventReadPermissions,
   isEventPermitted,
   mappedEventFamilies,
 } from '../routes/events.js';
@@ -37,7 +37,13 @@ function publishedFamilies(): Map<string, string> {
       }
       if (!path.endsWith('.ts') || path.endsWith('.test.ts')) continue;
       const source = readFileSync(path, 'utf8');
-      if (!source.includes("'csms_events'") && !source.includes('notifyChange(')) continue;
+      if (
+        !source.includes("'csms_events'") &&
+        !source.includes('notifyChange(') &&
+        !source.includes('announceCsmsEvent(')
+      ) {
+        continue;
+      }
       for (const pattern of PATTERNS) {
         for (const match of source.matchAll(pattern)) {
           const family = match[1] as string;
@@ -67,8 +73,8 @@ describe('SSE event families', () => {
   });
 
   it('sends depot plan events with loadManagement:read and departure events with fleets:read', () => {
-    expect(eventReadPermission('fleetCharging.updated')).toBe('loadManagement:read');
-    expect(eventReadPermission('departure.changed')).toBe('fleets:read');
+    expect(eventReadPermissions('fleetCharging.updated')).toEqual(['loadManagement:read']);
+    expect(eventReadPermissions('departure.changed')).toEqual(['fleets:read']);
     expect(isEventPermitted(['loadManagement:read'], { eventType: 'fleetCharging.updated' })).toBe(
       true,
     );
@@ -80,7 +86,7 @@ describe('SSE event families', () => {
   });
 
   it('refuses an event of an unknown family and delivers an open one', () => {
-    expect(eventReadPermission('futureFamily.changed')).toBe(false);
+    expect(eventReadPermissions('futureFamily.changed')).toBe(false);
     expect(isEventPermitted(['stations:read'], { eventType: 'futureFamily.changed' })).toBe(false);
     expect(isEventPermitted([], { eventType: 'payment.settled' })).toBe(true);
     expect(isEventPermitted(['stations:read'], { eventType: 'station.status' })).toBe(true);
@@ -90,5 +96,48 @@ describe('SSE event families', () => {
     expect(isEventPermitted(['securityEvents:read'], { eventType: 'station.securityEvent' })).toBe(
       true,
     );
+  });
+
+  it('needs every permission of a family: terminal payments need paymentTerminals:read and payments:read', () => {
+    const event = { eventType: 'paymentTerminal.transactionChanged', terminalId: 'pt_1' };
+    expect(eventReadPermissions(event.eventType)).toEqual([
+      'paymentTerminals:read',
+      'payments:read',
+    ]);
+    expect(isEventPermitted(['paymentTerminals:read'], event)).toBe(false);
+    expect(isEventPermitted(['payments:read'], event)).toBe(false);
+    expect(isEventPermitted(['paymentTerminals:read', 'payments:read'], event)).toBe(true);
+  });
+
+  it.each([
+    ['audit.changed', 'audit:read', ['logs:read', 'invoices:read', 'stations:read']],
+    ['notification.logged', 'notifications:read', ['logs:read', 'audit:read']],
+    ['ledger.changed', 'payments:read', ['invoices:read', 'paymentTerminals:read']],
+    ['invoice.changed', 'invoices:read', ['payments:read', 'fleets:read']],
+    ['access.log', 'logs:read', ['audit:read', 'notifications:read']],
+    ['roaming.syncLog', 'roaming:read', ['stations:read']],
+    ['station.firmware', 'stations:read', ['settings.firmware:read']],
+  ])('%s reaches %s holders only', (eventType, permission, others) => {
+    expect(isEventPermitted([permission], { eventType })).toBe(true);
+    expect(isEventPermitted(others, { eventType })).toBe(false);
+  });
+
+  it('reads the permission maps only through eventReadPermissions (state model guard)', () => {
+    const source = readFileSync(new URL('../routes/events.ts', import.meta.url), 'utf8');
+    const start = source.indexOf('export function eventReadPermissions(');
+    const end = source.indexOf('\n}\n', start);
+    expect(start).toBeGreaterThan(0);
+    for (const read of [
+      'EVENT_FAMILY_PERMISSION[',
+      'EVENT_TYPE_PERMISSION[',
+      'OPEN_EVENT_FAMILIES.has(',
+    ]) {
+      const at = [...source.matchAll(new RegExp(read.replace(/[[(.]/g, '\\$&'), 'g'))].map(
+        (m) => m.index,
+      );
+      expect(at.length).toBe(1);
+      expect(at[0]).toBeGreaterThan(start);
+      expect(at[0]).toBeLessThan(end);
+    }
   });
 });

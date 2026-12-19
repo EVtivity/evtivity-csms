@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tests for scripts/lib/compose-secrets.sh, the secrets step of scripts/docker-build.sh.
+# Tests for scripts/lib/compose-secrets.sh, the secrets and portal URL steps of scripts/docker-build.sh.
 # Runs in a throwaway directory. Usage: bash scripts/docker-build.test.sh
 set -euo pipefail
 
@@ -198,5 +198,37 @@ chmod 644 "$env"
 write_volume_secrets_to_env "$env" read_store > /dev/null 2>&1
 check "env file is mode 600 after write_volume_secrets_to_env" 600 "$(file_mode "$env")"
 
-echo "docker-build secrets: $passes passed, $failures failed"
+
+# lan_portal_url_default: network access with a LAN IP saves the portal URL on
+# the published portal port, an existing PORTAL_URL is kept, loopback saves nothing.
+env="$work/portal-lan.env"
+printf '%s\n' 'BIND_IP=0.0.0.0' > "$env"
+out="$(unset PORTAL_URL; lan_portal_url_default "$env" 0.0.0.0 192.168.1.20 7101)"
+check "network access saves the LAN portal URL" http://192.168.1.20:7101 "$(env_file_value "$env" PORTAL_URL)"
+check "network access prints one line" 1 "$(printf '%s\n' "$out" | grep -c 'PORTAL_URL=http://192.168.1.20:7101')"
+(unset PORTAL_URL; lan_portal_url_default "$env" 0.0.0.0 192.168.1.30 7101 > /dev/null)
+check "a second run keeps the saved portal URL" http://192.168.1.20:7101 "$(env_file_value "$env" PORTAL_URL)"
+env="$work/portal-own.env"
+printf '%s\n' 'PORTAL_URL=https://portal.example.com' > "$env"
+out="$(unset PORTAL_URL; lan_portal_url_default "$env" 0.0.0.0 192.168.1.20 7101)"
+check "own PORTAL_URL in the env file kept" https://portal.example.com "$(env_file_value "$env" PORTAL_URL)"
+check "own PORTAL_URL in the env file prints nothing" "" "$out"
+env="$work/portal-shell.env"
+: > "$env"
+(PORTAL_URL=https://shell.example.com lan_portal_url_default "$env" 0.0.0.0 192.168.1.20 7101 > /dev/null)
+check "PORTAL_URL from the shell writes nothing" "" "$(env_file_value "$env" PORTAL_URL)"
+env="$work/portal-loopback.env"
+: > "$env"
+out="$(unset PORTAL_URL; lan_portal_url_default "$env" 127.0.0.1 192.168.1.20 7101)"
+check "loopback saves no portal URL" "" "$(env_file_value "$env" PORTAL_URL)"
+check "loopback prints nothing" "" "$out"
+env="$work/portal-no-ip.env"
+: > "$env"
+(unset PORTAL_URL; lan_portal_url_default "$env" 0.0.0.0 "" 7101 > /dev/null)
+check "no LAN IP saves no portal URL" "" "$(env_file_value "$env" PORTAL_URL)"
+# docker-build.sh passes ${PORTAL_PORT:-7101}: the portal host port docker-compose.yml publishes.
+check "docker-compose.yml publishes the portal on PORTAL_PORT, default 7101" 1 \
+  "$(grep -cF "'\${BIND_IP:-127.0.0.1}:\${PORTAL_PORT:-7101}:8080'" "$SCRIPT_DIR/../docker-compose.yml")"
+
+echo "docker-build: $passes passed, $failures failed"
 [ "$failures" -eq 0 ]

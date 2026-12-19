@@ -53,10 +53,12 @@ function makeChain() {
   return chain;
 }
 
+const { announceAuditChange } = vi.hoisted(() => ({ announceAuditChange: vi.fn() }));
 vi.mock('@evtivity/database', async () => ({
   // The real SQLSTATE readers, so the mocked errors map as in production.
   ...(await vi.importActual<Record<string, unknown>>('../../../database/src/lib/pg-errors.js')),
   currentAuditViaAi: () => undefined,
+  announceAuditChange,
   isDriverRfidSelfServiceEnabled: vi.fn(async () => true),
   isFleetEnabled: vi.fn(async () => true),
   db: {
@@ -1062,9 +1064,12 @@ describe('bulkSetActive', () => {
     // 4. update stationLocalAuthVersions
     setupDbResults(updatedRows, [], [{ stationId: 'sta_1' }], []);
 
+    announceAuditChange.mockClear();
     const result = await bulkSetActive(['t1', 't2'], false, { type: 'operator', userId: 'usr_1' });
 
     expect(result).toEqual({ updated: 2 });
+    // The audit batch was written on the pool: the History tabs refresh at once.
+    expect(announceAuditChange.mock.calls).toEqual([[]]);
     expect(dispatchDriverNotification).toHaveBeenCalledWith(
       expect.anything(),
       'token.Deactivated',
@@ -1524,6 +1529,9 @@ describe('importTokensCsv', () => {
 
     expect(result.imported).toBe(2);
     expect(result.errors).toEqual([]);
+    // The audit rows were written in the import transaction (the client's
+    // begin holds the notice until the commit, after-commit.test.ts).
+    expect(announceAuditChange).toHaveBeenCalled();
   });
 
   it('returns errors for rows with missing fields', async () => {

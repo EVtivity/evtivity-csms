@@ -24,6 +24,7 @@ vi.mock('@evtivity/database', async () => {
   h.fake = createFakeDb();
   return fakeDatabaseModule(h.fake, {
     redactAuditPayload: (v: unknown) => ({ redacted: v }),
+    announceAuditChange: () => undefined,
     writeAudit: (_cfg: unknown, args: Record<string, unknown>) => {
       h.audits.push(args);
       return Promise.resolve();

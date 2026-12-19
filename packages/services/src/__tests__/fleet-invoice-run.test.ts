@@ -38,7 +38,13 @@ const h = vi.hoisted(
   }),
 );
 
+const { announceInvoiceChange, announceLedgerChange } = vi.hoisted(() => ({
+  announceInvoiceChange: vi.fn(),
+  announceLedgerChange: vi.fn(),
+}));
 vi.mock('@evtivity/database', () => ({
+  announceInvoiceChange,
+  announceLedgerChange,
   client: vi.fn((strings: TemplateStringsArray, ...values: unknown[]) => {
     const text = strings.join('?').replace(/\s+/g, ' ');
     h.statements.push({ text, values });
@@ -668,6 +674,7 @@ describe('sendFleetInvoiceOverdueNotice', () => {
     const claim = h.statements.find((s) => s.text.includes('UPDATE invoices'));
     expect(claim?.text).toContain('overdue_notice_sent_at IS NULL');
     expect(claim?.text).toContain("status = 'issued'");
+    expect(announceInvoiceChange).toHaveBeenCalledTimes(1);
     const calls = vi.mocked(dispatchSystemNotification).mock.calls;
     expect(calls.map((c) => (c[2] as { email: string }).email)).toEqual([
       'ap@acme.test',

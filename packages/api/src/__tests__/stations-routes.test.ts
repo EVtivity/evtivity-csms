@@ -46,6 +46,16 @@ const { mockSetStationDisabled, mockSendAvailability, mockRecordSessionEndReques
 );
 
 // The AI insights scope reads the database; these tests cover the routes only.
+// The Monitoring Rules refresh notice reads the station's site: kept out of the
+// mocked query sequence (variable-monitoring-announce.test.ts covers it).
+const { announceMonitoringRulesChange } = vi.hoisted(() => ({
+  announceMonitoringRulesChange: vi.fn(() => Promise.resolve()),
+}));
+vi.mock('@evtivity/services/variable-monitoring', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@evtivity/services/variable-monitoring')>()),
+  announceMonitoringRulesChange,
+}));
+
 vi.mock('../services/ai-insight-scope.service.js', () => ({
   initialSiteAiInsightsSelected: vi.fn().mockResolvedValue(true),
   isOutsideAiInsightScope: () => false,
@@ -3191,6 +3201,12 @@ describe('Station routes - handler logic', () => {
 
       expect(response.statusCode).toBe(201);
       expect(response.json().status).toBe('active');
+      // The Monitoring Rules table refreshes once, after the station answered:
+      // no database read before the command is sent.
+      expect(announceMonitoringRulesChange).toHaveBeenCalledTimes(1);
+      expect(announceMonitoringRulesChange.mock.invocationCallOrder[0]).toBeGreaterThan(
+        sendMock.mock.invocationCallOrder[0] ?? Infinity,
+      );
       expect(sendMock).toHaveBeenCalledWith(
         'STATION-001',
         'SetVariableMonitoring',

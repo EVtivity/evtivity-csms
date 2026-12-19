@@ -6,6 +6,7 @@ import { sql } from 'drizzle-orm';
 import type { PgTable } from 'drizzle-orm/pg-core';
 import type { AiAuditVia } from '@evtivity/lib/ai-proposals';
 import { maskUrlPassword } from '@evtivity/ocpp-protocol/secret-config';
+import { announceCsmsEvent } from '@evtivity/lib/csms-event-announcer';
 import { db as defaultDb } from '../config.js';
 import { localAuthListAuditLog, stationAuditLog } from '../schema/audit.js';
 
@@ -175,6 +176,9 @@ export async function writeAudit(
     // We type the helper input loosely so callers don't have to import the
     // narrow per-table type; the runtime shape matches every audit table.
     await db.insert(config.table).values(values as never);
+    // The Audit page and the History tabs refresh: at once on the pool, at the
+    // commit of a caller's transaction (the client's begin holds the notice).
+    announceAuditChange();
   } catch (err) {
     if (logger != null) {
       logger.warn(
@@ -183,6 +187,16 @@ export async function writeAudit(
       );
     }
   }
+}
+
+/**
+ * Refreshes the Audit page and every History tab (`audit.changed` on
+ * csms_events, audit:read, all-site users only: owner decision 2026-12-18, D1).
+ * Ids only: the notice names no entity, table or actor. Coalesced by the
+ * announcer; inside a transaction it waits for the commit.
+ */
+export function announceAuditChange(): void {
+  announceCsmsEvent('audit.changed', { eventType: 'audit.changed' });
 }
 
 // The audit tables whose rows are stamped with the station's site at write time.

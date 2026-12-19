@@ -15,7 +15,9 @@ import {
   GUEST_IP_RATE_LIMIT,
   GUEST_SESSION_RATE_LIMIT,
 } from '../lib/rate-limiters.js';
-import type { StatusCheckResult } from '../lib/station-status-check.js';
+import type { ObservedStatusCheckResult } from '../lib/station-status-check.js';
+
+const AT = '2026-06-04 00:00:00.000+00';
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -82,10 +84,10 @@ describe('status check budget per client', () => {
   });
 
   it('runs one status check for every caller that arrives while it runs', async () => {
-    let release: (v: StatusCheckResult) => void = () => undefined;
+    let release: (v: ObservedStatusCheckResult) => void = () => undefined;
     const run = vi.fn(
       () =>
-        new Promise<StatusCheckResult>((resolve) => {
+        new Promise<ObservedStatusCheckResult>((resolve) => {
           release = resolve;
         }),
     );
@@ -93,8 +95,8 @@ describe('status check budget per client', () => {
     const second = shareStatusCheck('sta_share', 1, run);
     expect(pendingStatusCheck('sta_share', 1)).toBe(first);
     expect(second).toBe(first);
-    release({ status: 'Available' });
-    await expect(first).resolves.toEqual({ status: 'Available' });
+    release({ status: 'Available', observedAt: AT });
+    await expect(first).resolves.toEqual({ status: 'Available', observedAt: AT });
     expect(run).toHaveBeenCalledTimes(1);
     expect(pendingStatusCheck('sta_share', 1)).toBeNull();
   });
@@ -106,29 +108,34 @@ describe('connector status cache', () => {
   });
 
   it('stores and returns a status without error', () => {
-    setCachedConnectorStatus('sta_b', 2, { status: 'Available' });
-    expect(getCachedConnectorStatus('sta_b', 2)).toEqual({ status: 'Available' });
+    setCachedConnectorStatus('sta_b', 2, { status: 'Available', observedAt: AT });
+    expect(getCachedConnectorStatus('sta_b', 2)).toEqual({ status: 'Available', observedAt: AT });
   });
 
   it('stores and returns a failed check with its error code', () => {
-    setCachedConnectorStatus('sta_c', 3, { status: null, errorCode: 'STATUS_CHECK_TIMEOUT' });
+    setCachedConnectorStatus('sta_c', 3, {
+      status: null,
+      errorCode: 'STATUS_CHECK_TIMEOUT',
+      observedAt: AT,
+    });
     expect(getCachedConnectorStatus('sta_c', 3)).toEqual({
       status: null,
       errorCode: 'STATUS_CHECK_TIMEOUT',
+      observedAt: AT,
     });
   });
 
   it('expires cached entries after the 30s TTL', () => {
-    setCachedConnectorStatus('sta_d', 4, { status: 'Occupied' });
+    setCachedConnectorStatus('sta_d', 4, { status: 'Occupied', observedAt: AT });
     vi.advanceTimersByTime(31_000);
     expect(getCachedConnectorStatus('sta_d', 4)).toBeNull();
   });
 
   it('keys cache by (stationId, evseId) so different EVSEs do not collide', () => {
-    setCachedConnectorStatus('sta_e', 1, { status: 'Available' });
-    setCachedConnectorStatus('sta_e', 2, { status: 'Faulted' });
-    expect(getCachedConnectorStatus('sta_e', 1)).toEqual({ status: 'Available' });
-    expect(getCachedConnectorStatus('sta_e', 2)).toEqual({ status: 'Faulted' });
+    setCachedConnectorStatus('sta_e', 1, { status: 'Available', observedAt: AT });
+    setCachedConnectorStatus('sta_e', 2, { status: 'Faulted', observedAt: AT });
+    expect(getCachedConnectorStatus('sta_e', 1)).toEqual({ status: 'Available', observedAt: AT });
+    expect(getCachedConnectorStatus('sta_e', 2)).toEqual({ status: 'Faulted', observedAt: AT });
   });
 });
 

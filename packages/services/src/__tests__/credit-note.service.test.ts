@@ -84,6 +84,10 @@ const h = vi.hoisted(() => {
   return { state, table, selectChain, insertChain, updateChain };
 });
 
+const { announceInvoiceChange, announceLedgerChange } = vi.hoisted(() => ({
+  announceInvoiceChange: vi.fn(),
+  announceLedgerChange: vi.fn(),
+}));
 vi.mock('@evtivity/database', () => {
   const db = {
     select: vi.fn(() => h.selectChain()),
@@ -92,6 +96,8 @@ vi.mock('@evtivity/database', () => {
     transaction: vi.fn((cb: (tx: unknown) => unknown) => cb(db)),
   };
   return {
+    announceInvoiceChange,
+    announceLedgerChange,
     db,
     invoices: h.table('invoices'),
     invoiceLineItems: h.table('invoiceLineItems'),
@@ -249,6 +255,8 @@ describe('creditInvoice', () => {
     const result = await creditInvoice('inv_1', 'Wrong tariff');
     // Its invoice decided on no e-invoice: no read after the commit.
     expect(einvoiceStore.generateIssuedEInvoice).not.toHaveBeenCalled();
+    // The credit note insert and the credited invoice update, both in the transaction.
+    expect(announceInvoiceChange).toHaveBeenCalledTimes(2);
 
     const [note] = h.state.inserted['invoices'] ?? [];
     expect(note).toMatchObject({

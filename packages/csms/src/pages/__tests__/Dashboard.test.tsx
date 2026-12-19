@@ -2424,15 +2424,13 @@ describe('Dashboard worker charts', () => {
     for (const id of WORKER_TEST_IDS) expect(within(charts).getByTestId(id)).toBeTruthy();
     await waitFor(() => {
       expect(requested).toEqual(
-        expect.arrayContaining([
-          `${WORKER_PATH}?parts=queues`,
-          `${WORKER_PATH}?parts=hours`,
-          `${WORKER_PATH}?parts=crons`,
-        ]),
+        expect.arrayContaining([`${WORKER_PATH}?parts=queues`, `${WORKER_PATH}?parts=hours`]),
       );
     });
-    // The queue and duration charts share one request.
+    // The queue and duration charts share one request; the cron card reads its own pages
+    // (CronJobsCard.test.tsx), so the Dashboard sends no crons request.
     expect(requested.filter((p) => p === `${WORKER_PATH}?parts=queues`)).toHaveLength(1);
+    expect(requested.some((p) => p.includes('parts=crons'))).toBe(false);
   });
 
   it('shows and offers them only with logs:read', async () => {

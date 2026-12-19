@@ -46,6 +46,9 @@ vi.mock('@evtivity/database', async (importOriginal) => {
   return { ...actual, db };
 });
 
+const { announceCsmsEvent } = vi.hoisted(() => ({ announceCsmsEvent: vi.fn() }));
+vi.mock('@evtivity/lib/csms-event-announcer', () => ({ announceCsmsEvent }));
+
 const {
   LOW_SIGNAL_READ_TTL_MS,
   lowSignalReadExpired,
@@ -271,6 +274,29 @@ describe('syncStationLowSignalMonitor', () => {
     });
     expect(deleted).toEqual([]);
     expect(published).toEqual([]);
+  });
+
+  it('refreshes the Monitoring Rules table of the station after a sync', async () => {
+    announceCsmsEvent.mockClear();
+    storedRows.push(row({}));
+    const off = { stationSignalEnabled: true, signalAlertBelowDbm: null };
+    await syncStationLowSignalMonitor(station, off, deps);
+    expect(announceCsmsEvent).toHaveBeenCalledTimes(1);
+    expect(announceCsmsEvent).toHaveBeenCalledWith('station.monitoringRules:sta_1', {
+      eventType: 'station.monitoringRules',
+      stationId: 'sta_1',
+      siteId: null,
+      sessionId: null,
+    });
+  });
+
+  it('refreshes the Monitoring Rules table also when the sync fails', async () => {
+    announceCsmsEvent.mockClear();
+    db.select.mockImplementationOnce(() => {
+      throw new Error('db down');
+    });
+    await expect(syncStationLowSignalMonitor(station, wanted, deps)).rejects.toThrow('db down');
+    expect(announceCsmsEvent).toHaveBeenCalledTimes(1);
   });
 
   it('marks the rows of an offline station for clearing at its next boot when switched off', async () => {

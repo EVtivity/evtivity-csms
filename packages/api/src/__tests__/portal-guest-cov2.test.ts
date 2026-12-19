@@ -172,7 +172,9 @@ vi.mock('@evtivity/services/ocpp-command', async (importOriginal) => ({
 
 vi.mock('../lib/station-status-check.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../lib/station-status-check.js')>()),
-  triggerAndWaitForStatus: vi.fn().mockResolvedValue({ status: 'available' }),
+  triggerAndWaitForStatus: vi
+    .fn()
+    .mockResolvedValue({ status: 'available', observedAt: '2026-06-04T00:00:00.000Z' }),
 }));
 
 vi.mock('../lib/session-limit.js', () => ({ sessionLimitReached: vi.fn(async () => null) }));
@@ -380,7 +382,10 @@ describe('Portal guest routes - gates and history', () => {
     it('caches the fresh result for the next caller', async () => {
       setupDbResults([{ id: 'sta_ok', stationId: 'CS-OK', isOnline: true, ocppProtocol: null }]);
       vi.mocked(db.execute).mockResolvedValueOnce([{ connector_id: 2 }] as never);
-      vi.mocked(triggerAndWaitForStatus).mockResolvedValueOnce({ status: 'available' });
+      vi.mocked(triggerAndWaitForStatus).mockResolvedValueOnce({
+        status: 'available',
+        observedAt: '2026-06-04T00:00:00.000Z',
+      });
       const response = await app.inject({
         method: 'POST',
         url: '/portal/guest/check-status/CS-OK/1',
@@ -389,6 +394,7 @@ describe('Portal guest routes - gates and history', () => {
       expect(triggerAndWaitForStatus).toHaveBeenCalledWith('CS-OK', 1, 2, 'sta_ok', undefined);
       expect(mockSetCachedConnectorStatus).toHaveBeenCalledWith('CS-OK', 1, {
         status: 'available',
+        observedAt: '2026-06-04T00:00:00.000Z',
       });
     });
   });

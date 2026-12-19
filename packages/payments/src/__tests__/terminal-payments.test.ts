@@ -33,6 +33,20 @@ const tables = {
   webhookEvents: memoryTable('we'),
 };
 
+const { announceCsmsEvent } = vi.hoisted(() => ({ announceCsmsEvent: vi.fn() }));
+vi.mock('@evtivity/lib/csms-event-announcer', () => ({ announceCsmsEvent }));
+// The notice of a transaction of terminal trm_1, stamped with site sit_1.
+const TERMINAL_NOTICE = [
+  'paymentTerminal:trm_1',
+  {
+    eventType: 'paymentTerminal.transactionChanged',
+    terminalId: 'trm_1',
+    siteId: 'sit_1',
+    stationId: null,
+    sessionId: null,
+  },
+];
+
 vi.mock('@evtivity/database', () => ({
   db: mem.client,
   getCompanyCurrency: h.getCompanyCurrency,
@@ -221,8 +235,12 @@ describe('startTerminalPayment', () => {
 
   it('stores the row first, then starts the hold of the site amount keyed by the row id', async () => {
     mem.tables['pt'] = [terminal()];
+    announceCsmsEvent.mockClear();
     const out = await startTerminalPayment({ ...input, receiptEmail: 'a@b.example' }, ctx);
     expect(out.kind).toBe('started');
+    // The terminal's payments list refreshes after each write (the stored row,
+    // then the provider answer), site-scoped by the stamped site, ids only.
+    expect(announceCsmsEvent.mock.calls).toEqual([TERMINAL_NOTICE, TERMINAL_NOTICE]);
     const stored = rows()[0]!;
     expect(stored).toMatchObject({
       state: 'presenting',
@@ -728,6 +746,7 @@ describe('refundTerminalRecordLocked', () => {
   const tx = mem.client as never;
 
   it('answers missing_payment_id and not_configured before any call', async () => {
+    announceCsmsEvent.mockClear();
     expect(
       await refundTerminalRecordLocked(
         tx,
@@ -747,6 +766,8 @@ describe('refundTerminalRecordLocked', () => {
         ctx,
       ),
     ).toEqual({ status: 'not_configured', providerId: 'simulated' });
+    // Nothing written: no notice.
+    expect(announceCsmsEvent).not.toHaveBeenCalled();
   });
 
   it('refunds in full with the refund key and marks the row refunded', async () => {
@@ -761,6 +782,8 @@ describe('refundTerminalRecordLocked', () => {
     );
     expect(provider.refund).toHaveBeenCalledWith('ref_1', 1000, 'terminal_refund_ref_1_0_1000');
     expect(out).toMatchObject({ status: 'refunded', full: true, refundedNowCents: 1000 });
+    // The refunded row refreshes its terminal's payments list (after the caller's commit).
+    expect(announceCsmsEvent.mock.calls).toContainEqual(TERMINAL_NOTICE);
     expect(h.markRefunded).toHaveBeenCalledWith(
       12,
       expect.objectContaining({ refundedTotalCents: 1000, full: true, actionReason: 'full' }),

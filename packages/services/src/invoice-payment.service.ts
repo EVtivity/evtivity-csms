@@ -18,6 +18,8 @@ import {
   receivedPaymentRequests,
   getCompanyCurrency,
   writeAudit,
+  announceInvoiceChange,
+  announceLedgerChange,
 } from '@evtivity/database';
 import type { AuditActor } from '@evtivity/database';
 import { AppError, createLogger } from '@evtivity/lib';
@@ -260,6 +262,7 @@ async function applyInvoiceDelta(
     })
     .where(and(eq(invoices.id, invoice.id), eq(invoices.amountPaidCents, invoice.amountPaidCents)))
     .returning();
+  announceInvoiceChange();
   // The row is locked, so its sum cannot have changed since the read.
   if (updated == null) throw new Error(`Invoice ${invoice.id} changed while it was locked`);
   return updated;
@@ -402,6 +405,7 @@ async function allocateLocked(
         amountCents: request.amountCents,
       })
       .returning();
+    announceLedgerChange();
     if (allocation == null) throw new Error('Failed to insert the payment allocation');
     const updated = await applyInvoiceDelta(
       tx,
@@ -473,6 +477,7 @@ async function releaseLocked(
         ),
       )
       .returning();
+    announceLedgerChange();
     if (released == null) refuse('allocationReleased', 409, 'The allocation was already released');
     const invoice = locked.get(row.invoiceId);
     if (invoice == null)
@@ -647,6 +652,7 @@ export async function recordPayment(
         where: sql`request_id IS NOT NULL`,
       })
       .returning();
+    announceLedgerChange();
     // A concurrent request with the same id committed first: nothing is written here.
     if (payment == null) return null;
     audit.push({
@@ -975,6 +981,7 @@ async function reverseOnce(
         .set({ reversedAt: new Date(), reversedReason: why, updatedAt: new Date() })
         .where(and(eq(receivedPayments.id, payment.id), isNull(receivedPayments.reversedAt)))
         .returning();
+      announceLedgerChange();
       if (reversed == null) refuse('alreadyReversed', 409, 'The payment was reversed');
       audit.push({
         table: 'payment',
@@ -1057,6 +1064,7 @@ async function refundOnce(
         ),
       )
       .returning();
+    announceLedgerChange();
     if (updated == null) throw new Error(`Payment ${payment.id} changed while it was locked`);
     audit.push({
       table: 'payment',
@@ -1122,6 +1130,7 @@ export async function payInvoiceOutstanding(
         recordedByUserId: actor.actorUserId ?? null,
       })
       .returning();
+    announceLedgerChange();
     if (payment == null) throw new Error('Failed to insert the payment');
     audit.push({
       table: 'payment',
@@ -1243,6 +1252,7 @@ export async function allocateProviderPayment(
         ...payerOf(invoice),
       })
       .returning();
+    announceLedgerChange();
     if (payment == null) throw new Error('Failed to insert the provider payment');
     audit.push({
       table: 'payment',

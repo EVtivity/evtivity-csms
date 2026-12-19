@@ -1,7 +1,7 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import type { StatusCheckResult } from './station-status-check.js';
+import type { ObservedStatusCheckResult } from './station-status-check.js';
 import { clientAddressKey } from '@evtivity/lib/ip-address';
 
 const stationCheckRateLimit = new Map<string, number[]>();
@@ -52,13 +52,13 @@ export function stationCheckRateLimitSize(): number {
 // The status check running for a (stationId, evseId), so parallel requests
 // before the first reply share one TriggerMessage instead of each sending one
 // (the status cache covers only the time after the reply).
-const inFlightStatusChecks = new Map<string, Promise<StatusCheckResult>>();
+const inFlightStatusChecks = new Map<string, Promise<ObservedStatusCheckResult>>();
 
 /** The status check running for this EVSE, or null. A caller that joins it is not charged. */
 export function pendingStatusCheck(
   stationId: string,
   evseId: number,
-): Promise<StatusCheckResult> | null {
+): Promise<ObservedStatusCheckResult> | null {
   return inFlightStatusChecks.get(statusCacheKey(stationId, evseId)) ?? null;
 }
 
@@ -66,8 +66,8 @@ export function pendingStatusCheck(
 export function shareStatusCheck(
   stationId: string,
   evseId: number,
-  run: () => Promise<StatusCheckResult>,
-): Promise<StatusCheckResult> {
+  run: () => Promise<ObservedStatusCheckResult>,
+): Promise<ObservedStatusCheckResult> {
   const key = statusCacheKey(stationId, evseId);
   const pending = inFlightStatusChecks.get(key);
   if (pending != null) return pending;
@@ -83,8 +83,10 @@ export function shareStatusCheck(
 // sites: once 5 drivers request a status refresh in 60s every subsequent
 // driver gets 429 and cannot complete the pre-start flow. With this cache,
 // drivers within the window get the most recent freshly-pulled status instead
-// of being locked out.
-type CachedStatus = StatusCheckResult & { cachedAt: number };
+// of being locked out. A cache hit serves this entry only while the station
+// has reported nothing newer for the connector (cachedStatusUnlessNewer in
+// station-status-check.ts compares observedAt with the stored row).
+type CachedStatus = ObservedStatusCheckResult & { cachedAt: number };
 const statusCheckCache = new Map<string, CachedStatus>();
 const STATUS_CACHE_TTL_MS = 30_000;
 
@@ -95,7 +97,7 @@ function statusCacheKey(stationId: string, evseId: number): string {
 export function getCachedConnectorStatus(
   stationId: string,
   evseId: number,
-): StatusCheckResult | null {
+): ObservedStatusCheckResult | null {
   const key = statusCacheKey(stationId, evseId);
   const cached = statusCheckCache.get(key);
   if (cached == null) return null;
@@ -104,14 +106,14 @@ export function getCachedConnectorStatus(
     return null;
   }
   return cached.errorCode != null
-    ? { status: null, errorCode: cached.errorCode }
-    : { status: cached.status };
+    ? { status: null, errorCode: cached.errorCode, observedAt: cached.observedAt }
+    : { status: cached.status, observedAt: cached.observedAt };
 }
 
 export function setCachedConnectorStatus(
   stationId: string,
   evseId: number,
-  result: StatusCheckResult,
+  result: ObservedStatusCheckResult,
 ): void {
   statusCheckCache.set(statusCacheKey(stationId, evseId), { ...result, cachedAt: Date.now() });
 }

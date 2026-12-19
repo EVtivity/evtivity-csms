@@ -47,6 +47,7 @@ const mocks = vi.hoisted(() => ({
   sessionCdrParts: vi.fn(),
   createCreditCdr: vi.fn(),
   notifyRoamingCdrChanged: vi.fn(),
+  announceSyncLogChange: vi.fn(),
 }));
 
 vi.mock('@evtivity/database', () => {
@@ -67,7 +68,10 @@ vi.mock('@evtivity/database', () => {
     createCreditCdr: mocks.createCreditCdr,
   };
 });
-vi.mock('../lib/pubsub.js', () => ({ notifyRoamingCdrChanged: mocks.notifyRoamingCdrChanged }));
+vi.mock('../lib/pubsub.js', () => ({
+  notifyRoamingCdrChanged: mocks.notifyRoamingCdrChanged,
+  announceSyncLogChange: mocks.announceSyncLogChange,
+}));
 vi.mock('../lib/outbound-token.js', () => ({ getOutboundToken: mocks.getOutboundToken }));
 vi.mock('../lib/ocpi-client.js', () => ({
   OcpiClient: vi.fn(function OcpiClient() {

@@ -25,6 +25,7 @@ import { subscribeOcppEventSettingsInvalidation } from './server/notification-di
 import { subscribePncCommands } from './services/pki/root-certificate-refresh.js';
 import { startSessionEndSweep, subscribeSessionEndRequests } from './server/csms-session-end.js';
 import { setAuthorizeLogPubSub } from './authorization/authorize-log.js';
+import { setCsmsEventPublisher } from '@evtivity/lib/csms-event-announcer';
 import { setSimulatedEventSink } from './lib/payments.js';
 import { queueSimulatedSink } from '@evtivity/payments';
 import { closeJobQueues, initJobQueues } from '@evtivity/lib/job-queues';
@@ -128,6 +129,8 @@ async function start(): Promise<void> {
 
   pubsub = new RedisPubSubClient(REDIS_URL);
   setAuthorizeLogPubSub(pubsub);
+  // List refresh notices of the services and writers this process calls (csms_events).
+  setCsmsEventPublisher(pubsub);
 
   // Create a separate Redis client for the connection registry (not the pub/sub client)
   registryRedis = createRedisClient(REDIS_URL, 'connection-registry');

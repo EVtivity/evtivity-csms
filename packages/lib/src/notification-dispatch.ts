@@ -39,6 +39,7 @@ import {
 } from './template-safety.js';
 import type { PubSubClient } from './pubsub.js';
 import { canonicalPhone, normalizeE164 } from './phone.js';
+import { announceCsmsEvent } from './csms-event-announcer.js';
 
 export { normalizeE164 };
 
@@ -1474,6 +1475,12 @@ export async function recordNotificationAttempt(
     INSERT INTO notifications (channel, recipient, subject, body, status, event_type, sent_at, metadata)
     VALUES (${args.channel}, ${args.recipient}, ${args.subject}, ${args.body}, ${args.status}, ${args.eventType}, NOW(), ${sql.json(args.metadata)})
   `;
+  // The Email, SMS and Push Log tabs refresh (channel only: never the
+  // recipient, subject or body). The insert above has committed.
+  announceCsmsEvent(`notification.logged:${args.channel}`, {
+    eventType: 'notification.logged',
+    channel: args.channel,
+  });
 }
 
 // --- System notification dispatch ---

@@ -6,16 +6,14 @@ import Fastify from 'fastify';
 import type { FastifyInstance } from 'fastify';
 
 const insertValues = vi.fn();
-const publish = vi.fn();
+const { announceCsmsEvent } = vi.hoisted(() => ({ announceCsmsEvent: vi.fn() }));
 
 vi.mock('@evtivity/database', () => ({
   db: { insert: vi.fn(() => ({ values: insertValues })) },
   accessLogs: {},
 }));
 
-vi.mock('@evtivity/lib/pubsub-instance', () => ({
-  getPubSub: () => ({ publish }),
-}));
+vi.mock('@evtivity/lib/csms-event-announcer', () => ({ announceCsmsEvent }));
 
 import { registerApiAccessLog } from '../plugins/api-access-log.js';
 
@@ -47,7 +45,7 @@ describe('API access log', () => {
 
   beforeEach(async () => {
     insertValues.mockReset().mockResolvedValue(undefined);
-    publish.mockReset().mockResolvedValue(undefined);
+    announceCsmsEvent.mockReset();
     ({ app, warn } = await buildApp());
   });
 
@@ -111,21 +109,33 @@ describe('API access log', () => {
     );
   });
 
-  it('logs a failed SSE publish at warn', async () => {
-    publish.mockRejectedValue(new Error('redis down'));
+  it('sends no refresh notice when the write fails', async () => {
+    insertValues.mockRejectedValue(new Error('violates foreign key constraint'));
 
     await app.inject({ method: 'GET', url: '/v1/things' });
     await flush();
 
-    expect(warn).toHaveBeenCalledWith(expect.anything(), 'API access log SSE publish failed');
+    expect(announceCsmsEvent).not.toHaveBeenCalled();
   });
 
-  it('publishes the SSE refresh at most once per throttle window', async () => {
+  it('announces each written row through the coalescing announcer, after the write', async () => {
+    let finishWrite: () => void = () => undefined;
+    insertValues.mockImplementationOnce(
+      () => new Promise<void>((resolve) => (finishWrite = resolve)),
+    );
     await app.inject({ method: 'GET', url: '/v1/things' });
+    await flush();
+    // The row is not written yet: no notice.
+    expect(announceCsmsEvent).not.toHaveBeenCalled();
+    finishWrite();
     await app.inject({ method: 'GET', url: '/v1/things' });
     await flush();
 
     expect(insertValues).toHaveBeenCalledTimes(2);
-    expect(publish).toHaveBeenCalledTimes(1);
+    // The announcer (csms-event-announcer.test.ts) coalesces the 'access.log:api' key.
+    expect(announceCsmsEvent.mock.calls).toEqual([
+      ['access.log:api', { eventType: 'access.log', category: 'api' }],
+      ['access.log:api', { eventType: 'access.log', category: 'api' }],
+    ]);
   });
 });

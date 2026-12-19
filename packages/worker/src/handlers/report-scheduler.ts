@@ -25,6 +25,7 @@ import { reportFiltersForPeriod, reportPeriodText } from '@evtivity/services/rep
 import { getNotificationSettings, sendEmail, renderTemplate, wrapEmailHtml } from '@evtivity/lib';
 import type { EmailAttachment, RenderedTemplate } from '@evtivity/lib';
 import { isUiLanguage } from '@evtivity/lib/languages';
+import { announceCsmsEvent } from '@evtivity/lib/csms-event-announcer';
 import { API_TEMPLATES_DIR } from '@evtivity/services/template-dirs';
 import { enqueueReport } from '../report-worker.js';
 
@@ -209,6 +210,11 @@ async function runOneSchedule(
         INSERT INTO notifications (channel, recipient, subject, body, status, event_type, sent_at, metadata)
         VALUES ('email', ${recipientEmail}, ${rendered.subject}, ${storedBody}, ${ok ? 'sent' : 'failed'}, 'report.Scheduled', NOW(), ${client.json({ scheduleId: schedule.id })})
       `;
+      // The Email Log tab refresh (as recordNotificationAttempt does).
+      announceCsmsEvent('notification.logged:email', {
+        eventType: 'notification.logged',
+        channel: 'email',
+      });
     }
   } catch (err: unknown) {
     log.error({ scheduleId: schedule.id, error: err }, 'Failed to run scheduled report');

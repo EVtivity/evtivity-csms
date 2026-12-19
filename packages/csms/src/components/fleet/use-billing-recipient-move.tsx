@@ -10,6 +10,7 @@ import { useToast } from '@/components/ui/toast';
 import { api } from '@/lib/api';
 import { useHasCompanyWidePermission } from '@/lib/auth';
 import { getErrorMessage } from '@/lib/error-message';
+import { fleetSessionsKey } from '@/lib/list-query-keys';
 
 interface MoveRequest {
   recipient: BillingRecipient;
@@ -56,6 +57,8 @@ export function useBillingRecipientMove(fleetId: string, period: string): Billin
         title: t('billingRecipient.movedCount', { count: result.movedCount }),
       });
       void queryClient.invalidateQueries({ queryKey: ['fleets', fleetId] });
+      // The moved sessions show their new billing recipient on the Sessions tab.
+      void queryClient.invalidateQueries({ queryKey: fleetSessionsKey(fleetId) });
     },
     onError: (err: unknown) => {
       toast({

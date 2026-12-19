@@ -179,7 +179,9 @@ vi.mock('@evtivity/services/ocpp-command', async (importOriginal) => ({
 
 vi.mock('../lib/station-status-check.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../lib/station-status-check.js')>()),
-  triggerAndWaitForStatus: vi.fn().mockResolvedValue({ status: 'available' }),
+  triggerAndWaitForStatus: vi
+    .fn()
+    .mockResolvedValue({ status: 'available', observedAt: '2026-06-04T00:00:00.000Z' }),
 }));
 
 vi.mock('../lib/session-limit.js', () => ({ sessionLimitReached: vi.fn(async () => null) }));
@@ -1955,6 +1957,7 @@ describe('Portal guest routes - handler logic', () => {
       vi.mocked(triggerAndWaitForStatus).mockResolvedValueOnce({
         status: null,
         errorCode: 'STATUS_CHECK_REJECTED',
+        observedAt: '2026-06-04T00:00:00.000Z',
       });
       const response = await app.inject({
         method: 'POST',
@@ -1972,7 +1975,10 @@ describe('Portal guest routes - handler logic', () => {
         { id: 'sta_ok', stationId: 'CS-GOK', isOnline: true, ocppProtocol: 'ocpp1.6' },
       ]);
       vi.mocked(db.execute).mockResolvedValueOnce([{ connector_id: 1 }] as never);
-      vi.mocked(triggerAndWaitForStatus).mockResolvedValueOnce({ status: 'preparing' });
+      vi.mocked(triggerAndWaitForStatus).mockResolvedValueOnce({
+        status: 'preparing',
+        observedAt: '2026-06-04T00:00:00.000Z',
+      });
       const response = await app.inject({
         method: 'POST',
         url: '/portal/guest/check-status/CS-GOK/1',

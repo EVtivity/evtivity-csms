@@ -32,6 +32,7 @@ import { useListSort, type ListSort } from '@/hooks/use-list-sort';
 import { PaymentStateBadge } from '@/components/invoices/PaymentStateBadge';
 import type { InvoicePaymentState } from '@/components/invoices/payment-labels';
 import { useListPage } from '@/hooks/use-list-page';
+import { driverInvoicesKey } from '@/lib/list-query-keys';
 
 /** The sort keys of `GET /v1/invoices` (`invoiceListSort` in the API). */
 const INVOICE_SORT_KEYS = [
@@ -113,7 +114,7 @@ export function DriverInvoicesTab({ driverId, timezone }: Props): React.JSX.Elem
   const [hasSubmitted, setHasSubmitted] = useState(false);
 
   const { data, isLoading, isError, refetch } = useQuery({
-    queryKey: ['drivers', driverId, 'invoices', page, limit, urlSort.params],
+    queryKey: [...driverInvoicesKey(driverId), page, limit, urlSort.params],
     queryFn: () =>
       api.get<{ data: DriverInvoiceRow[]; total: number }>(
         `/v1/invoices?driverId=${driverId}&page=${String(page)}&limit=${String(limit)}${
@@ -133,7 +134,7 @@ export function DriverInvoicesTab({ driverId, timezone }: Props): React.JSX.Elem
     onSuccess: () => {
       toast({ variant: 'success', title: t('invoices.generateSuccess') });
       resetGenerate();
-      void queryClient.invalidateQueries({ queryKey: ['drivers', driverId, 'invoices'] });
+      void queryClient.invalidateQueries({ queryKey: driverInvoicesKey(driverId) });
     },
     onError: (err: unknown) => {
       toast({ variant: 'destructive', title: getErrorMessage(err, t) });
@@ -261,10 +262,7 @@ export function DriverInvoicesTab({ driverId, timezone }: Props): React.JSX.Elem
                   </TableCell>
                   <TableCell>
                     <Badge variant={INVOICE_STATUS_VARIANT[inv.status]}>
-                      {t(
-                        // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion
-                        `invoices.status.${inv.status}` as never,
-                      )}
+                      {t(`invoices.status.${inv.status}`)}
                     </Badge>
                   </TableCell>
                   <TableCell>

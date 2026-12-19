@@ -161,8 +161,10 @@ export type {
   ReservationAuditActor,
   WriteReservationAuditArgs,
 } from './lib/reservation-audit.js';
+export { announceInvoiceChange, announceLedgerChange } from './lib/invoice-events.js';
 export {
   writeAudit,
+  announceAuditChange,
   redactAuditPayload,
   runWithAuditViaAi,
   currentAuditViaAi,

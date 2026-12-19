@@ -2,11 +2,14 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { PubSubClient } from '@evtivity/lib';
+import { announceCsmsEvent, setCsmsEventPublisher } from '@evtivity/lib/csms-event-announcer';
 
 let instance: PubSubClient | null = null;
 
 export function setPubSub(client: PubSubClient): void {
   instance = client;
+  // The list refresh notices of this process (announceCsmsEvent) use it too.
+  setCsmsEventPublisher(client);
 }
 
 export function getPubSub(): PubSubClient {
@@ -29,6 +32,15 @@ export function notifyRoamingSessionChanged(): void {
     .catch(() => {
       /* best-effort */
     });
+}
+
+/**
+ * Refreshes the partner sync log (`roaming.syncLog`, roaming:read, all-site
+ * users only), after a sync log row was written. Push and pull write one per
+ * exchange, so the announcer coalesces them.
+ */
+export function announceSyncLogChange(): void {
+  announceCsmsEvent('roaming.syncLog', { eventType: 'roaming.syncLog' });
 }
 
 export function notifyRoamingCdrChanged(): void {

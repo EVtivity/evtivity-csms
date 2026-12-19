@@ -49,6 +49,7 @@ import { useListSort, type ListSort } from '@/hooks/use-list-sort';
 import { useClientPage } from '@/hooks/use-client-page';
 import { useClientSort, type ClientSortAccessors } from '@/hooks/use-client-sort';
 import { useListPage } from '@/hooks/use-list-page';
+import { fleetInvoicesKey } from '@/lib/list-query-keys';
 
 /** The sort keys of `GET /v1/fleets/:id/invoices` (`fleetInvoiceListSort` in the API). */
 const FLEET_INVOICE_SORT_KEYS = [
@@ -512,10 +513,7 @@ function FleetUnbilledCard({
                     {' · '}
                     {session.driverName !== '' ? session.driverName : t('invoices.unknownDriver')}
                     {' · '}
-                    {t(
-                      // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion
-                      `fleets.invoices.excludedReasons.${session.reason}` as never,
-                    )}
+                    {t(`fleets.invoices.excludedReasons.${session.reason}`)}
                     {session.finalCostCents != null && session.reason === 'other_currency'
                       ? ` (${formatCents(session.finalCostCents, session.currency)})`
                       : ''}
@@ -588,7 +586,7 @@ function FleetInvoiceList({ fleetId }: { fleetId: string }): React.JSX.Element {
   const sortQuery = new URLSearchParams(urlSort.params).toString();
 
   const { data, isLoading, isError, refetch } = useQuery({
-    queryKey: ['fleets', fleetId, 'invoices', page, pageSize, recipientFilter, urlSort.params],
+    queryKey: [...fleetInvoicesKey(fleetId), page, pageSize, recipientFilter, urlSort.params],
     queryFn: () =>
       api.get<{ data: FleetInvoiceRow[]; total: number }>(
         `/v1/fleets/${fleetId}/invoices?page=${String(page)}&limit=${String(pageSize)}${
@@ -602,7 +600,7 @@ function FleetInvoiceList({ fleetId }: { fleetId: string }): React.JSX.Element {
     onSuccess: () => {
       toast({ variant: 'success', title: t('fleets.invoices.sent') });
       setSendTarget(null);
-      void queryClient.invalidateQueries({ queryKey: ['fleets', fleetId, 'invoices'] });
+      void queryClient.invalidateQueries({ queryKey: fleetInvoicesKey(fleetId) });
     },
     onError: (err: unknown) => {
       toast({ variant: 'destructive', title: getErrorMessage(err, t) });
@@ -732,10 +730,7 @@ function FleetInvoiceList({ fleetId }: { fleetId: string }): React.JSX.Element {
                       </TableCell>
                       <TableCell>
                         <Badge variant={INVOICE_STATUS_VARIANT[row.status]}>
-                          {t(
-                            // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion
-                            `invoices.status.${row.status}` as never,
-                          )}
+                          {t(`invoices.status.${row.status}`)}
                         </Badge>
                       </TableCell>
                       <TableCell>

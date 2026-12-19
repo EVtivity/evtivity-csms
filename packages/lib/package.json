@@ -290,6 +290,9 @@
     "./pubsub-instance": {
       "import": "./src/pubsub-instance.ts"
     },
+    "./csms-event-announcer": {
+      "import": "./src/csms-event-announcer.ts"
+    },
     "./job-queues": {
       "import": "./src/job-queues.ts"
     },

@@ -30,6 +30,7 @@ import {
   type SimGeneralSettings,
 } from '@evtivity/lib';
 import {
+  announceMonitoringRulesChange,
   monitorResultOutcome,
   setMonitoringDataItem,
   type MonitorRuleRow,
@@ -339,7 +340,7 @@ async function insertLowSignalRow(
  * cleared (online) and their rows deleted. An offline station keeps its rows and
  * gets its monitors after its boot.
  */
-export async function syncStationLowSignalMonitor(
+async function syncStationLowSignalMonitorWrites(
   station: SignalMonitorStation,
   settings: SignalSettings,
   deps: SignalMonitorDeps,
@@ -771,7 +772,7 @@ async function resendWithoutId(
  * a known id is read back. Then the station is followed up: switched off
  * meanwhile, the monitor is cleared; a threshold changed meanwhile, replaced.
  */
-export async function recordLowSignalMonitorResults(
+async function recordLowSignalMonitorResultsWrites(
   station: { id: string; stationId: string },
   request: Record<string, unknown> | undefined,
   response: Record<string, unknown> | undefined,
@@ -871,7 +872,7 @@ export async function recordLowSignalMonitorResults(
  * pending rows `error`, keeping their known id, so the next save or boot sends
  * them again; a monitor no longer wanted is then removed.
  */
-export async function recordLowSignalMonitorFailure(
+async function recordLowSignalMonitorFailureWrites(
   station: { id: string; stationId: string },
   request: Record<string, unknown> | undefined,
   error: string,
@@ -1022,7 +1023,7 @@ async function endReadWithoutMonitor(
  * holds no such monitor (N02.FR.06): it is sent again without an id. Any other
  * answer, or none, marks the rows `error`; the next save or boot sends them again.
  */
-export async function recordLowSignalReportResult(
+async function recordLowSignalReportResultWrites(
   station: { id: string; stationId: string },
   request: Record<string, unknown> | undefined,
   outcome: { response?: Record<string, unknown> | undefined; error?: string },
@@ -1144,7 +1145,7 @@ const OPERATOR_MONITOR_ONLY =
  * is one ends in `error`. A modem the last message of the report (tbc false)
  * does not list holds no such monitor (`endReadWithoutMonitor`).
  */
-export async function recordLowSignalMonitorReport(
+async function recordLowSignalMonitorReportWrites(
   station: { id: string; stationId: string },
   report: Record<string, unknown>,
   deps: SignalMonitorDeps,
@@ -1232,4 +1233,59 @@ async function endRemovalReads(
   const ids = [...clearIds].flatMap(([rowId, id]) => (deleted.has(rowId) ? [id] : []));
   if (ids.length > 0) await publish(station, 'ClearVariableMonitoring', { id: ids }, deps);
   return deleted.size;
+}
+
+/** `syncStationLowSignalMonitorWrites`, then the station's Monitoring Rules table refresh. */
+export async function syncStationLowSignalMonitor(
+  ...args: Parameters<typeof syncStationLowSignalMonitorWrites>
+): ReturnType<typeof syncStationLowSignalMonitorWrites> {
+  try {
+    return await syncStationLowSignalMonitorWrites(...args);
+  } finally {
+    void announceMonitoringRulesChange(args[0].id);
+  }
+}
+
+/** `recordLowSignalMonitorResultsWrites`, then the station's Monitoring Rules table refresh. */
+export async function recordLowSignalMonitorResults(
+  ...args: Parameters<typeof recordLowSignalMonitorResultsWrites>
+): ReturnType<typeof recordLowSignalMonitorResultsWrites> {
+  try {
+    return await recordLowSignalMonitorResultsWrites(...args);
+  } finally {
+    void announceMonitoringRulesChange(args[0].id);
+  }
+}
+
+/** `recordLowSignalMonitorFailureWrites`, then the station's Monitoring Rules table refresh. */
+export async function recordLowSignalMonitorFailure(
+  ...args: Parameters<typeof recordLowSignalMonitorFailureWrites>
+): ReturnType<typeof recordLowSignalMonitorFailureWrites> {
+  try {
+    return await recordLowSignalMonitorFailureWrites(...args);
+  } finally {
+    void announceMonitoringRulesChange(args[0].id);
+  }
+}
+
+/** `recordLowSignalReportResultWrites`, then the station's Monitoring Rules table refresh. */
+export async function recordLowSignalReportResult(
+  ...args: Parameters<typeof recordLowSignalReportResultWrites>
+): ReturnType<typeof recordLowSignalReportResultWrites> {
+  try {
+    return await recordLowSignalReportResultWrites(...args);
+  } finally {
+    void announceMonitoringRulesChange(args[0].id);
+  }
+}
+
+/** `recordLowSignalMonitorReportWrites`, then the station's Monitoring Rules table refresh. */
+export async function recordLowSignalMonitorReport(
+  ...args: Parameters<typeof recordLowSignalMonitorReportWrites>
+): ReturnType<typeof recordLowSignalMonitorReportWrites> {
+  try {
+    return await recordLowSignalMonitorReportWrites(...args);
+  } finally {
+    void announceMonitoringRulesChange(args[0].id);
+  }
 }

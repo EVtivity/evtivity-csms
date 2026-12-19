@@ -9,6 +9,7 @@ import {
   getSystemTimezone,
   isFleetEnabled,
   writeAudit,
+  announceInvoiceChange,
 } from '@evtivity/database';
 import { AppError, dispatchSystemNotification, isValidTimezone } from '@evtivity/lib';
 import type { EmailAttachment, NotificationDelivery, ServiceLogger } from '@evtivity/lib';
@@ -733,6 +734,8 @@ async function claimOverdueNotice(invoiceId: string): Promise<boolean> {
     UPDATE invoices SET overdue_notice_sent_at = now()
     WHERE id = ${invoiceId} AND overdue_notice_sent_at IS NULL AND status = 'issued'
     RETURNING id`;
+  // The fleet invoice list shows the overdue notice time.
+  if (rows.length > 0) announceInvoiceChange();
   return rows.length > 0;
 }
 

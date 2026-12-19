@@ -15,6 +15,7 @@ import {
   type SQL,
 } from 'drizzle-orm';
 import {
+  announceAuditChange,
   db,
   client,
   pgErrorCode,
@@ -2182,6 +2183,7 @@ export async function bulkSetActive(
         notes: null,
       })),
     );
+    announceAuditChange();
   } catch (err) {
     logger.warn({ err, count: updated.length, action }, 'Bulk token audit insert failed');
   }
@@ -2662,6 +2664,8 @@ export async function importTokensCsv(
           notes: null,
         })),
       );
+      // Inside the import transaction: the notice waits for the window end.
+      announceAuditChange();
     }
 
     return insertedRows;

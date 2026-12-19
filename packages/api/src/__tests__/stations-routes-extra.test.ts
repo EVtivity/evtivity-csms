@@ -4,6 +4,16 @@
 import { describe, it, expect, beforeAll, afterAll, vi, beforeEach } from 'vitest';
 
 // The station local list bump of a site move (token service, its own tests).
+// The Monitoring Rules refresh notice reads the station's site: kept out of the
+// mocked query sequence (variable-monitoring-announce.test.ts covers it).
+const { announceMonitoringRulesChange } = vi.hoisted(() => ({
+  announceMonitoringRulesChange: vi.fn(() => Promise.resolve()),
+}));
+vi.mock('@evtivity/services/variable-monitoring', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@evtivity/services/variable-monitoring')>()),
+  announceMonitoringRulesChange,
+}));
+
 vi.mock('../services/token.service.js', () => ({
   markStationLocalAuthListsChanged: vi.fn(),
 }));

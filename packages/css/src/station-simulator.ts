@@ -73,6 +73,7 @@ import {
 } from './lib/station-pki.js';
 import type { X509Certificate } from 'node:crypto';
 import { readMemberControllerUrl } from './member-controller-url.js';
+import { resumedChargingState } from './lib/resumed-charging-state.js';
 import {
   DEFAULT_TRANSACTION_MESSAGE_ATTEMPTS,
   DEFAULT_TRANSACTION_MESSAGE_RETRY_INTERVAL_S,
@@ -567,7 +568,13 @@ export class StationSimulator {
   // Preserved transactions for power cycle resume (OCPP 2.1)
   private preservedTransactions = new Map<
     number,
-    { transactionId: string; idToken: string; tokenType: string; powerLossTime: number }
+    {
+      transactionId: string;
+      idToken: string;
+      tokenType: string;
+      powerLossTime: number;
+      chargingState: string | null;
+    }
   >();
 
   // Authorization cache (OCPP 2.1 AuthCacheCtrlr): token -> idTokenInfo from CSMS.
@@ -8190,8 +8197,7 @@ export class StationSimulator {
 
     const allowEnergy = this.getConfigValue('TxCtrlr.AllowEnergyTransferResumption') === 'true';
     for (const r of resumed) {
-      const chargingState =
-        !allowEnergy && r.chargingState === 'Charging' ? 'SuspendedEVSE' : r.chargingState;
+      const chargingState = resumedChargingState(r.chargingState, allowEnergy);
       this.evseChargingState.set(r.evseId, chargingState);
       const seqNo = (this.evseSeqNo.get(r.evseId) ?? 0) + 1;
       this.evseSeqNo.set(r.evseId, seqNo);
@@ -9598,10 +9604,11 @@ export class StationSimulator {
 
       if (shouldResume) {
         // Resume the transaction: send TransactionEvent Updated with TxResumed
-        const chargingState = allowEnergyResumption ? 'Charging' : 'SuspendedEVSE';
+        const chargingState = resumedChargingState(preserved.chargingState, allowEnergyResumption);
         const seqNo = (this.evseSeqNo.get(evseId) ?? 0) + 1;
         this.evseSeqNo.set(evseId, seqNo);
         this.evseChargingState.set(evseId, chargingState);
+        this.evseIdle.set(evseId, chargingState !== 'Charging');
         await this.sendTransactionEvent(evseId, 'Updated', {
           triggerReason: 'TxResumed',
           transactionId: preserved.transactionId,
@@ -9953,7 +9960,13 @@ export class StationSimulator {
     // power-loss and reconnect still finds the preserved transactions on boot.
     const preservedTransactions = new Map<
       number,
-      { transactionId: string; idToken: string; tokenType: string; powerLossTime: number }
+      {
+        transactionId: string;
+        idToken: string;
+        tokenType: string;
+        powerLossTime: number;
+        chargingState: string | null;
+      }
     >();
     const preservedAt = new Date();
     for (const evse of this.config.evses) {
@@ -9964,6 +9977,7 @@ export class StationSimulator {
           idToken: ctx.authorizedToken ?? '',
           tokenType: ctx.authorizedTokenType ?? 'ISO14443',
           powerLossTime: preservedAt.getTime(),
+          chargingState: this.evseChargingState.get(evse.evseId) ?? null,
         };
         preservedTransactions.set(evse.evseId, preservedEntry);
         void this.sql`
@@ -11138,9 +11152,11 @@ export class StationSimulator {
           id_token: string | null;
           token_type: string | null;
           preserved_at: Date;
+          charging_state: string | null;
         }>
       >`
-        SELECT evse_id, transaction_id, id_token, token_type, preserved_at
+        SELECT evse_id, transaction_id, id_token, token_type, preserved_at,
+          preserved_data->>'chargingState' AS charging_state
         FROM css_transactions
         WHERE css_station_id = ${this.config.id}
           AND preserved_at IS NOT NULL
@@ -11152,6 +11168,7 @@ export class StationSimulator {
           idToken: r.id_token ?? '',
           tokenType: r.token_type ?? 'ISO14443',
           powerLossTime: r.preserved_at.getTime(),
+          chargingState: r.charging_state,
         });
       }
     } catch (err: unknown) {

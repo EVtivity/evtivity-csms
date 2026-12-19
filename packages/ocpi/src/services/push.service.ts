@@ -42,6 +42,7 @@ import {
   mappingPushIds,
   renderTariffMapping,
 } from './published-tariffs.js';
+import { announceSyncLogChange } from '../lib/pubsub.js';
 
 // Pushes run as BullMQ jobs on the OCPI server's queue (cdr-jobs.ts), not in
 // the pub/sub handler: every OCPI replica receives each `ocpi_push` message,
@@ -232,6 +233,7 @@ async function logSync(
     values.errorMessage = errorMessage;
   }
   await db.insert(ocpiSyncLog).values(values);
+  announceSyncLogChange();
 }
 
 /** A partner's receiver endpoint for a module, its token, and its identity. */

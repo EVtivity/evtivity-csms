@@ -7,7 +7,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 // locking, sums and refusals under load are covered by integration 217.
 const { transaction, select } = vi.hoisted(() => ({ transaction: vi.fn(), select: vi.fn() }));
 
+const { announceInvoiceChange, announceLedgerChange } = vi.hoisted(() => ({
+  announceInvoiceChange: vi.fn(),
+  announceLedgerChange: vi.fn(),
+}));
 vi.mock('@evtivity/database', () => ({
+  announceInvoiceChange,
+  announceLedgerChange,
   db: { transaction, select },
   invoices: {},
   invoiceAuditLog: {},

@@ -2,10 +2,11 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 // The Dashboard worker items: loading, load error with Retry, empty, the
-// series each chart draws and the cron table rows from the worker reply.
+// series each chart draws from the worker reply. The cron table:
+// dashboard/__tests__/CronJobsCard.test.tsx.
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { render, cleanup, screen, fireEvent, within } from '@testing-library/react';
+import { render, cleanup, screen, fireEvent } from '@testing-library/react';
 import type { ApexOptions } from 'apexcharts';
 
 const captured = vi.hoisted((): { options: ApexOptions | null; series: unknown } => ({
@@ -38,7 +39,6 @@ import { CHART_COLORS } from '@/lib/chart-theme';
 import { WorkerJobsByQueueChart, workerQueueChartHeight } from '../WorkerJobsByQueueChart';
 import { WorkerJobThroughputChart } from '../WorkerJobThroughputChart';
 import { WorkerJobDurationChart, durationSeconds } from '../WorkerJobDurationChart';
-import { CronJobsCard } from '../../dashboard/CronJobsCard';
 import type { WorkerDashboardData } from '../worker-dashboard-data';
 
 afterEach(() => {
@@ -68,10 +68,15 @@ describe('worker charts', () => {
     expect(screen.queryByTestId('apex')).toBeNull();
     unmount();
     const onRetry = vi.fn();
-    render(<CronJobsCard data={undefined} state={{ isLoading: false, isError: true, onRetry }} />);
+    render(
+      <WorkerJobsByQueueChart
+        data={undefined}
+        state={{ isLoading: false, isError: true, onRetry }}
+      />,
+    );
     fireEvent.click(screen.getByRole('button', { name: 'common.retry' }));
     expect(onRetry).toHaveBeenCalledTimes(1);
-    expect(screen.queryByTestId('cron-jobs-table')).toBeNull();
+    expect(screen.queryByTestId('apex')).toBeNull();
   });
 
   it('shows the empty text without jobs', () => {
@@ -190,76 +195,5 @@ describe('worker charts', () => {
     expect(captured.options?.xaxis?.categories).toEqual(['reports']);
     expect((captured.series as Series).map((s) => s.data)).toEqual([[1.23], [2.5]]);
     expect(durationSeconds(999)).toBe(1);
-  });
-});
-
-describe('CronJobsCard', () => {
-  it('lists each cron with its status, overdue mark, last run, duration and error', () => {
-    render(
-      <CronJobsCard
-        data={reply({
-          crons: {
-            total: 3,
-            failed: 1,
-            overdue: 1,
-            jobs: [
-              {
-                name: 'payment-reconcile',
-                schedule: '*/15 * * * *',
-                status: 'failed',
-                lastRunAt: '2026-12-17T11:45:00.000Z',
-                durationMs: 2300,
-                error: 'Provider timed out',
-                overdue: false,
-              },
-              {
-                name: 'dashboard-snapshot',
-                schedule: '0 11 * * *',
-                status: 'completed',
-                lastRunAt: '2026-12-15T11:00:01.000Z',
-                durationMs: 1500,
-                error: null,
-                overdue: true,
-              },
-              {
-                name: 'new-cron',
-                schedule: '0 3 * * *',
-                status: 'pending',
-                lastRunAt: null,
-                durationMs: null,
-                error: null,
-                overdue: false,
-              },
-            ],
-          },
-        })}
-        state={idle}
-      />,
-    );
-    const rows = within(screen.getByTestId('cron-jobs-table')).getAllByRole('row').slice(1);
-    expect(rows).toHaveLength(3);
-    const [failed, overdue, pending] = rows as [HTMLElement, HTMLElement, HTMLElement];
-    expect(within(failed).getByText('payment-reconcile')).toBeTruthy();
-    expect(within(failed).getByText('dashboard.worker.cronStatus.failed')).toBeTruthy();
-    expect(within(failed).getByText('Provider timed out')).toBeTruthy();
-    // A failed run shows no duration: the stored one is the last completed run's.
-    expect(within(failed).queryByText('dashboard.worker.seconds:2.3')).toBeNull();
-    expect(within(failed).getByText('common.na')).toBeTruthy();
-    expect(within(overdue).getByText('dashboard.worker.seconds:1.5')).toBeTruthy();
-    expect(within(overdue).getByText('dashboard.worker.overdue')).toBeTruthy();
-    expect(within(failed).queryByText('dashboard.worker.overdue')).toBeNull();
-    // One label for a cron that never ran: the badge and the Last Run cell.
-    expect(within(pending).getAllByText('dashboard.worker.cronStatus.pending')).toHaveLength(2);
-    expect(screen.getByText('dashboard.worker.cronSummary')).toBeTruthy();
-  });
-
-  it('shows the empty text without cron jobs', () => {
-    render(
-      <CronJobsCard
-        data={reply({ crons: { total: 0, failed: 0, overdue: 0, jobs: [] } })}
-        state={idle}
-      />,
-    );
-    expect(screen.getByText('dashboard.worker.noCronJobs')).toBeTruthy();
   });
 });

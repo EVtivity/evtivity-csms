@@ -95,7 +95,11 @@ import { ERROR_CODES } from '../../lib/error-codes.generated.js';
 import { getObjectStorage } from '../../services/storage.service.js';
 import { stationImageDownloadOptions } from '../../services/station-image-upload.js';
 import { sendOcppCommandAndWait } from '@evtivity/services/ocpp-command';
-import { sendStatusCheckError, triggerAndWaitForStatus } from '../../lib/station-status-check.js';
+import {
+  cachedStatusUnlessNewer,
+  sendStatusCheckError,
+  triggerAndWaitForStatus,
+} from '../../lib/station-status-check.js';
 import {
   cancelReservationWithStation,
   createReservation,
@@ -109,7 +113,6 @@ import { renderMaintenanceMessage } from '@evtivity/lib';
 import type { ServiceLogger } from '@evtivity/lib';
 import {
   isStationCheckRateLimited,
-  getCachedConnectorStatus,
   setCachedConnectorStatus,
   pendingStatusCheck,
   shareStatusCheck,
@@ -2188,7 +2191,7 @@ export function portalChargerRoutes(app: FastifyInstance): void {
       // Serve a recent cached status before charging the per-station rate
       // limit so concurrent drivers at the same site share one TriggerMessage
       // dispatch instead of locking each other out at 5 calls/min.
-      const cached = getCachedConnectorStatus(stationId, evseId);
+      const cached = await cachedStatusUnlessNewer(stationId, evseId, station.id);
       if (cached != null) {
         if (cached.errorCode != null) {
           await sendStatusCheckError(reply, cached.errorCode);

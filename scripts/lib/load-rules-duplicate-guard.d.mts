@@ -16,8 +16,13 @@ export function tokenShape(text: string, isTsx?: boolean, masked?: boolean): str
 export function functionsOf(
   file: string,
   text: string,
-): Array<{ name: string; line: number; fingerprint: string | null; exact: string }>;
-export function topLevelConstants(file: string, text: string): string[];
+  source?: import('typescript').SourceFile,
+): Array<{ name: string; line: number; fingerprint: string | null; readonly exact: string }>;
+export function topLevelConstants(
+  file: string,
+  text: string,
+  source?: import('typescript').SourceFile,
+): string[];
 export function exportedValueNames(file: string, text: string): string[];
 export function rulesInventory(rulesSrc: string): RulesInventory;
 export function duplicateFindings(options: {

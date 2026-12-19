@@ -41,6 +41,7 @@ import { AuthorizeLogView } from '@/components/AuthorizeLogView';
 import { LoadingLogo } from '@/components/loading-logo';
 import { AccountAvatar, type AvatarData } from '@/components/AccountAvatar';
 import { FieldError } from '@/components/ui/field-error';
+import { driverSessionsKey, driverTokensKey } from '@/lib/list-query-keys';
 
 interface Driver {
   id: string;
@@ -105,7 +106,7 @@ export function DriverDetail(): React.JSX.Element {
     isError: tokensError,
     refetch: refetchTokens,
   } = useQuery({
-    queryKey: ['drivers', id, 'tokens'],
+    queryKey: driverTokensKey(id ?? ''),
     queryFn: () => api.get<DriverToken[]>(`/v1/drivers/${id ?? ''}/tokens`),
     enabled: id != null && canReadTokens,
   });
@@ -120,7 +121,7 @@ export function DriverDetail(): React.JSX.Element {
     totalPages: sessionsTotalPages,
     setPage: setSessionsPage,
   } = usePaginatedQuery<Session>(
-    `driver-sessions-${id ?? ''}`,
+    driverSessionsKey(id ?? ''),
     `/v1/drivers/${id ?? ''}/sessions`,
     sessionsSort.params,
   );
@@ -310,7 +311,6 @@ export function DriverDetail(): React.JSX.Element {
             <AuthorizeLogView
               title={t('tokens.authorizeLog')}
               fixedFilters={{ matchedDriverId: id ?? '' }}
-              queryKey={`authorize-attempts-driver-${id ?? ''}`}
             />
           </TabsContent>
         )}

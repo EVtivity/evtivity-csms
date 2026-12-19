@@ -60,15 +60,27 @@ const ALL_ALLOWED_NAMES: Record<string, string> = {
   ...unpublishedAllowedNames(),
 };
 
-function csmsFiles(): string[] {
+/**
+ * Every code file of the CSMS outside the rules package, in groups: one per
+ * package (its src and e2e folders) and one per root folder. Each group is its
+ * own test case with its own time limit, so the scan of every file never runs
+ * as one long case on a busy CI runner.
+ */
+function csmsFileGroups(): Array<[string, string[]]> {
   const packages = readdirSync(path.join(ROOT, 'packages')).filter((pkg) => pkg !== 'load-rules');
-  return [
-    ...packages.flatMap((pkg) => codeFiles(path.join(ROOT, 'packages', pkg, 'src'))),
-    ...packages.flatMap((pkg) => codeFiles(path.join(ROOT, 'packages', pkg, 'e2e'))),
-    ...codeFiles(path.join(ROOT, 'scripts')),
-    ...codeFiles(path.join(ROOT, 'internal-scripts')),
-    ...codeFiles(path.join(ROOT, 'e2e')),
+  const groups: Array<[string, string[]]> = [
+    ...packages.map((pkg): [string, string[]] => [
+      `packages/${pkg}`,
+      [
+        ...codeFiles(path.join(ROOT, 'packages', pkg, 'src')),
+        ...codeFiles(path.join(ROOT, 'packages', pkg, 'e2e')),
+      ],
+    ]),
+    ['scripts', codeFiles(path.join(ROOT, 'scripts'))],
+    ['internal-scripts', codeFiles(path.join(ROOT, 'internal-scripts'))],
+    ['e2e', codeFiles(path.join(ROOT, 'e2e'))],
   ];
+  return groups.filter(([, files]) => files.length > 0);
 }
 
 const fixtures: string[] = [];
@@ -94,16 +106,25 @@ describe('load management rules exist once, in @evtivity/load-rules', () => {
     expect(inventory.files.size).toBeGreaterThanOrEqual(24);
   });
 
-  it('finds no copy or redefinition anywhere else in the CSMS', { timeout: 120_000 }, () => {
-    expect(
-      duplicateFindings({
-        rulesSrc: RULES_SRC,
-        files: csmsFiles(),
-        root: ROOT,
-        allowedNames: ALL_ALLOWED_NAMES,
-      }),
-    ).toEqual([]);
+  it('scans the packages and the root code folders', () => {
+    const groups = csmsFileGroups().map(([name]) => name);
+    expect(groups).toEqual(expect.arrayContaining(['packages/api', 'packages/ocpp', 'scripts']));
   });
+
+  it.each(csmsFileGroups())(
+    'finds no copy or redefinition in %s',
+    { timeout: 120_000 },
+    (_group, files) => {
+      expect(
+        duplicateFindings({
+          rulesSrc: RULES_SRC,
+          files,
+          root: ROOT,
+          allowedNames: ALL_ALLOWED_NAMES,
+        }),
+      ).toEqual([]);
+    },
+  );
 
   it('lists only exceptions the guard would report without them', () => {
     const keys = Object.keys(ALL_ALLOWED_NAMES);

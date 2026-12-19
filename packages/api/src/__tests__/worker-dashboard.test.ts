@@ -189,6 +189,7 @@ describe('workerCronItems', () => {
         },
       ],
       now,
+      { page: 1, limit: 10 },
     );
     expect(crons.jobs.map((j) => [j.name, j.overdue])).toEqual([
       ['c-failed', false],
@@ -198,6 +199,50 @@ describe('workerCronItems', () => {
     expect(crons).toMatchObject({ total: 3, failed: 1, overdue: 1 });
     expect(crons.jobs[0]).toMatchObject({ error: 'boom', durationMs: null });
     expect(crons.jobs[2]?.lastRunAt).toBe('2026-12-17T11:55:01.000Z');
+  });
+
+  /** Crons named n01 to n25, every third failed and every fifth overdue (failed wins). */
+  function manyCrons(): Record<string, unknown>[] {
+    return Array.from({ length: 25 }, (_, i) => {
+      const n = i + 1;
+      const overdue = n % 5 === 0;
+      const at = overdue ? '2026-12-17 10:00:00+00' : '2026-12-17 12:00:00+00';
+      return {
+        name: `n${String(n).padStart(2, '0')}`,
+        schedule: '*/5 * * * *',
+        status: n % 3 === 0 ? 'failed' : 'completed',
+        last_run_at: at,
+        updated_at: at,
+        created_at: '2026-01-01 00:00:00+00',
+        duration_ms: 10,
+        error: n % 3 === 0 ? 'boom' : null,
+      };
+    });
+  }
+
+  it('pages the ordered list and counts every cron on each page', () => {
+    const names = (page: number, limit: number): string[] =>
+      workerCronItems(manyCrons(), now, { page, limit }).jobs.map((j) => j.name);
+    const all = names(1, 100);
+    // Failed (3, 6, ... 24), then overdue and not failed (5, 10, 20, 25), then the rest by name.
+    expect(all.slice(0, 8)).toEqual(['n03', 'n06', 'n09', 'n12', 'n15', 'n18', 'n21', 'n24']);
+    expect(all.slice(8, 12)).toEqual(['n05', 'n10', 'n20', 'n25']);
+    expect(all.slice(12, 14)).toEqual(['n01', 'n02']);
+    expect(all).toHaveLength(25);
+    for (const limit of [5, 10, 7]) {
+      const pages = Math.ceil(25 / limit);
+      const joined = Array.from({ length: pages }, (_, i) => names(i + 1, limit)).flat();
+      expect(joined).toEqual(all);
+      expect(names(pages, limit)).toHaveLength(25 - (pages - 1) * limit);
+    }
+    expect(names(4, 10)).toEqual([]);
+    for (const page of [1, 3, 4]) {
+      expect(workerCronItems(manyCrons(), now, { page, limit: 10 })).toMatchObject({
+        total: 25,
+        failed: 8,
+        overdue: 5,
+      });
+    }
   });
 });
 
@@ -304,6 +349,49 @@ describe('GET /v1/worker-logs/dashboard', () => {
     expect(state.queries).toHaveLength(1);
     expect(state.queries[0]).toContain('FROM cronjobs');
   });
+
+  it('pages the crons with cronPage and cronLimit, the first 10 without them', async () => {
+    state.results.crons = Array.from({ length: 12 }, (_, i) => ({
+      name: `cron-${String(i + 1).padStart(2, '0')}`,
+      schedule: '*/5 * * * *',
+      status: 'completed',
+      last_run_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+      created_at: '2026-01-01T00:00:00.000Z',
+      duration_ms: 5,
+      error: null,
+    }));
+    type Crons = { total: number; jobs: Array<{ name: string }> };
+    const crons = async (query: string): Promise<Crons> => {
+      const res = await get(`/v1/worker-logs/dashboard?parts=crons${query}`);
+      expect(res.statusCode, res.body).toBe(200);
+      return res.json<{ crons: Crons }>().crons;
+    };
+    const first = await crons('');
+    expect(first.total).toBe(12);
+    expect(first.jobs.map((j) => j.name)).toEqual(
+      Array.from({ length: 10 }, (_, i) => `cron-${String(i + 1).padStart(2, '0')}`),
+    );
+    const second = await crons('&cronPage=2&cronLimit=5');
+    expect(second.total).toBe(12);
+    expect(second.jobs.map((j) => j.name)).toEqual([
+      'cron-06',
+      'cron-07',
+      'cron-08',
+      'cron-09',
+      'cron-10',
+    ]);
+    expect((await crons('&cronPage=3&cronLimit=10')).jobs).toEqual([]);
+  });
+
+  it.each(['cronLimit=0', 'cronLimit=101', 'cronPage=0', 'cronPage=x', 'cronLimit=2.5'])(
+    'refuses %s before any read',
+    async (param) => {
+      const res = await get(`/v1/worker-logs/dashboard?parts=crons&${param}`);
+      expect(res.statusCode).toBe(400);
+      expect(state.queries).toHaveLength(0);
+    },
+  );
 
   it('refuses an unknown part', async () => {
     const res = await get('/v1/worker-logs/dashboard?parts=queues,secrets');

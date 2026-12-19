@@ -8,6 +8,7 @@ import {
   invoiceLineItems,
   chargingSessions,
   allocateInvoiceNumber,
+  announceInvoiceChange,
 } from '@evtivity/database';
 import { AppError } from '@evtivity/lib';
 import { creditNoteError, insertNumbered } from './invoice.service.js';
@@ -156,6 +157,7 @@ export async function creditInvoice(
         })
         .returning(),
     );
+    announceInvoiceChange();
     if (creditNote == null) throw new Error('Failed to create credit note');
 
     const lineItems =
@@ -211,6 +213,7 @@ export async function creditInvoice(
       .set({ status: 'credited', updatedAt: now })
       .where(and(eq(invoices.id, invoiceId), inArray(invoices.status, [...CREDITABLE_STATUSES])))
       .returning();
+    announceInvoiceChange();
     // The row is locked, so its status cannot have changed since the select.
     if (original == null) throw new Error('Invoice changed while it was being credited');
 

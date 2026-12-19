@@ -41,6 +41,7 @@ import {
   type PaymentSource,
 } from '@/lib/payment-list-filters';
 import { FormField } from '@/components/ui/form-field';
+import { FINANCE_PAYMENTS_KEY } from '@/lib/list-query-keys';
 
 /** The sort keys the table offers (`financePaymentListSort` in the API). */
 export const PAYMENTS_SORT_KEYS = [
@@ -136,12 +137,9 @@ export function Payments(): React.JSX.Element {
     setPage,
     search,
     setSearch,
-  } = usePaginatedQuery<PaymentListRow>(
-    ['finance', 'payments'],
-    '/v1/finance/payments',
-    extraParams,
-    { search: listSearch },
-  );
+  } = usePaginatedQuery<PaymentListRow>(FINANCE_PAYMENTS_KEY, '/v1/finance/payments', extraParams, {
+    search: listSearch,
+  });
 
   const activeFilterCount = PAYMENT_FILTER_KEYS.filter((key) => filters[key] != null).length;
   const clearFilters = (): void => {

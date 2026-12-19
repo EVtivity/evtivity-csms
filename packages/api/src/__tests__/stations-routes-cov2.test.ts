@@ -294,7 +294,9 @@ vi.mock('argon2', () => ({
 
 vi.mock('../lib/station-status-check.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../lib/station-status-check.js')>()),
-  triggerAndWaitForStatus: vi.fn().mockResolvedValue({ status: 'available' }),
+  triggerAndWaitForStatus: vi
+    .fn()
+    .mockResolvedValue({ status: 'available', observedAt: '2026-06-04T00:00:00.000Z' }),
 }));
 
 vi.mock('../middleware/rbac.js', () => {
@@ -394,7 +396,10 @@ describe('Station routes - cov2', () => {
     mocks.getUserSiteIds.mockResolvedValue(null);
     mocks.checkStationSiteAccess.mockResolvedValue(true);
     mocks.userCanAccessSite.mockResolvedValue(true);
-    vi.mocked(triggerAndWaitForStatus).mockResolvedValue({ status: 'available' });
+    vi.mocked(triggerAndWaitForStatus).mockResolvedValue({
+      status: 'available',
+      observedAt: '2026-06-04T00:00:00.000Z',
+    });
   });
 
   describe('site access denied returns 404 before any station work', () => {
@@ -1009,6 +1014,7 @@ describe('Station routes - cov2', () => {
       vi.mocked(triggerAndWaitForStatus).mockResolvedValue({
         status: null,
         errorCode: 'STATUS_CHECK_REJECTED',
+        observedAt: '2026-06-04T00:00:00.000Z',
       });
       const res = await inject('POST', `/stations/${STATION}/evses/1/refresh-status`);
       expect(res.statusCode).toBe(502);

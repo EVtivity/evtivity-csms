@@ -3,7 +3,7 @@
 
 import type { FastifyInstance } from 'fastify';
 import { db, accessLogs } from '@evtivity/database';
-import { getPubSub } from '@evtivity/lib/pubsub-instance';
+import { announceCsmsEvent } from '@evtivity/lib/csms-event-announcer';
 import { redactAccessLogBody } from '../lib/access-log-redaction.js';
 import { routePath } from './encoded-path-guard.js';
 
@@ -21,10 +21,6 @@ const SKIP_LOG_PATHS = new Set([
   '/v1/portal/access-logs',
 ]);
 
-// The 'api' access-log category fires on every request, so its SSE fan-out is
-// throttled to one publish per window to avoid flooding the channel.
-export const API_ACCESS_LOG_SSE_THROTTLE_MS = 5_000;
-
 /**
  * Records every /v1 request in access_logs (category 'api') from an onResponse
  * hook. Best-effort (P9, fail-open): the write and the SSE publish run in the
@@ -32,8 +28,6 @@ export const API_ACCESS_LOG_SSE_THROTTLE_MS = 5_000;
  * never thrown or silently dropped.
  */
 export function registerApiAccessLog(app: FastifyInstance): void {
-  let lastSsePublish = 0;
-
   app.addHook('onResponse', async (request, reply) => {
     const url = request.url;
     const route = routePath(request);
@@ -82,19 +76,16 @@ export function registerApiAccessLog(app: FastifyInstance): void {
         userAgent: request.headers['user-agent'] ?? null,
         metadata,
       })
-      .catch((err: unknown) => {
-        request.log.warn({ err, path: pathOnly }, 'API access log write failed');
-      });
-
-    // Throttled SSE so the Access Logs 'api' tab reloads itself.
-    const now = Date.now();
-    if (now - lastSsePublish >= API_ACCESS_LOG_SSE_THROTTLE_MS) {
-      lastSsePublish = now;
-      void getPubSub()
-        .publish('csms_events', JSON.stringify({ eventType: 'access.log', category: 'api' }))
-        .catch((err: unknown) => {
-          request.log.warn({ err }, 'API access log SSE publish failed');
-        });
-    }
+      .then(
+        () => {
+          // The Access Logs 'api' tab reloads itself once the row is written.
+          // The 'api' category fires on every request: the announcer coalesces
+          // it to one notice per window and a trailing one.
+          announceCsmsEvent('access.log:api', { eventType: 'access.log', category: 'api' });
+        },
+        (err: unknown) => {
+          request.log.warn({ err, path: pathOnly }, 'API access log write failed');
+        },
+      );
   });
 }

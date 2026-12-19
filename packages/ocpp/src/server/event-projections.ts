@@ -2254,9 +2254,29 @@ export function registerProjections(
 
       const siteId = await lookups.resolveSiteId(stationUuid);
       await notify.notifyChange('meter.values', stationUuid, siteId);
+      // A MeterValues message of a session (OCPP 1.6, and 2.1 MeterValues with
+      // a transactionId) refreshes its session page as a TransactionEvent
+      // does through session.updated (sessions:read; meter.values is stations:read).
+      if (source === 'MeterValues' && sessionId != null) {
+        await notify.notifyChange('session.updated', stationUuid, siteId, sessionId);
+      }
     },
     { retryOnConnectionError: true },
   );
+
+  // Refreshes a station tab (Firmware, Configurations) after its rows were
+  // written. The site read sits inside the try: a failed lookup or publish
+  // never replaces the projection's own result or error (fail-open).
+  async function notifyStationTab(eventType: string, stationUuid: string): Promise<void> {
+    try {
+      await notify.notifyChange(eventType, stationUuid, await lookups.resolveSiteId(stationUuid));
+    } catch (err) {
+      logger.debug(
+        { err, eventType, stationUuid },
+        'Station tab refresh notice failed; continuing',
+      );
+    }
+  }
 
   // Refreshes the campaign progress views: always on a station change, plus a
   // separate event when the campaign itself completed. The station's site
@@ -2440,6 +2460,9 @@ export function registerProjections(
       });
       await notifyFirmwareCampaignChange(stationUuid, linkedCampaignId, campaignCompleted);
     }
+
+    // The station Firmware tab: its firmware_updates rows are written above.
+    await notifyStationTab('station.firmware', stationUuid);
   });
 
   safeSubscribe('ocpp.SecurityEventNotification', async (event: DomainEvent) => {
@@ -3050,93 +3073,95 @@ export function registerProjections(
     // Each part is stored on its own; the last part completes an inventory
     // report, also when it carries no data.
     await recordInventoryReportPart(sql, stationUuid, payload.requestId, payload.tbc);
-    if (reportData == null || reportData.length === 0) return;
+    try {
+      if (reportData == null || reportData.length === 0) return;
 
-    // A station that is not a registered Local Controller reporting a
-    // LocalController component (plan 8.1): flagged, so its next
-    // BootNotification is Rejected, and shown to the operator.
-    if (reportsLocalController(reportData)) {
-      const flagged = await flagUnregisteredLocalController(sql, stationUuid);
-      if (flagged) {
-        logger.warn(
-          { stationId: event.aggregateId },
-          'A station that is not a registered Local Controller reported a LocalController component; its boots are rejected',
-        );
-        const siteId = await lookups.resolveSiteId(stationUuid);
-        await notify.notifyChange('station.status', stationUuid, siteId);
-        await notifyLocalControllerOperators(
-          LOCAL_CONTROLLER_UNREGISTERED_EVENT,
-          stationUuid,
-          {},
-          logger,
-          ALL_TEMPLATES_DIRS,
-        );
+      // A station that is not a registered Local Controller reporting a
+      // LocalController component (plan 8.1): flagged, so its next
+      // BootNotification is Rejected, and shown to the operator.
+      if (reportsLocalController(reportData)) {
+        const flagged = await flagUnregisteredLocalController(sql, stationUuid);
+        if (flagged) {
+          logger.warn(
+            { stationId: event.aggregateId },
+            'A station that is not a registered Local Controller reported a LocalController component; its boots are rejected',
+          );
+          const siteId = await lookups.resolveSiteId(stationUuid);
+          await notify.notifyChange('station.status', stationUuid, siteId);
+          await notifyLocalControllerOperators(
+            LOCAL_CONTROLLER_UNREGISTERED_EVENT,
+            stationUuid,
+            {},
+            logger,
+            ALL_TEMPLATES_DIRS,
+          );
+        }
       }
-    }
 
-    for (const entry of reportData) {
-      const component = entry.component as Record<string, unknown> | undefined;
-      if (component == null) continue;
-      const componentName = (component.name as string | undefined) ?? '';
-      const componentInstance = (component.instance as string | undefined) ?? null;
-      const evse = component.evse as Record<string, unknown> | undefined;
-      const evseId = evse != null ? ((evse.id as number | undefined) ?? null) : null;
-      const connectorId = evse != null ? ((evse.connectorId as number | undefined) ?? null) : null;
+      for (const entry of reportData) {
+        const component = entry.component as Record<string, unknown> | undefined;
+        if (component == null) continue;
+        const componentName = (component.name as string | undefined) ?? '';
+        const componentInstance = (component.instance as string | undefined) ?? null;
+        const evse = component.evse as Record<string, unknown> | undefined;
+        const evseId = evse != null ? ((evse.id as number | undefined) ?? null) : null;
+        const connectorId =
+          evse != null ? ((evse.connectorId as number | undefined) ?? null) : null;
 
-      const variable = entry.variable as Record<string, unknown> | undefined;
-      if (variable == null) continue;
-      const variableName = (variable.name as string | undefined) ?? '';
-      const variableInstance = (variable.instance as string | undefined) ?? null;
+        const variable = entry.variable as Record<string, unknown> | undefined;
+        if (variable == null) continue;
+        const variableName = (variable.name as string | undefined) ?? '';
+        const variableInstance = (variable.instance as string | undefined) ?? null;
 
-      const variableAttribute = entry.variableAttribute as
-        | Array<Record<string, unknown>>
-        | undefined;
-      if (variableAttribute == null) continue;
-      const characteristics = reportedCharacteristics(entry.variableCharacteristics);
+        const variableAttribute = entry.variableAttribute as
+          | Array<Record<string, unknown>>
+          | undefined;
+        if (variableAttribute == null) continue;
+        const characteristics = reportedCharacteristics(entry.variableCharacteristics);
 
-      for (const attr of variableAttribute) {
-        const attrType = (attr.type as string | undefined) ?? 'Actual';
-        const value =
-          typeof attr.value === 'string' ||
-          typeof attr.value === 'number' ||
-          typeof attr.value === 'boolean'
-            ? String(attr.value)
-            : null;
+        for (const attr of variableAttribute) {
+          const attrType = (attr.type as string | undefined) ?? 'Actual';
+          const value =
+            typeof attr.value === 'string' ||
+            typeof attr.value === 'number' ||
+            typeof attr.value === 'boolean'
+              ? String(attr.value)
+              : null;
 
-        await upsertStationConfiguration(sql, {
-          stationUuid,
-          component: componentName,
-          componentInstance,
-          evseId,
-          connectorId,
-          variable: variableName,
-          variableInstance,
-          value,
-          attributeType: attrType,
-          source: 'NotifyReport',
-          ...(characteristics != null ? { characteristics } : {}),
-        });
+          await upsertStationConfiguration(sql, {
+            stationUuid,
+            component: componentName,
+            componentInstance,
+            evseId,
+            connectorId,
+            variable: variableName,
+            variableInstance,
+            value,
+            attributeType: attrType,
+            source: 'NotifyReport',
+            ...(characteristics != null ? { characteristics } : {}),
+          });
 
-        // Spec-defined path for learning a connector's plug shape: the
-        // Connector component reports a ConnectorType variable. OCPP 2.1
-        // ConnectorType enum values are prefixed (cCCS2, cType2, etc.); map
-        // the common ones to the canonical UI labels and keep vendor
-        // strings as-is so the operator can still distinguish them.
-        //
-        // The UPDATE is guarded on `connector_type = 'Unknown'` so we never
-        // clobber an operator-picked value on subsequent boots. Once the
-        // operator edits the connector to a concrete type (or accepts an
-        // earlier auto-fill), later reboots no longer touch it.
-        if (
-          attrType === 'Actual' &&
-          value != null &&
-          componentName === 'Connector' &&
-          variableName === 'ConnectorType' &&
-          evseId != null &&
-          connectorId != null
-        ) {
-          const canonical = mapOcppConnectorType(value);
-          await sql`
+          // Spec-defined path for learning a connector's plug shape: the
+          // Connector component reports a ConnectorType variable. OCPP 2.1
+          // ConnectorType enum values are prefixed (cCCS2, cType2, etc.); map
+          // the common ones to the canonical UI labels and keep vendor
+          // strings as-is so the operator can still distinguish them.
+          //
+          // The UPDATE is guarded on `connector_type = 'Unknown'` so we never
+          // clobber an operator-picked value on subsequent boots. Once the
+          // operator edits the connector to a concrete type (or accepts an
+          // earlier auto-fill), later reboots no longer touch it.
+          if (
+            attrType === 'Actual' &&
+            value != null &&
+            componentName === 'Connector' &&
+            variableName === 'ConnectorType' &&
+            evseId != null &&
+            connectorId != null
+          ) {
+            const canonical = mapOcppConnectorType(value);
+            await sql`
             UPDATE connectors
             SET connector_type = ${canonical}, updated_at = now()
             FROM evses
@@ -3146,21 +3171,21 @@ export function registerProjections(
               AND connectors.connector_id = ${connectorId}
               AND connectors.connector_type = 'Unknown'
           `;
+          }
         }
-      }
 
-      // The EVSE's rated power is EVSE.Power variableCharacteristics.maxLimit
-      // (required by the 2.1 device model; the Actual value is instantaneous
-      // power). It fills an auto-created connector's empty max power so load
-      // management can cap it, and never replaces an operator's value.
-      if (componentName === 'EVSE' && variableName === 'Power' && evseId != null) {
-        const characteristics = entry.variableCharacteristics as
-          | Record<string, unknown>
-          | undefined;
-        const maxLimit = Number(characteristics?.maxLimit);
-        if (Number.isFinite(maxLimit) && maxLimit > 0) {
-          const maxKw = characteristics?.unit === 'kW' ? maxLimit : maxLimit / 1000;
-          await sql`
+        // The EVSE's rated power is EVSE.Power variableCharacteristics.maxLimit
+        // (required by the 2.1 device model; the Actual value is instantaneous
+        // power). It fills an auto-created connector's empty max power so load
+        // management can cap it, and never replaces an operator's value.
+        if (componentName === 'EVSE' && variableName === 'Power' && evseId != null) {
+          const characteristics = entry.variableCharacteristics as
+            | Record<string, unknown>
+            | undefined;
+          const maxLimit = Number(characteristics?.maxLimit);
+          if (Number.isFinite(maxLimit) && maxLimit > 0) {
+            const maxKw = characteristics?.unit === 'kW' ? maxLimit : maxLimit / 1000;
+            await sql`
             UPDATE connectors
             SET max_power_kw = ${String(maxKw)}, updated_at = now()
             FROM evses
@@ -3169,7 +3194,13 @@ export function registerProjections(
               AND evses.evse_id = ${evseId}
               AND connectors.max_power_kw IS NULL
           `;
+          }
         }
+      }
+    } finally {
+      // The station Configurations tab, once per report: on its last part.
+      if (payload.tbc !== true) {
+        await notifyStationTab('station.configurations', stationUuid);
       }
     }
   });
@@ -3846,6 +3877,8 @@ export function registerProjections(
         source: 'GetVariables',
       });
     }
+    // The station Configurations tab (station_configurations written above).
+    await notifyStationTab('station.configurations', stationUuid);
   });
 
   safeSubscribe('command.SetVariableMonitoring', async (event: DomainEvent) => {
@@ -3928,36 +3961,38 @@ export function registerProjections(
         source: 'GetConfiguration',
       });
     }
+    // The station Configurations tab (station_configurations written above).
+    await notifyStationTab('station.configurations', stationUuid);
   });
 
   safeSubscribe('command.UpdateFirmware', async (event: DomainEvent) => {
     const stationUuid = await lookups.resolveStationUuid(event.aggregateId);
     if (stationUuid == null) return;
+    try {
+      const request = event.payload.request as Record<string, unknown>;
+      const requestId = (request.requestId as number | undefined) ?? null;
+      // 2.1: firmware.location, 1.6: location
+      const firmware = request.firmware as Record<string, unknown> | undefined;
+      const firmwareUrl =
+        firmware != null
+          ? ((firmware.location as string | undefined) ?? '')
+          : ((request.location as string | undefined) ?? '');
+      const retrieveDateTime =
+        firmware != null
+          ? ((firmware.retrieveDateTime as string | undefined) ?? null)
+          : ((request.retrieveDate as string | undefined) ?? null);
 
-    const request = event.payload.request as Record<string, unknown>;
-    const requestId = (request.requestId as number | undefined) ?? null;
-    // 2.1: firmware.location, 1.6: location
-    const firmware = request.firmware as Record<string, unknown> | undefined;
-    const firmwareUrl =
-      firmware != null
-        ? ((firmware.location as string | undefined) ?? '')
-        : ((request.location as string | undefined) ?? '');
-    const retrieveDateTime =
-      firmware != null
-        ? ((firmware.retrieveDateTime as string | undefined) ?? null)
-        : ((request.retrieveDate as string | undefined) ?? null);
-
-    // Upsert by (station_id, request_id) so a pre-inserted row from a firmware
-    // campaign (which carries campaign_id) is not duplicated. The pre-insert
-    // already contains the firmware_url and retrieve_date_time, so the UPDATE
-    // branch is a no-op for campaign-driven dispatches.
-    //
-    // Atomic via the partial unique index uniq_firmware_updates_station_request
-    // (migration 0015) so concurrent dispatches and the API pre-insert cannot
-    // double-insert. campaign_id is intentionally NOT touched on conflict --
-    // the pre-insert is the source of truth for that linkage.
-    if (requestId != null) {
-      await sql`
+      // Upsert by (station_id, request_id) so a pre-inserted row from a firmware
+      // campaign (which carries campaign_id) is not duplicated. The pre-insert
+      // already contains the firmware_url and retrieve_date_time, so the UPDATE
+      // branch is a no-op for campaign-driven dispatches.
+      //
+      // Atomic via the partial unique index uniq_firmware_updates_station_request
+      // (migration 0015) so concurrent dispatches and the API pre-insert cannot
+      // double-insert. campaign_id is intentionally NOT touched on conflict --
+      // the pre-insert is the source of truth for that linkage.
+      if (requestId != null) {
+        await sql`
         INSERT INTO firmware_updates (station_id, request_id, firmware_url, retrieve_date_time, initiated_at)
         VALUES (${stationUuid}, ${requestId}, ${firmwareUrl}, ${retrieveDateTime}, now())
         ON CONFLICT (station_id, request_id) WHERE request_id IS NOT NULL
@@ -3966,15 +4001,15 @@ export function registerProjections(
           retrieve_date_time = EXCLUDED.retrieve_date_time,
           updated_at = now()
       `;
-    } else {
-      // A version-native 1.6 report carries no requestId: one that arrived
-      // before this command's result found no open row and recorded the
-      // update on its own row. That row is this command's update: it takes the
-      // command's URL instead of a second open row beside it (which a timeout
-      // would mark and the sweep would end while the station runs it). Only a
-      // report since the command could have been sent counts (the send wait
-      // behind an outstanding CALL plus the reply wait).
-      const adopted = await sql`
+      } else {
+        // A version-native 1.6 report carries no requestId: one that arrived
+        // before this command's result found no open row and recorded the
+        // update on its own row. That row is this command's update: it takes the
+        // command's URL instead of a second open row beside it (which a timeout
+        // would mark and the sweep would end while the station runs it). Only a
+        // report since the command could have been sent counts (the send wait
+        // behind an outstanding CALL plus the reply wait).
+        const adopted = await sql`
         UPDATE firmware_updates
         SET firmware_url = ${firmwareUrl}, retrieve_date_time = ${retrieveDateTime}, updated_at = now()
         WHERE id = (
@@ -3988,71 +4023,75 @@ export function registerProjections(
           LIMIT 1
         )
       `;
-      if (adopted.count > 0) return;
-      await sql`
+        if (adopted.count > 0) return;
+        await sql`
         INSERT INTO firmware_updates (station_id, request_id, firmware_url, retrieve_date_time, initiated_at)
         VALUES (${stationUuid}, ${requestId}, ${firmwareUrl}, ${retrieveDateTime}, now())
       `;
-    }
+      }
 
-    // The station's answer. A refused update (Rejected, InvalidCertificate,
-    // RevokedCertificate) or a command error never starts, so no status
-    // notification follows: the update ends as Rejected and its campaign
-    // station fails, so the campaign can complete. A timeout is left open,
-    // since the station may have accepted and will report with this requestId:
-    // its time is recorded and the worker ends the update when no report came
-    // within the grace (failTimedOutFirmwareUpdates).
-    // A version-native 1.6 UpdateFirmware has no requestId: its timeout marks the station's
-    // newest open update without one, which the insert above wrote.
-    // AcceptedCanceled cancels the update the station was running (L01.FR.24).
-    if (event.payload.timedOut === true) {
-      await markFirmwareUpdateTimedOut(sql, { stationUuid, requestId });
-      return;
-    }
-    if (requestId == null) return;
-    const response = event.payload.response as Record<string, unknown> | undefined;
-    const commandError = event.payload.error as string | undefined;
-    const responseStatus = typeof response?.status === 'string' ? response.status : null;
-    if (responseStatus === 'AcceptedCanceled') {
-      const canceled = await failCanceledFirmwareCampaignUpdates(sql, {
+      // The station's answer. A refused update (Rejected, InvalidCertificate,
+      // RevokedCertificate) or a command error never starts, so no status
+      // notification follows: the update ends as Rejected and its campaign
+      // station fails, so the campaign can complete. A timeout is left open,
+      // since the station may have accepted and will report with this requestId:
+      // its time is recorded and the worker ends the update when no report came
+      // within the grace (failTimedOutFirmwareUpdates).
+      // A version-native 1.6 UpdateFirmware has no requestId: its timeout marks the station's
+      // newest open update without one, which the insert above wrote.
+      // AcceptedCanceled cancels the update the station was running (L01.FR.24).
+      if (event.payload.timedOut === true) {
+        await markFirmwareUpdateTimedOut(sql, { stationUuid, requestId });
+        return;
+      }
+      if (requestId == null) return;
+      const response = event.payload.response as Record<string, unknown> | undefined;
+      const commandError = event.payload.error as string | undefined;
+      const responseStatus = typeof response?.status === 'string' ? response.status : null;
+      if (responseStatus === 'AcceptedCanceled') {
+        const canceled = await failCanceledFirmwareCampaignUpdates(sql, {
+          stationUuid,
+          requestId,
+          actor: 'ocpp',
+          actorLabel: 'UpdateFirmware AcceptedCanceled',
+        });
+        for (const { campaignId, campaignCompleted } of canceled) {
+          await notifyFirmwareCampaignChange(stationUuid, campaignId, campaignCompleted);
+        }
+        return;
+      }
+      const refused =
+        responseStatus != null &&
+        (FIRMWARE_UPDATE_REFUSED_RESPONSES as readonly string[]).includes(responseStatus);
+      if (!refused && commandError == null) return;
+      const statusInfo = response?.statusInfo as
+        | { reasonCode?: unknown; additionalInfo?: unknown }
+        | undefined;
+      const additionalInfo = refused
+        ? typeof statusInfo?.additionalInfo === 'string'
+          ? statusInfo.additionalInfo
+          : typeof statusInfo?.reasonCode === 'string'
+            ? statusInfo.reasonCode
+            : null
+        : (commandError ?? null);
+      const rejected = await rejectFirmwareUpdate(sql, {
         stationUuid,
         requestId,
+        reasonCode: responseStatus != null && refused ? responseStatus : 'CommandFailed',
+        additionalInfo,
         actor: 'ocpp',
-        actorLabel: 'UpdateFirmware AcceptedCanceled',
+        actorLabel: 'UpdateFirmware not started',
       });
-      for (const { campaignId, campaignCompleted } of canceled) {
-        await notifyFirmwareCampaignChange(stationUuid, campaignId, campaignCompleted);
+      if (rejected != null) {
+        await notifyFirmwareCampaignChange(
+          stationUuid,
+          rejected.campaignId,
+          rejected.campaignCompleted,
+        );
       }
-      return;
-    }
-    const refused =
-      responseStatus != null &&
-      (FIRMWARE_UPDATE_REFUSED_RESPONSES as readonly string[]).includes(responseStatus);
-    if (!refused && commandError == null) return;
-    const statusInfo = response?.statusInfo as
-      | { reasonCode?: unknown; additionalInfo?: unknown }
-      | undefined;
-    const additionalInfo = refused
-      ? typeof statusInfo?.additionalInfo === 'string'
-        ? statusInfo.additionalInfo
-        : typeof statusInfo?.reasonCode === 'string'
-          ? statusInfo.reasonCode
-          : null
-      : (commandError ?? null);
-    const rejected = await rejectFirmwareUpdate(sql, {
-      stationUuid,
-      requestId,
-      reasonCode: responseStatus != null && refused ? responseStatus : 'CommandFailed',
-      additionalInfo,
-      actor: 'ocpp',
-      actorLabel: 'UpdateFirmware not started',
-    });
-    if (rejected != null) {
-      await notifyFirmwareCampaignChange(
-        stationUuid,
-        rejected.campaignId,
-        rejected.campaignCompleted,
-      );
+    } finally {
+      // The station Firmware tab (firmware_updates written above).
+      await notifyStationTab('station.firmware', stationUuid);
     }
   });
 

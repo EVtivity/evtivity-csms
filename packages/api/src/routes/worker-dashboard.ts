@@ -80,10 +80,14 @@ const cronItem = z
 
 const cronsPart = z
   .object({
-    total: z.number().int().describe('Cron jobs'),
-    failed: z.number().int().describe('Cron jobs whose last run failed'),
-    overdue: z.number().int().describe('Cron jobs that missed their schedule'),
-    jobs: z.array(cronItem).describe('Every cron job: failed first, then overdue, then by name'),
+    total: z.number().int().describe('Cron jobs, every page'),
+    failed: z.number().int().describe('Cron jobs whose last run failed, every page'),
+    overdue: z.number().int().describe('Cron jobs that missed their schedule, every page'),
+    jobs: z
+      .array(cronItem)
+      .describe(
+        'The cron jobs of the asked page (`cronPage`, `cronLimit`): failed first, then overdue, then by name',
+      ),
   })
   .describe('The cron jobs and their last run');
 
@@ -119,7 +123,26 @@ const workerDashboardQuery = z.object({
     .describe(
       'Comma-separated parts to compute: queues (with the totals), hours, crons. Default all. A part left out is absent from the reply.',
     ),
+  cronPage: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .default(1)
+    .describe('Page of the cron jobs (1-based); a page past the last one has no jobs'),
+  cronLimit: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .max(100)
+    .default(10)
+    .describe('Cron jobs per page (max 100)'),
 });
+
+/** The page of the cron jobs a request asks for. */
+export interface CronPaging {
+  page: number;
+  limit: number;
+}
 
 /** The asked parts: every part without `parts`, else the listed ones (the schema checked the names). */
 export function workerDashboardParts(parts: string | undefined): ReadonlySet<WorkerDashboardPart> {
@@ -180,8 +203,17 @@ export function workerHourItems(rows: readonly Record<string, unknown>[], since:
   return hours;
 }
 
-/** The cron rows with their overdue flag: failed first, then overdue, then by name. */
-export function workerCronItems(rows: readonly Record<string, unknown>[], now: Date): CronsPart {
+/**
+ * The cron rows with their overdue flag, ordered failed first, then overdue,
+ * then by name, and cut to the asked page. The counts cover every cron. The
+ * order needs the overdue flag, which comes from the schedule, so every row
+ * is read and paged here (the cron table holds one row per registered cron).
+ */
+export function workerCronItems(
+  rows: readonly Record<string, unknown>[],
+  now: Date,
+  paging: CronPaging,
+): CronsPart {
   const jobs = rows.map((row) => ({
     name: String(row['name']),
     schedule: String(row['schedule']),
@@ -206,7 +238,7 @@ export function workerCronItems(rows: readonly Record<string, unknown>[], now: D
     total: jobs.length,
     failed: jobs.filter((j) => j.status === 'failed').length,
     overdue: jobs.filter((j) => j.overdue).length,
-    jobs,
+    jobs: jobs.slice((paging.page - 1) * paging.limit, paging.page * paging.limit),
   };
 }
 
@@ -223,7 +255,7 @@ export function workerDashboardRoutes(app: FastifyInstance): void {
         tags: ['Access Logs'],
         summary: 'Worker job and cron figures for the Dashboard',
         description:
-          'The worker jobs of the last 24 hours by queue (completed, failed, running, unfinished, average and longest duration) and by hour, and every cron job with its last run and whether it missed its schedule; `parts` limits the reply to the parts asked. Read from the worker job log and the cron job table, never from the worker. Needs logs:read and access to every site (else 404, like the worker log).',
+          'The worker jobs of the last 24 hours by queue (completed, failed, running, unfinished, average and longest duration) and by hour, and the cron jobs with their last run and whether they missed their schedule, one page at a time (`cronPage`, `cronLimit`, default the first 10; the counts cover every cron); `parts` limits the reply to the parts asked. Read from the worker job log and the cron job table, never from the worker. Needs logs:read and access to every site (else 404, like the worker log).',
         operationId: 'getWorkerDashboard',
         security: [{ bearerAuth: [] }],
         querystring: zodSchema(workerDashboardQuery),
@@ -239,7 +271,8 @@ export function workerDashboardRoutes(app: FastifyInstance): void {
     },
     async (request, reply) => {
       if (!(await requireAllSiteAccess(request, reply, WORKER_DASHBOARD_NOT_FOUND))) return;
-      const parts = workerDashboardParts((request.query as { parts?: string }).parts);
+      const query = request.query as z.infer<typeof workerDashboardQuery>;
+      const parts = workerDashboardParts(query.parts);
       const now = new Date();
       const since = new Date(now.getTime() - WORKER_DASHBOARD_WINDOW_HOURS * 3_600_000);
       const unfinishedBefore = new Date(now.getTime() - WORKER_JOB_UNFINISHED_MINUTES * 60_000);
@@ -285,7 +318,14 @@ export function workerDashboardRoutes(app: FastifyInstance): void {
       return {
         ...(queues == null ? {} : { totals: queues.totals, queues: queues.queues }),
         ...(hourRows == null ? {} : { hours: workerHourItems(rowsOf(hourRows), since) }),
-        ...(cronRows == null ? {} : { crons: workerCronItems(rowsOf(cronRows), now) }),
+        ...(cronRows == null
+          ? {}
+          : {
+              crons: workerCronItems(rowsOf(cronRows), now, {
+                page: query.cronPage,
+                limit: query.cronLimit,
+              }),
+            }),
         since: since.toISOString(),
         until: now.toISOString(),
       };

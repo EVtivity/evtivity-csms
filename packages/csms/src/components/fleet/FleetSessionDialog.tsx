@@ -21,6 +21,7 @@ import { api } from '@/lib/api';
 import { formatCents, formatDuration, formatNumber } from '@/lib/formatting';
 import { sessionStatusVariant } from '@/lib/status-variants';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
+import { fleetSessionsKey } from '@/lib/list-query-keys';
 
 /** `GET /v1/fleets/:id/sessions/:sessionId`: the reduced session view a fleet user reads. */
 export interface FleetSessionView {
@@ -61,7 +62,7 @@ export function FleetSessionDialog({
   const chargingPointPath = useChargingPointPath();
 
   const { data, isLoading, isError, refetch } = useQuery({
-    queryKey: ['fleets', fleetId, 'sessions', 'view', sessionId],
+    queryKey: [...fleetSessionsKey(fleetId), 'view', sessionId],
     queryFn: () => api.get<FleetSessionView>(`/v1/fleets/${fleetId}/sessions/${sessionId}`),
   });
 

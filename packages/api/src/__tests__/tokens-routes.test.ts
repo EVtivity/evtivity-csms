@@ -106,6 +106,7 @@ vi.mock('@evtivity/database', async () => {
     vehicles: { id: 'id', driverId: 'driverId', vin: 'vin', evccid: 'evccid' },
     stationLocalAuthVersions: {},
     writeAudit: vi.fn().mockResolvedValue(undefined),
+    announceAuditChange: vi.fn(),
   };
 });
 

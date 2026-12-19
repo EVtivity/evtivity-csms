@@ -145,7 +145,7 @@ describe('getQueryKeysForEvent', () => {
       expect(hasKey(keys, ['dashboard', 'revenue-history'])).toBe(true);
       expect(hasKey(keys, ['finance', 'session-revenue'])).toBe(true);
       expect(hasKey(keys, ['sessions'])).toBe(true);
-      expect(hasKey(keys, ['transactions'])).toBe(true);
+      expect(hasKey(keys, ['finance', 'payments'])).toBe(true);
       expect(hasKey(keys, ['stations', 'CS-1', 'sessions'])).toBe(true);
       expect(hasKey(keys, ['sites', 'S-1', 'revenue-history'])).toBe(true);
     });
@@ -167,10 +167,7 @@ describe('getQueryKeysForEvent', () => {
     // The site layout (Layout tab and dashboard card) shows the session's energy and cost.
     expect(hasKey(keys, ['sites', 'S-1', 'layout'])).toBe(true);
     expect(keys.some((k) => k[0] === 'dashboard')).toBe(false);
-    expect(getQueryKeysForEvent(makeEvent('session.updated'))).toEqual([
-      ['sessions'],
-      ['transactions'],
-    ]);
+    expect(getQueryKeysForEvent(makeEvent('session.updated'))).toEqual([['sessions']]);
   });
 
   it('meter.values refreshes station and site energy keys', () => {
@@ -193,7 +190,7 @@ describe('getQueryKeysForEvent', () => {
     const keys = getQueryKeysForEvent(makeEvent('payment.settled'));
     expect(hasKey(keys, ['dashboard', 'payment-breakdown'])).toBe(true);
     expect(hasKey(keys, ['finance', 'session-revenue'])).toBe(true);
-    expect(hasKey(keys, ['transactions'])).toBe(true);
+    expect(hasKey(keys, ['finance', 'payments'])).toBe(true);
     expect(hasKey(keys, ['reservation-fee-payments'])).toBe(true);
   });
 
@@ -264,19 +261,56 @@ describe('getQueryKeysForEvent', () => {
     expect(getQueryKeysForEvent(makeEvent('station.chargingProfiles'))).toEqual([]);
   });
 
-  it('station.securityEvent refreshes security logs and the station detail', () => {
+  it('station.securityEvent refreshes security logs, the station detail and the Dashboard card', () => {
     const keys = getQueryKeysForEvent(makeEvent('station.securityEvent', { stationId: 'CS-1' }));
-    expect(hasKey(keys, ['stations', 'CS-1', 'security-logs'])).toBe(true);
-    expect(hasKey(keys, ['stations', 'CS-1', 'security-events'])).toBe(true);
-    expect(hasKey(keys, ['stations', 'CS-1'])).toBe(true);
-    expect(getQueryKeysForEvent(makeEvent('station.securityEvent'))).toEqual([]);
+    expect(keys).toEqual([
+      ['stations', 'CS-1', 'security-logs'],
+      ['stations', 'CS-1'],
+      ['dashboard', 'security-events'],
+    ]);
+    expect(getQueryKeysForEvent(makeEvent('station.securityEvent'))).toEqual([
+      ['dashboard', 'security-events'],
+    ]);
+  });
+
+  it('station.event refreshes the station Events tab', () => {
+    expect(getQueryKeysForEvent(makeEvent('station.event', { stationId: 'CS-1' }))).toEqual([
+      ['stations', 'CS-1', 'events'],
+    ]);
+    expect(getQueryKeysForEvent(makeEvent('station.event'))).toEqual([]);
+  });
+
+  it.each(['payment.preAuthFailed', 'payment.missingPaymentMethod'])(
+    '%s refreshes the session and the Payments page',
+    (type) => {
+      expect(getQueryKeysForEvent(makeEvent(type, { sessionId: 'ses-1' }))).toEqual([
+        ['sessions', 'ses-1'],
+        ['finance', 'payments'],
+      ]);
+      expect(getQueryKeysForEvent(makeEvent(type))).toEqual([['finance', 'payments']]);
+    },
+  );
+
+  // Owner decision 2026-12-18 (D4): notice-only events change no list.
+  it.each([
+    'station.profileMismatch',
+    'config.driftDetected',
+    'localController.certificateExpiring',
+  ])('%s is notice-only and refreshes nothing', (type) => {
+    expect(getQueryKeysForEvent(makeEvent(type, { stationId: 'CS-1', siteId: 'S-1' }))).toEqual([]);
+  });
+
+  it('certificate.expired is not published and maps to nothing', () => {
+    expect(getQueryKeysForEvent(makeEvent('certificate.expired', { stationId: 'CS-1' }))).toEqual(
+      [],
+    );
   });
 
   it('ocpp.health refreshes the OCPP health card', () => {
     expect(getQueryKeysForEvent(makeEvent('ocpp.health'))).toEqual([['dashboard', 'ocpp-health']]);
   });
 
-  it.each(['certificate.signed', 'certificate.expiring', 'certificate.expired'])(
+  it.each(['certificate.signed', 'certificate.expiring'])(
     '%s refreshes certificate lists and the station certificates tab',
     (type) => {
       const keys = getQueryKeysForEvent(makeEvent(type, { stationId: 'CS-1' }));
@@ -308,10 +342,9 @@ describe('getQueryKeysForEvent', () => {
     expect(getQueryKeysForEvent(makeEvent('localAuthList.changed'))).toEqual([]);
   });
 
-  it('maintenance.changed refreshes lists and the site', () => {
+  it('maintenance.changed refreshes the maintenance, site and station lists', () => {
     const keys = getQueryKeysForEvent(makeEvent('maintenance.changed', { siteId: 'S-1' }));
-    expect(keys).toEqual([['maintenance'], ['sites'], ['stations'], ['site', 'S-1']]);
-    expect(getQueryKeysForEvent(makeEvent('maintenance.changed'))).toHaveLength(3);
+    expect(keys).toEqual([['maintenance'], ['sites'], ['stations']]);
   });
 
   it('token.changed refreshes tokens and the authorize log', () => {
@@ -331,7 +364,6 @@ describe('getQueryKeysForEvent', () => {
       }),
     );
     expect(hasKey(keys, ['pricing-groups'])).toBe(true);
-    expect(hasKey(keys, ['active-tariff'])).toBe(true);
     expect(hasKey(keys, ['sites', 'S-1'])).toBe(true);
     expect(hasKey(keys, ['stations', 'CS-1'])).toBe(true);
     expect(hasKey(keys, ['drivers', 'D-1'])).toBe(true);
@@ -339,8 +371,6 @@ describe('getQueryKeysForEvent', () => {
     expect(getQueryKeysForEvent(makeEvent('pricing.changed'))).toEqual([
       ['pricing-groups'],
       ['pricing-holidays'],
-      ['active-tariff'],
-      ['pricing-audit'],
     ]);
   });
 });

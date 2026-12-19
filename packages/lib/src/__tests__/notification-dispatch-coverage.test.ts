@@ -31,6 +31,9 @@ const mockFetch = vi.fn().mockResolvedValue({ ok: true, text: () => Promise.reso
 vi.stubGlobal('fetch', mockFetch);
 
 // The connect-time DNS guard of safeFetch has its own tests (safe-fetch.test.ts).
+const { announceCsmsEvent } = vi.hoisted(() => ({ announceCsmsEvent: vi.fn() }));
+vi.mock('../csms-event-announcer.js', () => ({ announceCsmsEvent }));
+
 vi.mock('../safe-fetch.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../safe-fetch.js')>()),
   safeFetch: (...args: unknown[]) => (globalThis.fetch as (...a: unknown[]) => unknown)(...args),
@@ -596,6 +599,45 @@ describe('notification-dispatch (coverage: record/push/pubsub/system)', () => {
       expect(decoded.status).toBe('sent');
       expect(decoded.eventType).toBe('session.Started');
       expect(decoded.metadata).toEqual({ driverId: 'drv_1', failureReason: 'none' });
+    });
+
+    it('refreshes the log tab of the channel after the insert, channel only', async () => {
+      const { recordNotificationAttempt } = notificationDispatchModule;
+      setupSqlResults([]);
+      announceCsmsEvent.mockClear();
+      await recordNotificationAttempt(sql as never, {
+        channel: 'sms',
+        recipient: '+15550100',
+        subject: '',
+        body: 'Your code is 1234',
+        status: 'failed',
+        eventType: 'session.Started',
+        metadata: {},
+      });
+      expect(notificationInserts()).toHaveLength(1);
+      expect(announceCsmsEvent.mock.calls).toEqual([
+        ['notification.logged:sms', { eventType: 'notification.logged', channel: 'sms' }],
+      ]);
+    });
+
+    it('sends no refresh when the insert fails', async () => {
+      const { recordNotificationAttempt } = notificationDispatchModule;
+      announceCsmsEvent.mockClear();
+      const failing = Object.assign(() => Promise.reject(new Error('db down')), {
+        json: (value: unknown) => value,
+      });
+      await expect(
+        recordNotificationAttempt(failing as never, {
+          channel: 'email',
+          recipient: 'to@test.com',
+          subject: 'Sub',
+          body: 'Body',
+          status: 'sent',
+          eventType: 'session.Started',
+          metadata: {},
+        }),
+      ).rejects.toThrow('db down');
+      expect(announceCsmsEvent).not.toHaveBeenCalled();
     });
   });
 

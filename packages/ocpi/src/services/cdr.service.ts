@@ -20,7 +20,7 @@ import { OcpiStatusCode } from '../lib/ocpi-response.js';
 import { config } from '../lib/config.js';
 import { transformCdr } from '../transformers/cdr.transformer.js';
 import { resolvePartnerVersion } from '../lib/ocpi-version.js';
-import { notifyRoamingCdrChanged } from '../lib/pubsub.js';
+import { announceSyncLogChange, notifyRoamingCdrChanged } from '../lib/pubsub.js';
 import { taxTotals } from '@evtivity/lib/price-display';
 import { idleMinutesAt, ocpiCdrCost } from './session-cost-split.js';
 import { cpoSessionLink, partnerToken, sessionPlace } from './cpo-sessions.js';
@@ -406,6 +406,7 @@ export async function pushCdr(cdrId: string): Promise<PushCdrResult> {
       status: 'completed',
       objectsCount: '1',
     });
+    announceSyncLogChange();
 
     return 'sent';
   } catch (err) {
@@ -426,6 +427,7 @@ export async function pushCdr(cdrId: string): Promise<PushCdrResult> {
       objectsCount: '0',
       errorMessage: message,
     });
+    announceSyncLogChange();
 
     return 'failed';
   }

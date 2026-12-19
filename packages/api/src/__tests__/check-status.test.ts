@@ -299,6 +299,72 @@ describe('Check-status endpoint', () => {
     expect(cached.json().code).toBe('STATUS_CHECK_TIMEOUT');
   });
 
+  it('serves a cached Available while the station reported nothing newer', async () => {
+    const checkedAt = '2026-12-18 01:13:08.120456+00';
+    mockTriggerAndWaitForStatus.mockResolvedValue({ status: 'Available', observedAt: checkedAt });
+    const station = { id: VALID_STATION_ID, stationId: 'CS-SAME', isOnline: true };
+    const request = {
+      method: 'POST' as const,
+      url: '/portal/chargers/CS-SAME/evse/1/check-status',
+      headers: { authorization: `Bearer ${driverToken}` },
+    };
+    setupDbResults([station], [{ connector_id: 1 }]);
+    await app.inject(request);
+    setupDbResults([station], [{ status: 'Available', updated_at: checkedAt }]);
+    const cached = await app.inject(request);
+    expect(mockTriggerAndWaitForStatus).toHaveBeenCalledTimes(1);
+    expect(cached.json()).toEqual({ connectorStatus: 'Available' });
+  });
+
+  // Found on a real charger: the cache served Available for 30 s after the
+  // charger reported Occupied, so drivers got "EV not connected".
+  it('returns a newer stored Occupied instead of the cached Available', async () => {
+    mockTriggerAndWaitForStatus.mockResolvedValue({
+      status: 'Available',
+      observedAt: '2026-12-18 01:13:08.120456+00',
+    });
+    const station = { id: VALID_STATION_ID, stationId: 'CS-NEWER', isOnline: true };
+    const request = {
+      method: 'POST' as const,
+      url: '/portal/chargers/CS-NEWER/evse/1/check-status',
+      headers: { authorization: `Bearer ${driverToken}` },
+    };
+    setupDbResults([station], [{ connector_id: 1 }]);
+    await app.inject(request);
+    setupDbResults(
+      [station],
+      [{ status: 'Occupied', updated_at: '2026-12-18 01:13:11.402113+00' }],
+    );
+    const second = await app.inject(request);
+    expect(mockTriggerAndWaitForStatus).toHaveBeenCalledTimes(1);
+    expect(second.statusCode).toBe(200);
+    expect(second.json()).toEqual({ connectorStatus: 'Occupied' });
+  });
+
+  it('returns a newer stored status instead of a cached timeout', async () => {
+    mockTriggerAndWaitForStatus.mockResolvedValue({
+      status: null,
+      errorCode: 'STATUS_CHECK_TIMEOUT',
+      observedAt: '2026-12-18 01:13:08.120456+00',
+    });
+    const station = { id: VALID_STATION_ID, stationId: 'CS-TO-NEWER', isOnline: true };
+    const request = {
+      method: 'POST' as const,
+      url: '/portal/chargers/CS-TO-NEWER/evse/1/check-status',
+      headers: { authorization: `Bearer ${driverToken}` },
+    };
+    setupDbResults([station], [{ connector_id: 1 }]);
+    expect((await app.inject(request)).statusCode).toBe(504);
+    setupDbResults(
+      [station],
+      [{ status: 'Occupied', updated_at: '2026-12-18 01:13:11.402113+00' }],
+    );
+    const second = await app.inject(request);
+    expect(mockTriggerAndWaitForStatus).toHaveBeenCalledTimes(1);
+    expect(second.statusCode).toBe(200);
+    expect(second.json()).toEqual({ connectorStatus: 'Occupied' });
+  });
+
   it('passes station version to triggerAndWaitForStatus', async () => {
     mockTriggerAndWaitForStatus.mockResolvedValue({ status: 'available' });
     setupDbResults(

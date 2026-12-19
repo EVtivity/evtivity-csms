@@ -53,6 +53,7 @@ import { RemoveIconButton } from '@/components/remove-icon-button';
 import { CancelButton } from '@/components/cancel-button';
 import { FormField } from '@/components/ui/form-field';
 import { useListPage } from '@/hooks/use-list-page';
+import { fleetReservationsKey } from '@/lib/list-query-keys';
 
 /** The API accepts at most this many slots per bulk reservation. */
 export const MAX_BULK_RESERVATION_SLOTS = 100;
@@ -167,7 +168,7 @@ export function FleetReservationsTab({ fleetId }: FleetReservationsTabProps): Re
     isError,
     refetch,
   } = useQuery({
-    queryKey: ['fleets', fleetId, 'reservations', page, limit, listSort.params],
+    queryKey: [...fleetReservationsKey(fleetId), page, limit, listSort.params],
     queryFn: () =>
       api.get<{ data: FleetReservation[]; total: number }>(
         `/v1/fleets/${fleetId}/reservations?${listQuery.toString()}`,
@@ -180,7 +181,7 @@ export function FleetReservationsTab({ fleetId }: FleetReservationsTabProps): Re
     mutationFn: (body: Record<string, unknown>) =>
       api.post<CreateResult>(`/v1/fleets/${fleetId}/reservations`, body),
     onSuccess: (data) => {
-      void queryClient.invalidateQueries({ queryKey: ['fleets', fleetId, 'reservations'] });
+      void queryClient.invalidateQueries({ queryKey: fleetReservationsKey(fleetId) });
       setDialogOpen(false);
       resetForm();
       toast({
@@ -207,7 +208,7 @@ export function FleetReservationsTab({ fleetId }: FleetReservationsTabProps): Re
     mutationFn: (id: string) =>
       api.delete<{ status: string; cancelledCount: number }>(`/v1/fleet-reservations/${id}`),
     onSuccess: (data) => {
-      void queryClient.invalidateQueries({ queryKey: ['fleets', fleetId, 'reservations'] });
+      void queryClient.invalidateQueries({ queryKey: fleetReservationsKey(fleetId) });
       setCancelId(null);
       toast({
         title: t('fleets.cancelFleetReservation'),

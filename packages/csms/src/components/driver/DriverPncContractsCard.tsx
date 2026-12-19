@@ -26,6 +26,7 @@ import { useHasPermission } from '@/lib/auth';
 import { getErrorMessage } from '@/lib/error-message';
 import { formatDateTime } from '@/lib/timezone';
 import { FormField } from '@/components/ui/form-field';
+import { driverTokensKey } from '@/lib/list-query-keys';
 
 export interface PncContract {
   id: number;
@@ -76,7 +77,7 @@ export function DriverPncContractsCard({
 
   const invalidate = (): void => {
     void queryClient.invalidateQueries({ queryKey: ['drivers', driverId, 'pnc-contracts'] });
-    void queryClient.invalidateQueries({ queryKey: ['drivers', driverId, 'tokens'] });
+    void queryClient.invalidateQueries({ queryKey: driverTokensKey(driverId) });
   };
 
   const createMutation = useMutation({

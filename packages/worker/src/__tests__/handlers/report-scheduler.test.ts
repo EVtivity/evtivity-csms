@@ -57,6 +57,9 @@ const mockClient = Object.assign(
   { json: vi.fn((v: unknown) => v) },
 );
 
+const { announceCsmsEvent } = vi.hoisted(() => ({ announceCsmsEvent: vi.fn() }));
+vi.mock('@evtivity/lib/csms-event-announcer', () => ({ announceCsmsEvent }));
+
 vi.mock('@evtivity/database', () => ({
   client: mockClient,
   db: {
@@ -413,6 +416,13 @@ describe('reportSchedulerHandler', () => {
       'subject-zh',
       'subject-en',
     ]);
+    // Each stored email refreshes the Email Log tab, channel only.
+    expect(announceCsmsEvent.mock.calls.slice(-4)).toEqual(
+      Array.from({ length: 4 }, () => [
+        'notification.logged:email',
+        { eventType: 'notification.logged', channel: 'email' },
+      ]),
+    );
   });
 
   it('does nothing when no schedules are due', async () => {

@@ -26,7 +26,13 @@ const h = vi.hoisted(
   }),
 );
 
+const { announceInvoiceChange, announceLedgerChange } = vi.hoisted(() => ({
+  announceInvoiceChange: vi.fn(),
+  announceLedgerChange: vi.fn(),
+}));
 vi.mock('@evtivity/database', () => ({
+  announceInvoiceChange,
+  announceLedgerChange,
   client: vi.fn((strings: TemplateStringsArray) => {
     h.statements.push(strings.join('?').replace(/\s+/g, ' '));
     return Promise.resolve(h.markRows);
@@ -229,6 +235,8 @@ describe('sendAccountInvoiceEmail', () => {
       ],
     );
     expect(h.statements[0]).toContain('sent_at IS NULL');
+    // The sent time shows in the invoice lists: refreshed at once (autocommit).
+    expect(announceInvoiceChange.mock.calls).toEqual([[]]);
   });
 
   it('sends the files the e-invoice decision picks in place of the plain PDF', async () => {
@@ -279,6 +287,7 @@ describe('sendAccountInvoiceEmail', () => {
     });
     expect(dispatchSystemNotification).not.toHaveBeenCalled();
     expect(writeInvoiceSentAudit).not.toHaveBeenCalled();
+    expect(announceInvoiceChange).not.toHaveBeenCalled();
   });
 
   it('resends without the once guard', async () => {

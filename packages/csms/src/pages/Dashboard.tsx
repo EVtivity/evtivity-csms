@@ -648,7 +648,8 @@ function DashboardBody({
     enabled: simView && isChartShown('chart.simAlerts'),
   });
 
-  // The queue and duration charts share one read; the throughput chart and the cron table their own.
+  // The queue and duration charts share one read, the throughput chart its own; the cron
+  // table reads its own page (CronJobsCard).
   const workerQueues = useQuery({
     queryKey: [...WORKER_DASHBOARD_KEY, 'queues'],
     queryFn: () => api.get<WorkerDashboardData>('/v1/worker-logs/dashboard?parts=queues'),
@@ -663,13 +664,6 @@ function DashboardBody({
     queryFn: () => api.get<WorkerDashboardData>('/v1/worker-logs/dashboard?parts=hours'),
     refetchInterval: REFETCH_INTERVAL,
     enabled: workerView && isChartShown('chart.workerJobThroughput'),
-  });
-
-  const workerCrons = useQuery({
-    queryKey: [...WORKER_DASHBOARD_KEY, 'crons'],
-    queryFn: () => api.get<WorkerDashboardData>('/v1/worker-logs/dashboard?parts=crons'),
-    refetchInterval: REFETCH_INTERVAL,
-    enabled: workerView && isChartShown('chart.cronJobs'),
   });
 
   const {
@@ -1913,9 +1907,7 @@ function DashboardBody({
       visible: workerView,
       render: () => (
         <CronJobsCard
-          data={workerCrons.data}
           info={t('dashboard.worker.cronJobsInfo')}
-          state={queryState(workerCrons)}
           footer={<WorkerLogsFooter to={`${WORKER_LOGS_PATH}&queue=cron-jobs`} />}
         />
       ),

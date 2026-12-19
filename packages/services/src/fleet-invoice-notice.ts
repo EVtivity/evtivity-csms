@@ -9,6 +9,7 @@ import {
   loadFleetBillingContacts,
   loadFleetManagerRecipients,
   FLEET_MANAGER_INVOICE_NOTICE_PERMISSION,
+  announceInvoiceChange,
 } from '@evtivity/database';
 import {
   dispatchDriverNotification,
@@ -138,6 +139,8 @@ async function markSent(invoiceId: string, mode: AccountInvoiceSendMode): Promis
           UPDATE invoices SET sent_at = now() WHERE id = ${invoiceId} AND sent_at IS NULL
           RETURNING id`
       : await client`UPDATE invoices SET sent_at = now() WHERE id = ${invoiceId} RETURNING id`;
+  // The invoice lists show the sent time.
+  if (rows.length > 0) announceInvoiceChange();
   return rows.length > 0;
 }
 

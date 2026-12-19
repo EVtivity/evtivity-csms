@@ -21,6 +21,7 @@ import { formatCents } from '@/lib/formatting';
 import { useListSort, type ListSort } from '@/hooks/use-list-sort';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
 import { useListPage } from '@/hooks/use-list-page';
+import { driverReservationsKey } from '@/lib/list-query-keys';
 
 /** The sort keys of `GET /v1/drivers/:id/reservations` (`driverReservationListSort` in the API). */
 export const DRIVER_RESERVATION_SORT_KEYS = [
@@ -87,7 +88,7 @@ export function DriverReservationsTab({ driverId, timezone }: Props): React.JSX.
   });
 
   const { data, isLoading, isError, refetch } = useQuery({
-    queryKey: ['drivers', driverId, 'reservations', page, limit, listSort.params],
+    queryKey: [...driverReservationsKey(driverId), page, limit, listSort.params],
     queryFn: () =>
       api.get<{ data: DriverReservation[]; total: number }>(
         `/v1/drivers/${driverId}/reservations?${query.toString()}`,
@@ -101,17 +102,9 @@ export function DriverReservationsTab({ driverId, timezone }: Props): React.JSX.
   function formatCancelReason(r: DriverReservation): string {
     if (r.cancelledBy == null) return 'n/a';
     // i18next type config requires literal keys; build dynamic keys here.
-    const actor: string = t(
-      // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion
-      `reservations.cancelledByActor.${r.cancelledBy}` as never,
-    );
+    const actor: string = t(`reservations.cancelledByActor.${r.cancelledBy}` as never);
     const reason: string =
-      r.cancelReason != null
-        ? t(
-            // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion
-            `reservations.cancelReason.${r.cancelReason}` as never,
-          )
-        : '';
+      r.cancelReason != null ? t(`reservations.cancelReason.${r.cancelReason}` as never) : '';
     const note = r.cancelNote != null && r.cancelNote.trim() !== '' ? ` (${r.cancelNote})` : '';
     return reason !== '' ? `${actor} - ${reason}${note}` : `${actor}${note}`;
   }

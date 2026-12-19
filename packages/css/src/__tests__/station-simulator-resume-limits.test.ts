@@ -580,6 +580,43 @@ describe('power cycle', () => {
     expect((priv(h, 'meterTimers') as Map<number, unknown>).has(1)).toBe(true);
   });
 
+  it('2.1: a transaction suspended by the EV resumes as SuspendedEV with no power', async () => {
+    const log: Array<{ q: string; values: unknown[] }> = [];
+    const h = await liveHarness('ocpp2.1', undefined, {}, (q, values) => {
+      log.push({ q, values });
+      return undefined;
+    });
+    h.sim.setConfigValue('TxCtrlr.ResumptionTimeout', '60');
+    h.sim.setConfigValue('TxCtrlr.AllowEnergyTransferResumption', 'true');
+    await h.sim.plugIn(1);
+    const txId = await h.sim.startCharging(1, 'TAG-1');
+    await h.sim.suspendCharging(1, 'EV');
+    await h.sim.simulatePowerCyclePreserveTransactions();
+    const marker = log.find((l) => l.q.includes('SET preserved_at ='));
+    expect(marker?.values).toContainEqual(
+      expect.objectContaining({ transactionId: txId, chargingState: 'SuspendedEV' }),
+    );
+    h.sendCall.mockClear();
+    await reconnect(h);
+    expect(txEvents(h, 'TxResumed')[0]).toMatchObject({
+      transactionInfo: { transactionId: txId, chargingState: 'SuspendedEV' },
+    });
+    expect((priv(h, 'evseIdle') as Map<number, boolean>).get(1)).toBe(true);
+  });
+
+  it('2.1: a transaction suspended by the EV stays SuspendedEV without energy resumption', async () => {
+    const { h } = await preserved((s) => {
+      s.sim.setConfigValue('TxCtrlr.ResumptionTimeout', '60');
+      s.sim.setConfigValue('TxCtrlr.AllowEnergyTransferResumption', 'false');
+    });
+    const map = priv(h, 'preservedTransactions') as Map<number, { chargingState: string | null }>;
+    map.set(1, { ...map.get(1)!, chargingState: 'SuspendedEV' });
+    await reconnect(h);
+    expect(txEvents(h, 'TxResumed')[0]).toMatchObject({
+      transactionInfo: { chargingState: 'SuspendedEV' },
+    });
+  });
+
   it('2.1: without ResumptionTimeout ends the transaction and starts a new one on the cable', async () => {
     const { h, txId } = await preserved((s) => {
       s.sim.deleteConfigValue('TxCtrlr.ResumptionTimeout');

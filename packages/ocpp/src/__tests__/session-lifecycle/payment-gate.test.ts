@@ -611,7 +611,11 @@ describe('runPaymentGate', () => {
       },
       logger,
       payments: {},
-      lookups: {},
+      // The refresh event names the session's station and site.
+      lookups: {
+        resolveStationUuid: vi.fn(() => Promise.resolve('sta_1')),
+        resolveSiteId: vi.fn(() => Promise.resolve('sit_1')),
+      },
       notify: {},
     } as unknown as ProjectionDeps;
   });
@@ -762,6 +766,18 @@ describe('runPaymentGate', () => {
 
     expect(decision).toMatchObject({ kind: 'stop', why: 'hold_declined' });
     expect(calls).toEqual(['log', 'stop', 'track', 'publish']);
+    // Ids and the site only: the decline reason stays off the operator stream.
+    expect(vi.mocked(deps.pubsub.publish).mock.calls).toEqual([
+      [
+        'csms_events',
+        JSON.stringify({
+          eventType: 'payment.preAuthFailed',
+          stationId: 'sta_1',
+          siteId: 'sit_1',
+          sessionId: 'sess-1',
+        }),
+      ],
+    ]);
     expect(logger.warn).toHaveBeenCalledWith(
       { sessionId: 'sess-1', reason: 'card_declined' },
       'Auto pre-auth declined, stopping session',

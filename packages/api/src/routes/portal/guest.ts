@@ -57,11 +57,14 @@ import { owedForClients } from '../../lib/legal-owed-item.js';
 import { ERROR_CODES } from '../../lib/error-codes.generated.js';
 import { sendOcppCommandAndWait } from '@evtivity/services/ocpp-command';
 import { commandOutcome, recordStationCommandAudit } from '../../lib/station-command-audit.js';
-import { sendStatusCheckError, triggerAndWaitForStatus } from '../../lib/station-status-check.js';
+import {
+  cachedStatusUnlessNewer,
+  sendStatusCheckError,
+  triggerAndWaitForStatus,
+} from '../../lib/station-status-check.js';
 import {
   isStationCheckRateLimited,
   isGuestSessionRateLimited,
-  getCachedConnectorStatus,
   setCachedConnectorStatus,
   pendingStatusCheck,
   shareStatusCheck,
@@ -646,7 +649,7 @@ export function portalGuestRoutes(app: FastifyInstance): void {
       // Cache lookup before rate-limit charge so concurrent drivers at a busy
       // station share one TriggerMessage round-trip instead of locking each
       // other out at the 5-per-minute station ceiling.
-      const cached = getCachedConnectorStatus(stationId, evseId);
+      const cached = await cachedStatusUnlessNewer(stationId, evseId, station.id);
       if (cached != null) {
         if (cached.errorCode != null) {
           await sendStatusCheckError(reply, cached.errorCode);

@@ -28,6 +28,7 @@ import { useHasPermission } from '@/lib/auth';
 import { useUserTimezone } from '@/lib/timezone';
 import { LoadingLogo } from '@/components/loading-logo';
 import { FieldError } from '@/components/ui/field-error';
+import { tokenSessionsKey } from '@/lib/list-query-keys';
 
 interface TokenData {
   id: string;
@@ -66,7 +67,7 @@ export function TokenDetail(): React.JSX.Element {
     totalPages: sessionsTotalPages,
     setPage: setSessionsPage,
   } = usePaginatedQuery<Session>(
-    `token-sessions-${id ?? ''}`,
+    tokenSessionsKey(id ?? ''),
     `/v1/tokens/${id ?? ''}/sessions`,
     sessionsSort.params,
   );
@@ -143,7 +144,6 @@ export function TokenDetail(): React.JSX.Element {
             fixedFilters={{ matchedTokenId: token.id }}
             hideIdTokenFilter
             hideMatchedTokenColumn
-            queryKey={`authorize-attempts-token-${token.id}`}
           />
         </TabsContent>
       </Tabs>

@@ -35,6 +35,16 @@ vi.mock('@evtivity/database', async () => {
   });
 });
 
+// The Monitoring Rules refresh notice reads the station's site: kept out of
+// the recorded database calls; station-signal-monitor.test.ts covers it.
+const { announceMonitoringRulesChange } = vi.hoisted(() => ({
+  announceMonitoringRulesChange: vi.fn(() => Promise.resolve()),
+}));
+vi.mock('../variable-monitoring.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../variable-monitoring.js')>()),
+  announceMonitoringRulesChange,
+}));
+
 const svc = await import('../station-signal-monitor.service.js');
 
 type Row = Parameters<typeof svc.planLowSignalSync>[0][number];

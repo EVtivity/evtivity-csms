@@ -118,10 +118,8 @@ export function RecordPaymentDialog({
       toast({ variant: 'success', title: t('invoices.recordPaymentSuccess') });
       void queryClient.invalidateQueries({ queryKey: ['invoices'] });
       void queryClient.invalidateQueries({ queryKey: ['received-payments'] });
+      // ['invoices'] also covers the driver and fleet invoice tabs.
       void queryClient.invalidateQueries({ queryKey: ['finance'] });
-      if (invoice.driverId != null) {
-        void queryClient.invalidateQueries({ queryKey: ['drivers', invoice.driverId, 'invoices'] });
-      }
       onOpenChange(false);
     },
     onError: (err: unknown) => {

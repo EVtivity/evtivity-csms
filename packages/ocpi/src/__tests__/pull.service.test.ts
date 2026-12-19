@@ -48,6 +48,12 @@ function makeInsertChain(): Record<string, unknown> {
   return chain;
 }
 
+const { announceSyncLogChange } = vi.hoisted(() => ({ announceSyncLogChange: vi.fn() }));
+vi.mock('../lib/pubsub.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../lib/pubsub.js')>()),
+  announceSyncLogChange,
+}));
+
 vi.mock('@evtivity/database', () => ({
   db: {
     select: vi.fn(() => makeSelectChain()),
@@ -126,8 +132,9 @@ describe('pullLocations', () => {
     const upserts = upsertedRows();
     expect(upserts).toHaveLength(1);
     expect(upserts[0]?.value).toHaveLength(2);
-    // started + completed sync-log rows
+    // started + completed sync-log rows, each refreshing the partner sync log
     expect(syncLogRows()).toHaveLength(2);
+    expect(announceSyncLogChange).toHaveBeenCalledTimes(2);
   });
 
   it('skips rows with malformed coordinates or over-long ids and keeps the rest', async () => {

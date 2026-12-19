@@ -63,6 +63,7 @@ vi.mock('@evtivity/database', () => {
     db: mocks.db,
     client: {},
     writeAudit: mocks.writeAudit,
+    announceAuditChange: () => undefined,
     redactAuditPayload: (value: unknown) => value,
     supportCaseAuditLog: t('supportCaseAuditLog'),
     supportCaseReads: t('supportCaseReads'),

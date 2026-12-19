@@ -29,6 +29,7 @@ import { AuthorizeInsightCell } from '@/components/ai/insights/AuthorizeInsightC
 import { useAuthorizationInsights } from '@/components/ai/insights/insight-api';
 import { formatVehicleId } from '@evtivity/lib/vehicle-id';
 import { FormField } from '@/components/ui/form-field';
+import { AUTHORIZE_ATTEMPTS_KEY } from '@/lib/list-query-keys';
 
 interface AuthorizeAttempt {
   id: number;
@@ -98,7 +99,6 @@ export interface AuthorizeLogViewProps {
   hideStationColumn?: boolean;
   hideMatchedTokenColumn?: boolean;
   hideSessionColumn?: boolean;
-  queryKey?: string;
   /** Title of the filter card: the tab label on a detail page tab. */
   title?: string;
 }
@@ -109,7 +109,6 @@ export function AuthorizeLogView({
   hideStationColumn,
   hideMatchedTokenColumn,
   hideSessionColumn,
-  queryKey,
   title,
 }: AuthorizeLogViewProps): React.JSX.Element {
   const { t } = useTranslation();
@@ -130,11 +129,7 @@ export function AuthorizeLogView({
   if (fixedFilters?.stationId != null) filters['stationId'] = fixedFilters.stationId;
 
   const { data, total, isLoading, isError, refetch, page, totalPages, setPage } =
-    usePaginatedQuery<AuthorizeAttempt>(
-      queryKey ?? 'authorize-attempts',
-      '/v1/authorize-attempts',
-      filters,
-    );
+    usePaginatedQuery<AuthorizeAttempt>(AUTHORIZE_ATTEMPTS_KEY, '/v1/authorize-attempts', filters);
 
   // Refused attempts get an insight icon or an Explain icon (AI roadmap v0.1.44).
   const canExplain = useCanExplain();

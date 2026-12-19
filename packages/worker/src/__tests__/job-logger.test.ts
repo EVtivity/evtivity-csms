@@ -33,6 +33,10 @@ function makeUpdateChain(): Record<string, unknown> {
   return chain;
 }
 
+const { announceCsmsEvent } = vi.hoisted(() => ({ announceCsmsEvent: vi.fn() }));
+vi.mock('@evtivity/lib/csms-event-announcer', () => ({ announceCsmsEvent }));
+const WORKER_LOG_NOTICE = ['access.log:worker', { eventType: 'access.log', category: 'worker' }];
+
 vi.mock('@evtivity/database', () => ({
   db: {
     insert: vi.fn(() => makeInsertChain()),
@@ -52,6 +56,7 @@ describe('job-logger', () => {
     insertValues.length = 0;
     updateSets.length = 0;
     updateWheres.length = 0;
+    announceCsmsEvent.mockClear();
   });
 
   describe('logJobStarted', () => {
@@ -67,6 +72,7 @@ describe('job-logger', () => {
         queue: 'reservations',
         status: 'started',
       });
+      expect(announceCsmsEvent.mock.calls).toEqual([WORKER_LOG_NOTICE]);
     });
 
     it('throws when the insert returns no rows', async () => {
@@ -76,6 +82,7 @@ describe('job-logger', () => {
       await expect(logJobStarted('job', 'queue')).rejects.toThrow(
         'Failed to insert worker job log',
       );
+      expect(announceCsmsEvent).not.toHaveBeenCalled();
     });
   });
 
@@ -89,6 +96,7 @@ describe('job-logger', () => {
       expect(updateSets[0]).toMatchObject({ status: 'completed', durationMs: 1234 });
       expect(updateSets[0]?.['completedAt']).toBeDefined();
       expect(eq).toHaveBeenCalledWith('workerJobLogs.id', 5);
+      expect(announceCsmsEvent.mock.calls).toEqual([WORKER_LOG_NOTICE]);
     });
   });
 
@@ -106,6 +114,7 @@ describe('job-logger', () => {
       });
       expect(updateSets[0]?.['completedAt']).toBeDefined();
       expect(eq).toHaveBeenCalledWith('workerJobLogs.id', 8);
+      expect(announceCsmsEvent.mock.calls).toEqual([WORKER_LOG_NOTICE]);
     });
 
     it('truncates the error message to 5000 characters', async () => {

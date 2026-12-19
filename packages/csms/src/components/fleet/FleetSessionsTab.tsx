@@ -27,6 +27,7 @@ import { FleetMemberCombobox, type FleetMemberSelection } from './FleetMemberCom
 import { FleetCardCombobox, type FleetCardSelection } from './FleetCardCombobox';
 import { FormField } from '@/components/ui/form-field';
 import { useListPage } from '@/hooks/use-list-page';
+import { fleetSessionsKey } from '@/lib/list-query-keys';
 
 interface SessionRow {
   id: string;
@@ -93,7 +94,7 @@ export function FleetSessionsTab({ fleetId }: FleetSessionsTabProps): React.JSX.
     isError,
     refetch,
   } = useQuery({
-    queryKey: ['fleets', fleetId, 'sessions', page, limit, listSort.params, filterParams],
+    queryKey: [...fleetSessionsKey(fleetId), page, limit, listSort.params, filterParams],
     queryFn: () =>
       api.get<{ data: SessionRow[]; total: number }>(
         `/v1/fleets/${fleetId}/sessions?${query.toString()}`,

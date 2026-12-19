@@ -448,6 +448,15 @@ function findSql(re: RegExp): { strings: string[]; values: unknown[] } | undefin
 describe('Event projections - coverage round 2', () => {
   let eventBus: ReturnType<typeof createMockEventBus>;
   let mockPubSub: PubSubClient;
+  // The csms_events refresh notices of one type, parsed.
+  const csmsEvents = (eventType: string): Array<Record<string, unknown>> =>
+    (mockPubSub.publish as ReturnType<typeof vi.fn>).mock.calls
+      .filter((c) => c[0] === 'csms_events')
+      .map((c) => JSON.parse(c[1] as string) as Record<string, unknown>)
+      .filter((m) => m['eventType'] === eventType);
+  const stationRefresh = (eventType: string) => [
+    { eventType, stationId: expect.any(String), siteId: null, sessionId: null },
+  ];
   const timerCallbacks: Array<() => void> = [];
 
   // The first import loads the whole projection module graph, which under coverage on a busy
@@ -1311,7 +1320,41 @@ describe('Event projections - coverage round 2', () => {
       await setup();
       setupSqlResults(STA);
       await emit('ocpp.NotifyReport', 'CS-1', { reportData: [] });
-      expect(sqlCalls.length).toBe(1);
+      // resolveStationUuid, then resolveSiteId for the Configurations tab refresh.
+      expect(sqlCalls.length).toBe(2);
+      expect(csmsEvents('station.configurations')).toEqual(
+        stationRefresh('station.configurations'),
+      );
+    });
+
+    it('keeps a failed site lookup of the refresh notice inside the notice', async () => {
+      await setup();
+      setupSqlResults(STA);
+      sqlErrors.set(1, new Error('lookup failed'));
+      await emit('ocpp.NotifyReport', 'CS-1', { reportData: [] });
+      expect(csmsEvents('station.configurations')).toEqual([]);
+      expect(mockLoggerError).not.toHaveBeenCalled();
+    });
+
+    it('logs the projection error, not the notice lookup error, when both fail', async () => {
+      await setup();
+      setupSqlResults(STA);
+      sqlErrors.set(1, new Error('insert failed'));
+      sqlErrors.set(2, new Error('lookup failed'));
+      await emit('command.UpdateFirmware', 'CS-1', {
+        request: { requestId: 5, firmware: { location: 'https://fw' } },
+      });
+      expect(mockLoggerError).toHaveBeenCalledWith(
+        expect.objectContaining({ eventType: 'command.UpdateFirmware', error: 'insert failed' }),
+        'Event projection failed',
+      );
+    });
+
+    it('refreshes the Configurations tab only on the last part of a report', async () => {
+      await setup();
+      setupSqlResults(STA);
+      await emit('ocpp.NotifyReport', 'CS-1', { reportData: [], tbc: true });
+      expect(csmsEvents('station.configurations')).toEqual([]);
     });
 
     it('skips entries missing component / variable / variableAttribute', async () => {
@@ -1324,8 +1367,8 @@ describe('Event projections - coverage round 2', () => {
           { component: { name: 'C' }, variable: { name: 'V' } }, // no variableAttribute
         ],
       });
-      // resolveStationUuid only; no inserts
-      expect(sqlCalls.length).toBe(1);
+      // resolveStationUuid and the refresh's resolveSiteId; no inserts
+      expect(sqlCalls.length).toBe(2);
     });
 
     it('upserts a station_configuration and auto-fills connector type', async () => {
@@ -2095,6 +2138,7 @@ describe('Event projections - coverage round 2', () => {
       setupSqlResults(STA);
       await emit('command.GetVariables', 'CS-1', { response: {} });
       expect(sqlCalls.length).toBe(1);
+      expect(csmsEvents('station.configurations')).toEqual([]);
     });
 
     it('skips non-Accepted and missing component/variable, upserts accepted', async () => {
@@ -2120,6 +2164,9 @@ describe('Event projections - coverage round 2', () => {
       expect(ins).toBeDefined();
       expect(ins?.values).toContain('GetVariables');
       expect(ins?.values).toContain('5');
+      expect(csmsEvents('station.configurations')).toEqual(
+        stationRefresh('station.configurations'),
+      );
     });
   });
 
@@ -2149,6 +2196,9 @@ describe('Event projections - coverage round 2', () => {
       expect(ins?.values).toContain('GetConfiguration');
       expect(ins?.values).toContain('HeartbeatInterval');
       expect(ins?.values).toContain('300');
+      expect(csmsEvents('station.configurations')).toEqual(
+        stationRefresh('station.configurations'),
+      );
     });
   });
 
@@ -2168,6 +2218,7 @@ describe('Event projections - coverage round 2', () => {
       expect(ins).toBeDefined();
       expect(ins?.values).toContain('https://fw');
       expect(ins?.strings.join(' ')).toMatch(/ON CONFLICT/);
+      expect(csmsEvents('station.firmware')).toEqual(stationRefresh('station.firmware'));
     });
 
     it('takes over the 1.6 report row of this command instead of a second open row', async () => {
@@ -2881,6 +2932,80 @@ describe('Event projections - coverage round 2', () => {
       );
       expect(cost.length).toBe(1);
     });
+
+    it.each([
+      ['MeterValues', 1],
+      ['TransactionEvent', 0],
+    ])(
+      'a %s reading of a session publishes %i session.updated from the meter projection',
+      async (source, count) => {
+        mockGetDataPlanValues.mockResolvedValue(planValues({ meterValueInterval: 60 }));
+        await setup();
+        setupSqlResults(
+          STA, // 0 resolveStationUuid
+          [{ id: 'ses_1' }], // 1 resolveMeterValueSession by transactionId
+          [], // 2 INSERT meter_values (count 1, success)
+          [{ id: 'ses_mv', energy_delivered_wh: 100, meter_start: '50' }], // 3 prev energy/meter_start
+          [{ energy_delivered_wh: 100, meter_start: '50' }], // SELECT register state FOR UPDATE
+          [], // 5 UPDATE energy_delivered_wh
+          // existingMeterStart='50', prevEnergyWh=100 -> newEnergyWh=1000-50=950, |950-100|>=1 -> energy increased branch
+          [], // 6 UPDATE idle accrue (energy increased)
+          // active sessions cost loop:
+          [
+            {
+              id: 'ses_1',
+              transaction_id: 'tx-1',
+              tariff_id: 'trf_1',
+              driver_id: 'drv_1',
+              started_at: new Date(Date.now() - 3_600_000).toISOString(),
+              energy_delivered_wh: 950,
+              current_cost_cents: 0,
+              currency: 'USD',
+              tariff_price_per_kwh: '0.25',
+              tariff_price_per_minute: '0',
+              tariff_price_per_session: '0',
+              tariff_idle_fee_price_per_minute: '0',
+              tariff_tax_rate: '0',
+              idle_started_at: null,
+              idle_minutes: 0,
+              ocpp_protocol: 'ocpp2.1',
+            },
+          ], // 7 active sessions
+          [{ site_id: null }], // 8 resolveSiteId
+        );
+        mockPriceSessionAt.mockResolvedValueOnce(costBreakdown(24));
+        await emit('ocpp.MeterValues', 'CS-1', {
+          stationId: 'CS-1',
+          evseId: 0,
+          transactionId: 'tx-1',
+          source,
+          meterValues: [
+            {
+              timestamp: '2026-01-01T01:00:00Z',
+              sampledValue: [{ measurand: 'Energy.Active.Import.Register', value: 1000 }],
+            },
+          ],
+        });
+        // The session page refreshes on OCPP 1.6 meter values (sessions:read);
+        // a TransactionEvent reading is announced by the transaction projector.
+        const updates = (mockPubSub.publish as ReturnType<typeof vi.fn>).mock.calls
+          .filter((c) => c[0] === 'csms_events')
+          .map((c) => JSON.parse(c[1] as string) as Record<string, unknown>)
+          .filter((m) => m['eventType'] === 'session.updated');
+        expect(updates).toEqual(
+          count === 0
+            ? []
+            : [
+                {
+                  eventType: 'session.updated',
+                  stationId: expect.any(String),
+                  siteId: null,
+                  sessionId: 'ses_1',
+                },
+              ],
+        );
+      },
+    );
 
     it('inserts energy reading, updates cost, and dispatches CostUpdated (2.0.1)', async () => {
       mockGetDataPlanValues.mockResolvedValue(planValues({ meterValueInterval: 60 }));
@@ -3785,6 +3910,7 @@ describe('Event projections - coverage round 2', () => {
       });
       expect(findSql(/UPDATE firmware_campaign_stations/)).toBeDefined();
       expect(mockWriteAudit).not.toHaveBeenCalled();
+      expect(csmsEvents('station.firmware')).toEqual(stationRefresh('station.firmware'));
     });
   });
 

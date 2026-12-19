@@ -5,6 +5,7 @@ import { drizzle } from 'drizzle-orm/postgres-js';
 import postgres from 'postgres';
 import { z } from 'zod';
 import { connectionName } from '@evtivity/lib';
+import { holdNoticesUntilCommit } from './lib/after-commit.js';
 
 const dbConfigSchema = z.object({
   DATABASE_URL: z.url().default('postgres://evtivity:evtivity@localhost:5433/evtivity'),
@@ -42,6 +43,9 @@ const client = postgres(connectionString, {
   idle_timeout: dbConfig.DB_POOL_IDLE_TIMEOUT,
   max_lifetime: dbConfig.DB_POOL_MAX_LIFETIME,
 });
+
+// Refresh notices announced inside a transaction wait for its commit.
+holdNoticesUntilCommit(client);
 
 export const db = drizzle(client);
 

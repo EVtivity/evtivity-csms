@@ -119,6 +119,10 @@ function queue(tableName: string, ...results: unknown[][]): void {
   h.state.selectQueues[tableName] = [...(h.state.selectQueues[tableName] ?? []), ...results];
 }
 
+const { announceInvoiceChange, announceLedgerChange } = vi.hoisted(() => ({
+  announceInvoiceChange: vi.fn(),
+  announceLedgerChange: vi.fn(),
+}));
 vi.mock('@evtivity/database', () => {
   const db = {
     select: vi.fn(() => h.selectChain()),
@@ -128,6 +132,8 @@ vi.mock('@evtivity/database', () => {
     transaction: vi.fn((cb: (tx: unknown) => unknown) => cb(db)),
   };
   return {
+    announceInvoiceChange,
+    announceLedgerChange,
     db,
     invoices: h.table('invoices'),
     invoiceLineItems: h.table('invoiceLineItems'),
@@ -1432,6 +1438,8 @@ describe('voidInvoice', () => {
     expect(result?.releasedSessionIds).toEqual(['ses_a', 'ses_b']);
     expect(result?.releasedFeeRecordIds).toEqual([9]);
     expect(vi.mocked(releaseInvoiceFeeRecords)).toHaveBeenCalledWith(expect.anything(), 'inv_1');
+    // Written in the void transaction: the client's begin holds it until the commit.
+    expect(announceInvoiceChange).toHaveBeenCalledTimes(1);
   });
 
   it('returns the invoice unchanged and releases nothing when already void', async () => {
@@ -1444,6 +1452,7 @@ describe('voidInvoice', () => {
     expect(sessionClaims()).toEqual([]);
     expect(result?.releasedSessionIds).toEqual([]);
     expect(vi.mocked(releaseInvoiceFeeRecords)).not.toHaveBeenCalled();
+    expect(announceInvoiceChange).not.toHaveBeenCalled();
   });
 
   it('refuses with INVOICE_NOT_VOIDABLE and releases nothing when the guarded update misses', async () => {

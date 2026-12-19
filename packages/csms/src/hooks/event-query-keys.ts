@@ -12,6 +12,10 @@ export interface CsmsEvent {
   driverId?: string | null;
   fleetId?: string | null;
   category?: string | null;
+  /** paymentTerminal.transactionChanged: the transaction's terminal. */
+  terminalId?: string | null;
+  /** notification.logged: the channel of the recorded notification. */
+  channel?: string | null;
 }
 
 // Events that refresh the UI immediately, bypassing the SSE invalidation
@@ -27,6 +31,11 @@ export const IMMEDIATE_EVENT_TYPES: ReadonlySet<string> = new Set([
 
 // Maps an SSE event to the TanStack Query keys to invalidate. Pure so it can be
 // unit-tested without the EventSource machinery.
+//
+// Notice-only events change no list and map to no key (owner decision
+// 2026-12-18, D4): `station.profileMismatch` and `config.driftDetected` (worker
+// checks that only read) and `localController.certificateExpiring` (writes a
+// field no route returns).
 export function getQueryKeysForEvent(event: CsmsEvent): string[][] {
   const keys: string[][] = [];
   const { eventType, stationId, siteId, driverId, fleetId, category } = event;
@@ -77,7 +86,8 @@ export function getQueryKeysForEvent(event: CsmsEvent): string[][] {
       // The Finance Manager's session revenue cards.
       keys.push(['finance', 'session-revenue']);
       keys.push(['sessions']);
-      keys.push(['transactions']);
+      // The Payments page: a session's payment record starts and settles.
+      keys.push(['finance', 'payments']);
       if (stationId != null) {
         keys.push(['stations', stationId, 'metrics']);
         keys.push(['stations', stationId, 'sessions']);
@@ -92,8 +102,8 @@ export function getQueryKeysForEvent(event: CsmsEvent): string[][] {
       break;
 
     case 'session.updated':
+      // No Payments page refresh: a running session changes no payment row.
       keys.push(['sessions']);
-      keys.push(['transactions']);
       if (stationId != null) {
         keys.push(['stations', stationId, 'sessions']);
         keys.push(['stations', stationId, 'metrics']);
@@ -132,9 +142,17 @@ export function getQueryKeysForEvent(event: CsmsEvent): string[][] {
       keys.push(['dashboard', 'financial-stats']);
       keys.push(['dashboard', 'payment-breakdown']);
       keys.push(['finance', 'session-revenue']);
-      keys.push(['transactions']);
+      keys.push(['finance', 'payments']);
       // A reservation fee refund confirmed by webhook (no session).
       keys.push(['reservation-fee-payments']);
+      break;
+
+    // The payment gate refused or could not hold a payment: the session page
+    // and the Payments page (ids only; the reasons never go on the stream).
+    case 'payment.preAuthFailed':
+    case 'payment.missingPaymentMethod':
+      if (event.sessionId != null) keys.push(['sessions', event.sessionId]);
+      keys.push(['finance', 'payments']);
       break;
 
     case 'load.updated':
@@ -184,11 +202,32 @@ export function getQueryKeysForEvent(event: CsmsEvent): string[][] {
     case 'station.securityEvent':
       if (stationId != null) {
         keys.push(['stations', stationId, 'security-logs']);
-        keys.push(['stations', stationId, 'security-events']);
         // Auto-disable on a critical event flips availability, so refresh the
         // station detail query too.
         keys.push(['stations', stationId]);
       }
+      // The Dashboard Security Events card (securityEvents:read, as the event).
+      keys.push(['dashboard', 'security-events']);
+      break;
+
+    // A NotifyEvent was stored: the station Events tab.
+    case 'station.event':
+      if (stationId != null) {
+        keys.push(['stations', stationId, 'events']);
+      }
+      break;
+
+    // The station Firmware, Configurations and Monitoring Rules tabs.
+    case 'station.firmware':
+      if (stationId != null) keys.push(['stations', stationId, 'firmware-history']);
+      break;
+
+    case 'station.configurations':
+      if (stationId != null) keys.push(['stations', stationId, 'configurations']);
+      break;
+
+    case 'station.monitoringRules':
+      if (stationId != null) keys.push(['stations', stationId, 'monitoring-rules']);
       break;
 
     case 'ocpp.health':
@@ -223,7 +262,6 @@ export function getQueryKeysForEvent(event: CsmsEvent): string[][] {
 
     case 'certificate.signed':
     case 'certificate.expiring':
-    case 'certificate.expired':
       keys.push(['pnc-ca-certificates']);
       keys.push(['pnc-station-certificates']);
       keys.push(['pnc-csr-requests']);
@@ -259,7 +297,6 @@ export function getQueryKeysForEvent(event: CsmsEvent): string[][] {
       keys.push(['maintenance']);
       keys.push(['sites']);
       keys.push(['stations']);
-      if (siteId != null) keys.push(['site', siteId]);
       break;
 
     case 'authorize.attempt':
@@ -278,6 +315,11 @@ export function getQueryKeysForEvent(event: CsmsEvent): string[][] {
       keys.push(['ocpi-sessions']);
       break;
 
+    // A partner sync log row was written (roaming:read, all-site users only).
+    case 'roaming.syncLog':
+      keys.push(['ocpi-sync-log']);
+      break;
+
     case 'roaming.cdr.changed':
       keys.push(['ocpi-cdrs']);
       break;
@@ -287,6 +329,42 @@ export function getQueryKeysForEvent(event: CsmsEvent): string[][] {
       if (category === 'csms') keys.push(['access-logs-csms']);
       else if (category === 'portal') keys.push(['access-logs-portal']);
       else if (category === 'api') keys.push(['access-logs-api']);
+      // The worker's job log rows (worker/src/job-logger.ts): the Worker Logs page.
+      else if (category === 'worker') keys.push(['worker-logs']);
+      break;
+
+    // A notification was recorded (notifications:read): its channel's log tab.
+    case 'notification.logged':
+      if (event.channel === 'email') keys.push(['email-logs']);
+      else if (event.channel === 'sms') keys.push(['sms-logs']);
+      else if (event.channel === 'push') keys.push(['push-logs']);
+      break;
+
+    // An audit row was written (audit:read, all-site users only): the Audit
+    // page and every History tab.
+    case 'audit.changed':
+      keys.push(['audit']);
+      keys.push(['audit-global']);
+      break;
+
+    // An invoice or credit note changed (invoices:read, all-site users only):
+    // the Invoices page, the driver and fleet invoice tabs and an invoice's
+    // payments (prefix ['invoices']).
+    case 'invoice.changed':
+      keys.push(['invoices']);
+      break;
+
+    // A received payment or allocation changed (payments:read, all-site users
+    // only): the Payments page and the payments of an invoice.
+    case 'ledger.changed':
+      keys.push(['finance', 'payments']);
+      keys.push(['invoices']);
+      break;
+
+    // A terminal card payment changed (paymentTerminals:read and payments:read,
+    // site of the transaction): that terminal's queries, its payments included.
+    case 'paymentTerminal.transactionChanged':
+      if (event.terminalId != null) keys.push(['payment-terminals', event.terminalId]);
       break;
 
     case 'token.changed':
@@ -297,11 +375,9 @@ export function getQueryKeysForEvent(event: CsmsEvent): string[][] {
       break;
 
     case 'pricing.changed':
-      // Prefix covers list, detail, tariffs, schedule, holidays, active-tariff.
+      // Prefix covers list, detail, tariffs, schedule and holidays.
       keys.push(['pricing-groups']);
       keys.push(['pricing-holidays']);
-      keys.push(['active-tariff']);
-      keys.push(['pricing-audit']);
       // assignment.changed events carry entity context so the affected detail
       // page also refreshes its pricing section.
       if (siteId != null) keys.push(['sites', siteId]);

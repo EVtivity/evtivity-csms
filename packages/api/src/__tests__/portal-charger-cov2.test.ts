@@ -786,7 +786,13 @@ describe('Portal charger routes - remaining branches', () => {
 
     it('serves a cached status without a TriggerMessage', async () => {
       setupDbResults([online]);
-      mockGetCachedConnectorStatus.mockReturnValue({ status: 'preparing', cachedAt: Date.now() });
+      const observedAt = '2026-12-18 01:13:08.120456+00';
+      mockGetCachedConnectorStatus.mockReturnValue({ status: 'preparing', observedAt });
+      // The stored row is the one the check observed: nothing newer.
+      vi.mocked(db.execute).mockClear();
+      vi.mocked(db.execute).mockResolvedValueOnce([
+        { status: 'preparing', updated_at: observedAt },
+      ] as never);
       const response = await app.inject({
         method: 'POST',
         url: '/portal/chargers/CS-001/evse/1/check-status',
@@ -795,7 +801,25 @@ describe('Portal charger routes - remaining branches', () => {
       expect(response.statusCode).toBe(200);
       expect(response.json()).toEqual({ connectorStatus: 'preparing' });
       expect(mockIsStationCheckRateLimited).not.toHaveBeenCalled();
-      expect(db.execute).not.toHaveBeenCalled();
+      expect(sendOcppCommandAndWait).not.toHaveBeenCalled();
+      expect(db.execute).toHaveBeenCalledTimes(1);
+    });
+
+    it('serves the cached status when the stored-row read fails', async () => {
+      setupDbResults([online]);
+      mockGetCachedConnectorStatus.mockReturnValue({
+        status: 'preparing',
+        observedAt: '2026-12-18 01:13:08.120456+00',
+      });
+      vi.mocked(db.execute).mockRejectedValueOnce(new Error('connection lost'));
+      const response = await app.inject({
+        method: 'POST',
+        url: '/portal/chargers/CS-001/evse/1/check-status',
+        headers: auth(),
+      });
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toEqual({ connectorStatus: 'preparing' });
+      expect(sendOcppCommandAndWait).not.toHaveBeenCalled();
     });
 
     it('returns 429 RATE_LIMITED when the station check budget is spent', async () => {

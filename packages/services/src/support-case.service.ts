@@ -20,6 +20,7 @@
 
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import {
+  announceAuditChange,
   client,
   db,
   supportCaseAttachments,
@@ -124,6 +125,8 @@ async function auditInTransaction(
     before: fields.before == null ? null : redactAuditPayload(fields.before),
     after: fields.after == null ? null : redactAuditPayload(fields.after),
   });
+  // Inside the caller's transaction: the notice waits for the window end.
+  announceAuditChange();
 }
 
 async function nextCaseNumber(executor: Tx | typeof db): Promise<string> {

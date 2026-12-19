@@ -57,6 +57,7 @@ import { RecordPaymentDialog } from '@/components/invoices/RecordPaymentDialog';
 import { InvoicePaymentsCard } from '@/components/invoices/InvoicePaymentsCard';
 import { BilledSessionsCard } from '@/components/invoices/BilledSessionsCard';
 import { invoicePaymentState } from '@evtivity/lib/invoice-payment-state';
+import { driverInvoicesKey } from '@/lib/list-query-keys';
 
 interface InvoiceRecord extends DriverInvoice {
   /** Fleet invoice (and its credit note): the billed fleet, period and bill-to snapshot. */
@@ -224,9 +225,7 @@ export function InvoiceDetail(): React.JSX.Element {
   function invalidateInvoice(): void {
     void queryClient.invalidateQueries({ queryKey: ['invoices', id] });
     if (data?.invoice.driverId != null) {
-      void queryClient.invalidateQueries({
-        queryKey: ['drivers', data.invoice.driverId, 'invoices'],
-      });
+      void queryClient.invalidateQueries({ queryKey: driverInvoicesKey(data.invoice.driverId) });
     }
   }
 
@@ -458,10 +457,7 @@ export function InvoiceDetail(): React.JSX.Element {
         badges={
           <>
             <Badge variant={INVOICE_STATUS_VARIANT[invoice.status]}>
-              {t(
-                // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion
-                `invoices.status.${invoice.status}` as never,
-              )}
+              {t(`invoices.status.${invoice.status}`)}
             </Badge>
             {payment.state != null && <PaymentStateBadge state={payment.state} />}
           </>

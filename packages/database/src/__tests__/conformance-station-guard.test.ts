@@ -57,6 +57,8 @@ const BY_ID_ONLY = new Set([
   'worker/src/handlers/local-controller-certificate-alerts.ts',
   // The controller of a queued LCCertificate request, by the request's station id.
   'ocpp/src/services/pki/lc-auto-sign.ts',
+  // The site of one station whose Monitoring Rules table refreshes, by its id.
+  'services/src/variable-monitoring.ts',
   // The station an operator alert names, by its id.
   'services/src/local-controller-alerts.ts',
   // Memberships of a station by id, or of the stations on circuits a tree change unassigns.

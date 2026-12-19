@@ -16,6 +16,7 @@ import { useCreatedToast } from '@/components/saved-message';
 import { OCPP_ID_TOKEN_TYPES } from '@evtivity/lib/id-token-types';
 import { SaveError } from '@/components/ui/field-error';
 import { FormField } from '@/components/ui/form-field';
+import { driverTokensKey } from '@/lib/list-query-keys';
 
 interface DriverToken {
   id: string;
@@ -42,7 +43,7 @@ export function DriverTokenCreate(): React.JSX.Element {
     mutationFn: (body: { idToken: string; tokenType: string; label?: string }) =>
       api.post<DriverToken>(`/v1/drivers/${id ?? ''}/tokens`, body),
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['drivers', id, 'tokens'] });
+      void queryClient.invalidateQueries({ queryKey: driverTokensKey(id ?? '') });
       createdToast();
       void navigate(`/drivers/${id ?? ''}?tab=tokens`);
     },

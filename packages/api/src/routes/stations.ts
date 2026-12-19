@@ -178,6 +178,7 @@ import { dateRangeQuery, parseDateRange } from '../lib/date-range.js';
 import { enumerateLocalDays, zeroFillDays } from '../lib/daily-series.js';
 import { sendOcppCommandAndWait } from '@evtivity/services/ocpp-command';
 import {
+  announceMonitoringRulesChange,
   insertPendingMonitorRule,
   monitorClearOutcome,
   monitorSetOutcome,
@@ -7366,6 +7367,9 @@ export function stationRoutes(app: FastifyInstance): void {
           ),
         )
         .returning(MONITORING_RULE_COLUMNS);
+      // After the station answered: the table shows the rule's outcome. Not
+      // awaited, and it never throws (its site read is inside its own try).
+      void announceMonitoringRulesChange(rule.stationId);
 
       // The rule row exists whatever the station answered (active or error).
       await auditStationChange(request, id, 'monitoring_changed', {
@@ -7517,6 +7521,7 @@ export function stationRoutes(app: FastifyInstance): void {
         .update(variableMonitoringRules)
         .set({ status: 'cleared', updatedAt: new Date() })
         .where(eq(variableMonitoringRules.id, ruleId));
+      void announceMonitoringRulesChange(id);
 
       await auditStationChange(request, id, 'monitoring_changed', {
         before: {

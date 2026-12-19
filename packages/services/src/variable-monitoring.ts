@@ -1,8 +1,13 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { db, variableMonitoringRules } from '@evtivity/database';
+import { eq } from 'drizzle-orm';
+import { chargingStations, db, variableMonitoringRules } from '@evtivity/database';
+import { createLogger } from '@evtivity/lib';
+import { announceCsmsEvent } from '@evtivity/lib/csms-event-announcer';
 import type { CommandResult } from './ocpp-command.js';
+
+const log = createLogger('variable-monitoring');
 
 /** Who set a monitor: an operator through the monitoring rules route, or the low signal alert. */
 export type MonitorRuleSource = 'operator' | 'low_signal';
@@ -42,6 +47,28 @@ export async function insertPendingMonitorRule(rule: NewMonitorRule): Promise<Mo
     .returning();
   if (row == null) throw new Error('Monitoring rule insert returned no row');
   return row;
+}
+
+/**
+ * Refreshes the station's Monitoring Rules table in the operator dashboard
+ * (`station.monitoringRules` on csms_events, coalesced per station). Call it
+ * after a write of `variable_monitoring_rules` returned. Never throws.
+ */
+export async function announceMonitoringRulesChange(stationUuid: string): Promise<void> {
+  try {
+    const [station] = await db
+      .select({ siteId: chargingStations.siteId })
+      .from(chargingStations)
+      .where(eq(chargingStations.id, stationUuid));
+    announceCsmsEvent(`station.monitoringRules:${stationUuid}`, {
+      eventType: 'station.monitoringRules',
+      stationId: stationUuid,
+      siteId: station?.siteId ?? null,
+      sessionId: null,
+    });
+  } catch (err) {
+    log.warn({ err, stationUuid }, 'Monitoring rules refresh notice not sent');
+  }
 }
 
 /**

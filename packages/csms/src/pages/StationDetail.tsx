@@ -671,7 +671,6 @@ export function StationDetail(): React.JSX.Element {
               title={t('tokens.authorizeLog')}
               fixedFilters={{ stationId: station.stationId }}
               hideStationColumn
-              queryKey={`authorize-attempts-station-${station.id}`}
             />
           </TabsContent>
         )}

@@ -94,9 +94,11 @@ function functionName(node) {
 /**
  * Each named function in a file: its name, line, body fingerprint with the
  * literals masked (null when too short) and with the literals as written.
+ * `exact` is computed on first read: the guard needs it only for a body whose
+ * masked fingerprint matches a rules function, so most bodies are scanned
+ * once. `source` is the file already parsed, when the caller has it.
  */
-export function functionsOf(file, text) {
-  const source = parse(file, text);
+export function functionsOf(file, text, source = parse(file, text)) {
   const isTsx = file.endsWith('.tsx');
   const out = [];
   const visit = (node) => {
@@ -104,11 +106,15 @@ export function functionsOf(file, text) {
     if (name != null && node.body != null) {
       const body = node.body.getText(source);
       const shape = tokenShape(body, isTsx, true);
+      let exact;
       out.push({
         name,
         line: source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1,
         fingerprint: shape.length >= MIN_TOKENS ? hash(shape) : null,
-        exact: hash(tokenShape(body, isTsx)),
+        get exact() {
+          exact ??= hash(tokenShape(body, isTsx));
+          return exact;
+        },
       });
     }
     ts.forEachChild(node, visit);
@@ -118,8 +124,7 @@ export function functionsOf(file, text) {
 }
 
 /** The top-level constant, class and enum names a file declares. */
-export function topLevelConstants(file, text) {
-  const source = parse(file, text);
+export function topLevelConstants(file, text, source = parse(file, text)) {
   const out = [];
   for (const st of source.statements) {
     if ((ts.isClassDeclaration(st) || ts.isEnumDeclaration(st)) && st.name != null) {
@@ -192,9 +197,11 @@ export function duplicateFindings({ rulesSrc, files, root, allowedNames = {} }) 
   for (const file of files) {
     const rel = path.relative(root, file).split(path.sep).join('/');
     const text = readFileSync(file, 'utf8');
+    // One parse per file, shared by the function and constant checks.
+    const source = parse(file, text);
     const fileModule = inventory.files.get(hash(tokenShape(text, file.endsWith('.tsx'), true)));
     if (fileModule != null) findings.push(`${rel}:1 copy of the file ${fileModule}`);
-    for (const fn of functionsOf(file, text)) {
+    for (const fn of functionsOf(file, text, source)) {
       if (allowedNames[`${rel}#${fn.name}`] != null) continue;
       const copied = fn.fingerprint == null ? undefined : inventory.functions.get(fn.fingerprint);
       if (copied != null) {
@@ -206,7 +213,7 @@ export function duplicateFindings({ rulesSrc, files, root, allowedNames = {} }) 
         );
       }
     }
-    for (const name of topLevelConstants(file, text)) {
+    for (const name of topLevelConstants(file, text, source)) {
       if (inventory.names.has(name) && allowedNames[`${rel}#${name}`] == null) {
         if (findings.some((f) => f.startsWith(`${rel}:`) && f.includes(` ${name} `))) continue;
         findings.push(`${rel} ${name} redefines ${inventory.names.get(name)}#${name}`);

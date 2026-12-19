@@ -23,6 +23,7 @@ import { priceExclTax } from '../lib/ocpi-price.js';
 import { fitsOcpiString, isOcpiGeoLocation } from '../lib/ocpi-fields.js';
 import type { OcpiLocation, OcpiTariff, OcpiCdr } from '../types/ocpi.js';
 import type { OcpiModule } from '../modules.js';
+import { announceSyncLogChange } from '../lib/pubsub.js';
 
 // The modules the listener dispatches to: index.ts passes OCPI_MODULES.
 export type OcpiPullModules = readonly Pick<OcpiModule, 'identifier' | 'pull'>[];
@@ -169,6 +170,7 @@ async function logSync(
     values.errorMessage = errorMessage;
   }
   await db.insert(ocpiSyncLog).values(values);
+  announceSyncLogChange();
 }
 
 // Per-partner+module distributed lock so overlapping triggers (a manual sync

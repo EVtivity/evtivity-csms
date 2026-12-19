@@ -5,6 +5,7 @@ import { sql } from 'drizzle-orm';
 import type { FastifyReply } from 'fastify';
 import { db } from '@evtivity/database';
 import { sendOcppCommandAndWait } from '@evtivity/services/ocpp-command';
+import { getCachedConnectorStatus, setCachedConnectorStatus } from './rate-limiters.js';
 
 const STATUS_CHECK_TIMEOUT_MS = 10_000;
 const STATUS_POLL_INTERVAL_MS = 500;
@@ -42,13 +43,69 @@ export type StatusCheckResult =
   | { status: string; errorCode?: undefined }
   | { status: null; errorCode: StatusCheckErrorCode };
 
+/**
+ * A check result with the connector row's updated_at it reflects (null when no
+ * row was read). A stored row written after that time is a newer station report.
+ */
+export type ObservedStatusCheckResult = StatusCheckResult & { observedAt: string | null };
+
+/** True when the stored connector row was written after the check observed it. */
+export function reportedSince(
+  storedUpdatedAt: string,
+  observedAt: string | null | undefined,
+): boolean {
+  if (observedAt == null) return true;
+  return new Date(storedUpdatedAt).getTime() > new Date(observedAt).getTime();
+}
+
+/**
+ * The cached check result of this EVSE, unless the station reported its
+ * connector after that check: then the stored status, which also replaces the
+ * cache entry. Null when nothing is cached. A cached error (timeout, rejection)
+ * never hides a newer stored status either.
+ */
+export async function cachedStatusUnlessNewer(
+  stationOcppId: string,
+  evseId: number,
+  stationDbId: string,
+): Promise<StatusCheckResult | null> {
+  const cached = getCachedConnectorStatus(stationOcppId, evseId);
+  if (cached == null) return null;
+  let row: { status: string; updated_at: string } | undefined;
+  try {
+    const rows = await db.execute<{ status: string; updated_at: string }>(
+      sql`SELECT c.status, c.updated_at
+          FROM connectors c
+          JOIN evses e ON c.evse_id = e.id
+          WHERE e.station_id = ${stationDbId} AND e.evse_id = ${evseId}
+            AND e.retired_at IS NULL AND c.retired_at IS NULL
+          ORDER BY c.connector_id ASC LIMIT 1`,
+    );
+    row = rows[0];
+  } catch {
+    // fail-open: a failed read never turns a cache hit into an error; the
+    // cached result stands, as it did before stored reports were compared.
+    row = undefined;
+  }
+  if (row != null && reportedSince(row.updated_at, cached.observedAt)) {
+    setCachedConnectorStatus(stationOcppId, evseId, {
+      status: row.status,
+      observedAt: row.updated_at,
+    });
+    return { status: row.status };
+  }
+  return cached.errorCode != null
+    ? { status: null, errorCode: cached.errorCode }
+    : { status: cached.status };
+}
+
 export async function triggerAndWaitForStatus(
   stationOcppId: string,
   evseId: number,
   connectorId: number,
   stationDbId: string,
   version?: string,
-): Promise<StatusCheckResult> {
+): Promise<ObservedStatusCheckResult> {
   // Read current status + updated_at before triggering, and the database time,
   // which later station messages are logged after.
   const before = await db.execute<{ status: string; updated_at: string; checked_at: string }>(
@@ -59,8 +116,9 @@ export async function triggerAndWaitForStatus(
   );
   const beforeRow = before[0];
   if (beforeRow == null) {
-    return { status: null, errorCode: 'CONNECTOR_NOT_FOUND' };
+    return { status: null, errorCode: 'CONNECTOR_NOT_FOUND', observedAt: null };
   }
+  const observedBefore = beforeRow.updated_at;
   const beforeUpdatedAt = new Date(beforeRow.updated_at).getTime();
 
   // Pick the right TriggerMessage payload:
@@ -106,17 +164,17 @@ export async function triggerAndWaitForStatus(
   );
 
   if (cmdResult.error != null) {
-    return { status: null, errorCode: 'STATION_TIMEOUT' };
+    return { status: null, errorCode: 'STATION_TIMEOUT', observedAt: observedBefore };
   }
 
   const response = cmdResult.response as { status?: string } | undefined;
   if (response?.status !== 'Accepted' && response?.status !== 'NotImplemented') {
-    return { status: null, errorCode: 'STATUS_CHECK_REJECTED' };
+    return { status: null, errorCode: 'STATUS_CHECK_REJECTED', observedAt: observedBefore };
   }
 
   // NotImplemented means the station won't send a StatusNotification, so return the current DB status
   if (response.status === 'NotImplemented') {
-    return { status: beforeRow.status };
+    return { status: beforeRow.status, observedAt: observedBefore };
   }
 
   // Poll DB for updated connector status (station sends StatusNotification async)
@@ -133,7 +191,7 @@ export async function triggerAndWaitForStatus(
     if (currentRow != null) {
       const currentUpdatedAt = new Date(currentRow.updated_at).getTime();
       if (currentUpdatedAt > beforeUpdatedAt) {
-        return { status: currentRow.status };
+        return { status: currentRow.status, observedAt: currentRow.updated_at };
       }
       // A TransactionEvent carries chargingState only when it changed (OCPP
       // 2.1 E02.FR.13). One without it, sent after the trigger, says the
@@ -142,13 +200,13 @@ export async function triggerAndWaitForStatus(
         triggersTransactionEvent &&
         (await reportedUnchangedChargingState(stationDbId, beforeRow.checked_at))
       ) {
-        return { status: currentRow.status };
+        return { status: currentRow.status, observedAt: currentRow.updated_at };
       }
     }
   }
 
   // Timeout: status was not updated within 10s
-  return { status: null, errorCode: 'STATUS_CHECK_TIMEOUT' };
+  return { status: null, errorCode: 'STATUS_CHECK_TIMEOUT', observedAt: observedBefore };
 }
 
 // True when the station sent a TransactionEvent without chargingState after

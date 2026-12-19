@@ -9,7 +9,9 @@ import { describe, expect, it } from 'vitest';
  * (`useListPage`, `usePaginatedQuery`, `useClientPage`; owner 2026-12-15,
  * `frontend/ui.md`). This scans every source file of both apps for a page
  * size or `limit` written as a number, a page count divided by a fixed size,
- * and a `Pagination` driven by page state outside the shared hooks.
+ * and a `Pagination` driven by page state outside the shared hooks. A
+ * Dashboard card that draws a `Table` pages it through a shared hook, or is a
+ * named preview with a View All link to the full list.
  */
 
 const CSMS_SOURCES = import.meta.glob<string>(['../../**/*.{ts,tsx}', '!**/__tests__/**'], {
@@ -108,6 +110,24 @@ const PAGE_PROP_COMPONENTS: Record<string, string> = {
 
 const SHARED_HOOK = /\b(?:useListPage|usePaginatedQuery|useClientPage)\b/;
 
+/** The Dashboard card files: the Dashboard page and its card and chart components. */
+const DASHBOARD_CARD_FILE =
+  /^\.\.\/\.\.\/(?:pages\/Dashboard\.tsx|components\/(?:dashboard|charts)\/[^/]+\.tsx)$/;
+
+/**
+ * Dashboard cards that draw a `Table` without paging: previews of a few rows
+ * with a View All link to the paged list. Each still needs its View All link.
+ */
+const DASHBOARD_PREVIEW_CARDS: Record<string, string> = {
+  '../../components/dashboard/FinanceOverdueInvoicesCard.tsx':
+    'a preview of the oldest overdue invoices with View All to the paged Invoices list',
+  '../../components/dashboard/FinancePaymentsToAssignCard.tsx':
+    'a preview of the newest payments to assign with View All to the paged Payments list',
+};
+
+/** A link to the full list: the `viewAll` text key or the `viewAllTo` link target. */
+const VIEW_ALL_LINK = /\bt\(\s*['"][\w.]*\.viewAll\w*['"]|\bto=\{viewAllTo\}/;
+
 function code(source: string): string {
   return source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
 }
@@ -136,6 +156,22 @@ function findings(sources: Record<string, string>): string[] {
       !file.endsWith('/components/ui/pagination.tsx')
     ) {
       found.push(`${file}: Pagination without useListPage, usePaginatedQuery or useClientPage`);
+    }
+  }
+  return found;
+}
+
+/** A Dashboard card file that draws a `Table` with neither paging nor an allowed preview. */
+function dashboardCardFindings(sources: Record<string, string>): string[] {
+  const found: string[] = [];
+  for (const [file, source] of Object.entries(sources)) {
+    if (!DASHBOARD_CARD_FILE.test(file)) continue;
+    const body = code(source);
+    if (!/<Table\b/.test(body) || SHARED_HOOK.test(body)) continue;
+    if (!Object.hasOwn(DASHBOARD_PREVIEW_CARDS, file)) {
+      found.push(`${file}: Table without useListPage, usePaginatedQuery or useClientPage`);
+    } else if (!VIEW_ALL_LINK.test(body)) {
+      found.push(`${file}: preview Table without a View All link`);
     }
   }
   return found;
@@ -177,6 +213,26 @@ describe('list page size', () => {
     expect(findings({ ...CSMS_SOURCES, ...PORTAL_SOURCES })).toEqual([]);
   });
 
+  it('pages every Dashboard list card, or names it as a preview with View All', () => {
+    expect(dashboardCardFindings(CSMS_SOURCES)).toEqual([]);
+  });
+
+  it('flags a Dashboard card Table without paging, and a preview without View All', () => {
+    const table = '<Table data-testid="rows"><TableBody /></Table>';
+    expect(
+      dashboardCardFindings({
+        '../../components/dashboard/NewCard.tsx': `export const A = () => ${table};`,
+        '../../components/charts/OtherCard.tsx': `const p = useListPage(); ${table}`,
+        '../../components/dashboard/FinanceOverdueInvoicesCard.tsx': table,
+        '../../components/dashboard/FinancePaymentsToAssignCard.tsx': `<Link to={viewAllTo}>{t('dashboard.finance.viewAllInPayments')}</Link>${table}`,
+        '../../components/fleet/FleetCardsTab.tsx': table,
+      }),
+    ).toEqual([
+      '../../components/dashboard/NewCard.tsx: Table without useListPage, usePaginatedQuery or useClientPage',
+      '../../components/dashboard/FinanceOverdueInvoicesCard.tsx: preview Table without a View All link',
+    ]);
+  });
+
   it('lists only allowed matches that still exist', () => {
     const all: Record<string, string> = { ...CSMS_SOURCES, ...PORTAL_SOURCES };
     const stale = Object.keys(ALLOWED).filter((entry) => {
@@ -188,5 +244,8 @@ describe('list page size', () => {
     expect(Object.keys(PAGE_PROP_COMPONENTS).filter((file) => !Object.hasOwn(all, file))).toEqual(
       [],
     );
+    expect(
+      Object.keys(DASHBOARD_PREVIEW_CARDS).filter((file) => !/<Table\b/.test(all[file] ?? '')),
+    ).toEqual([]);
   });
 });

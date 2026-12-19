@@ -52,6 +52,7 @@ import type { PaymentRecord } from './payment-records.js';
 import type { RefundOutcome, RefundRequest } from './refunds.js';
 import { holdTerms } from './session-payments.js';
 import { withWebhookEventLock } from './webhooks.js';
+import { announceCsmsEvent } from '@evtivity/lib/csms-event-announcer';
 
 export type TerminalTransaction = typeof paymentTerminalTransactions.$inferSelect;
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -177,6 +178,7 @@ export async function startTerminalPayment(
       })
       .returning();
     if (row == null) throw new Error('Terminal transaction insert returned no row');
+    announceTerminalTransactionChange(row);
     return { kind: 'ready' as const, row, deviceId: terminal.providerDeviceId };
   });
   if (prepared.kind !== 'ready') return prepared;
@@ -230,7 +232,8 @@ async function failTxn(
     .where(
       and(eq(paymentTerminalTransactions.id, id), inArray(paymentTerminalTransactions.state, from)),
     )
-    .returning({ id: paymentTerminalTransactions.id });
+    .returning(terminalNoticeColumns());
+  for (const row of rows) announceTerminalTransactionChange(row);
   return rows.length > 0;
 }
 
@@ -299,6 +302,7 @@ export async function applyTerminalTxnResult(
       .set({ providerTxnRef: ref, updatedAt: now, ...values })
       .where(guard(states))
       .returning();
+    if (updated != null) announceTerminalTransactionChange(updated);
     return updated ?? null;
   };
   switch (result.state) {
@@ -422,6 +426,7 @@ export async function claimTerminalStart(
       ),
     )
     .returning();
+  if (row != null) announceTerminalTransactionChange(row);
   return row ?? null;
 }
 
@@ -447,7 +452,8 @@ export async function linkTerminalGuestSession(
         isNull(paymentTerminalTransactions.guestSessionId),
       ),
     )
-    .returning({ id: paymentTerminalTransactions.id });
+    .returning(terminalNoticeColumns());
+  for (const row of rows) announceTerminalTransactionChange(row);
   return rows.length > 0;
 }
 
@@ -477,7 +483,7 @@ export async function linkTerminalSession(
   guestSessionId: number,
   sessionId: string,
 ): Promise<void> {
-  await db
+  const linked = await db
     .update(paymentTerminalTransactions)
     .set({ sessionId, updatedAt: new Date() })
     .where(
@@ -485,7 +491,9 @@ export async function linkTerminalSession(
         eq(paymentTerminalTransactions.guestSessionId, guestSessionId),
         isNull(paymentTerminalTransactions.sessionId),
       ),
-    );
+    )
+    .returning(terminalNoticeColumns());
+  for (const row of linked) announceTerminalTransactionChange(row);
 }
 
 // ---------------------------------------------------------------------------
@@ -515,8 +523,11 @@ export async function voidTerminalTransaction(
       ),
     )
     .returning();
-  if (noRef != null) return { transition: 'expired', transaction: noRef };
-  await db
+  if (noRef != null) {
+    announceTerminalTransactionChange(noRef);
+    return { transition: 'expired', transaction: noRef };
+  }
+  const requested = await db
     .update(paymentTerminalTransactions)
     .set({
       state: 'void_requested',
@@ -529,7 +540,9 @@ export async function voidTerminalTransaction(
         eq(paymentTerminalTransactions.id, txnId),
         inArray(paymentTerminalTransactions.state, ['requested', 'presenting', 'authorized']),
       ),
-    );
+    )
+    .returning(terminalNoticeColumns());
+  for (const changed of requested) announceTerminalTransactionChange(changed);
   const row = await readTxn(txnId);
   if (row?.state !== 'void_requested' || row.providerTxnRef == null) {
     return { transition: 'none', transaction: row };
@@ -555,6 +568,7 @@ export async function voidTerminalTransaction(
           ),
         )
         .returning();
+      if (voided != null) announceTerminalTransactionChange(voided);
       return { transition: 'voided', transaction: voided ?? row };
     }
     return { transition: 'none', transaction: row };
@@ -670,6 +684,7 @@ export async function settleTerminalSession(
       ),
     )
     .returning();
+  if (claimed != null) announceTerminalTransactionChange(claimed);
   if (claimed?.providerTxnRef == null) return { kind: 'none' };
   const ref = claimed.providerTxnRef;
   const provider = await providerOf(ctx, claimed.provider);
@@ -735,6 +750,7 @@ export async function settleTerminalSession(
           ),
         )
         .returning();
+      if (row != null) announceTerminalTransactionChange(row);
       return row ?? null;
     });
     ctx.logger.error(
@@ -788,6 +804,7 @@ async function finishCapture(
         ),
       )
       .returning();
+    if (done != null) announceTerminalTransactionChange(done);
     return done ?? null;
   });
 }
@@ -864,6 +881,7 @@ export async function refundTerminalRecordLocked(
           updatedAt: now,
         })
         .where(eq(paymentTerminalTransactions.id, txn.id));
+      announceTerminalTransactionChange(txn);
     }
     return {
       status: 'refunded',
@@ -901,6 +919,7 @@ export async function refundTerminalRecordLocked(
         updatedAt: now,
       })
       .where(eq(paymentTerminalTransactions.id, txn.id));
+    announceTerminalTransactionChange(txn);
   }
   return {
     status: 'refunded',
@@ -972,6 +991,7 @@ async function applyTerminalRefundEvent(
           ]),
         ),
       );
+    announceTerminalTransactionChange(txn);
   }
 }
 
@@ -1218,6 +1238,7 @@ export async function reconcileTerminalTransactions(
                   isNull(paymentTerminalTransactions.providerTxnRef),
                 ),
               );
+            announceTerminalTransactionChange(txn);
           } catch (err: unknown) {
             ctx.logger.warn({ err, terminalTransactionId: txn.id }, 'Terminal start replay failed');
           }
@@ -1292,4 +1313,37 @@ export async function openTerminalHolds(terminalId: string): Promise<number> {
       ),
     );
   return rows.length;
+}
+
+/** The columns a terminal payment refresh notice names (read at call time, not at import). */
+function terminalNoticeColumns(): {
+  id: typeof paymentTerminalTransactions.id;
+  paymentTerminalId: typeof paymentTerminalTransactions.paymentTerminalId;
+  siteId: typeof paymentTerminalTransactions.siteId;
+} {
+  return {
+    id: paymentTerminalTransactions.id,
+    paymentTerminalId: paymentTerminalTransactions.paymentTerminalId,
+    siteId: paymentTerminalTransactions.siteId,
+  };
+}
+
+/**
+ * Refreshes the payments list of the transaction's terminal in the operator
+ * dashboard (`paymentTerminal.transactionChanged`, paymentTerminals:read and
+ * payments:read), site-scoped by the site stamped on the transaction (the
+ * scope of the list route). Ids only: no amount, card or reason. Inside a
+ * transaction it waits for the commit.
+ */
+export function announceTerminalTransactionChange(txn: {
+  paymentTerminalId: string;
+  siteId: string | null;
+}): void {
+  announceCsmsEvent(`paymentTerminal:${txn.paymentTerminalId}`, {
+    eventType: 'paymentTerminal.transactionChanged',
+    terminalId: txn.paymentTerminalId,
+    siteId: txn.siteId,
+    stationId: null,
+    sessionId: null,
+  });
 }

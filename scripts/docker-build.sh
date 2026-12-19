@@ -80,6 +80,11 @@ if [ -z "${BIND_IP:-}" ]; then
   env_file_set "$REPO_ROOT/.env" BIND_IP "$BIND_IP"
   echo "Saved BIND_IP=$BIND_IP in .env."
 fi
+# Portal links and the dynamic QR code URL template use PORTAL_URL (when the
+# Company Portal URL setting is empty). With network access, point it at the
+# LAN IP and the portal host port docker-compose.yml publishes
+# (${PORTAL_PORT:-7101}), unless PORTAL_URL is already set.
+lan_portal_url_default "$REPO_ROOT/.env" "$BIND_IP" "$LAN_IP" "${PORTAL_PORT:-7101}"
 
 # Tools: pgadmin, mailpit, notify-sink (driver SMS and push), ftp, sftp and file-receiver
 # (station log uploads and firmware downloads)

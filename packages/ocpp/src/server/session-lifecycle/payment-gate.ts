@@ -858,6 +858,25 @@ function logStop(deps: ProjectionDeps, input: PaymentGateInput, decision: StopDe
 }
 
 // Notices are fail-open: the stop already happened and is the decision.
+/**
+ * Refreshes the operator session and Payments pages after a refused or
+ * missing payment (`csms_events`). Ids only and the session's site: the
+ * decline reason never goes on the stream (owner decision 2026-12-18, D3).
+ */
+async function publishGateRefresh(
+  deps: ProjectionDeps,
+  eventType: 'payment.preAuthFailed' | 'payment.missingPaymentMethod',
+  ocppStationId: string,
+  sessionId: string,
+): Promise<void> {
+  const stationUuid = await deps.lookups.resolveStationUuid(ocppStationId);
+  const siteId = stationUuid == null ? null : await deps.lookups.resolveSiteId(stationUuid);
+  await deps.pubsub.publish(
+    'csms_events',
+    JSON.stringify({ eventType, stationId: stationUuid, siteId, sessionId }),
+  );
+}
+
 async function sendNotice(
   deps: ProjectionDeps,
   input: PaymentGateInput,
@@ -890,15 +909,7 @@ async function sendNotice(
         );
       }
       try {
-        await pubsub.publish(
-          'csms_events',
-          JSON.stringify({
-            type: 'payment.preAuthFailed',
-            sessionId,
-            transactionId,
-            reason: notice.reason.slice(0, 200),
-          }),
-        );
+        await publishGateRefresh(deps, 'payment.preAuthFailed', ocppStationId, sessionId);
       } catch (err) {
         logger.debug({ err, sessionId }, 'PreAuthFailed SSE publish failed; continuing');
       }
@@ -922,14 +933,7 @@ async function sendNotice(
         logger.error({ err: notifyErr }, 'Failed to notify driver of missing payment method');
       }
       try {
-        await pubsub.publish(
-          'csms_events',
-          JSON.stringify({
-            type: 'payment.missingPaymentMethod',
-            sessionId,
-            transactionId,
-          }),
-        );
+        await publishGateRefresh(deps, 'payment.missingPaymentMethod', ocppStationId, sessionId);
       } catch (err) {
         logger.debug({ err, sessionId }, 'MissingPaymentMethod SSE publish failed; continuing');
       }

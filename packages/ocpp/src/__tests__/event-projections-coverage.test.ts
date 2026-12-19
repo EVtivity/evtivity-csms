@@ -3004,6 +3004,17 @@ describe('Event projections - coverage expansion', () => {
         .map((c) => JSON.parse(c[1]) as Record<string, unknown>);
     const stopCommands = () =>
       published('ocpp_commands').filter((m) => m['action'] === 'RequestStopTransaction');
+    // The operator refresh event: ids and the session's site only, no reason.
+    const expectGateRefresh = (eventType: string): void => {
+      expect(published('csms_events').filter((m) => m['eventType'] === eventType)).toEqual([
+        {
+          eventType,
+          stationId: expect.any(String),
+          siteId: 'site-pay',
+          sessionId: 'session-preauth',
+        },
+      ]);
+    };
     // The eager fault of stopSessionForPayment (status, reason, zeroed cost).
     const paymentNotifications = () =>
       mockDispatchDriver.mock.calls.filter((c: unknown[]) => String(c[1]).startsWith('payment.'));
@@ -3060,9 +3071,9 @@ describe('Event projections - coverage expansion', () => {
       expect(mockAuthorizeSessionHold).toHaveBeenCalledTimes(1);
       expect(stopCommands()).toHaveLength(0);
       expect(faultUpdate()).toBeUndefined();
-      expect(published('csms_events').some((m) => String(m['type']).startsWith('payment.'))).toBe(
-        false,
-      );
+      expect(
+        published('csms_events').some((m) => String(m['eventType']).startsWith('payment.')),
+      ).toBe(false);
     });
 
     it("stops and faults the session when the card's payment provider is gone", async () => {
@@ -3104,11 +3115,7 @@ describe('Event projections - coverage expansion', () => {
         ['/mock/templates'],
         mockPubSub,
       );
-      expect(published('csms_events')).toContainEqual({
-        type: 'payment.missingPaymentMethod',
-        sessionId: 'session-preauth',
-        transactionId: 'tx-no-method',
-      });
+      expectGateRefresh('payment.missingPaymentMethod');
     });
 
     it('stops and faults the session when the hold is declined', async () => {
@@ -3148,12 +3155,7 @@ describe('Event projections - coverage expansion', () => {
         ['/mock/templates'],
         mockPubSub,
       );
-      expect(published('csms_events')).toContainEqual({
-        type: 'payment.preAuthFailed',
-        sessionId: 'session-preauth',
-        transactionId: 'tx-decline',
-        reason: 'card_declined',
-      });
+      expectGateRefresh('payment.preAuthFailed');
     });
 
     it('cuts a long decline reason to 200 characters in the notification and SSE', async () => {
@@ -3177,8 +3179,10 @@ describe('Event projections - coverage expansion', () => {
         ['/mock/templates'],
         mockPubSub,
       );
-      const sse = published('csms_events').find((m) => m['type'] === 'payment.preAuthFailed');
-      expect(sse?.['reason']).toBe('x'.repeat(200));
+      // The decline reason never goes on the operator stream.
+      const sse = published('csms_events').find((m) => m['eventType'] === 'payment.preAuthFailed');
+      expect(sse).toBeDefined();
+      expect(sse).not.toHaveProperty('reason');
     });
 
     it('stops and faults the session when the hold could not be recorded', async () => {
@@ -3202,12 +3206,7 @@ describe('Event projections - coverage expansion', () => {
         ['/mock/templates'],
         mockPubSub,
       );
-      expect(published('csms_events')).toContainEqual({
-        type: 'payment.preAuthFailed',
-        sessionId: 'session-preauth',
-        transactionId: 'tx-record-failed',
-        reason: supportReason,
-      });
+      expectGateRefresh('payment.preAuthFailed');
     });
 
     it('faults the session even when the stop and SSE publishes fail', async () => {

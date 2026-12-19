@@ -124,34 +124,40 @@ export function isEventVisible(allowedSiteIds: string[] | null, payload: unknown
  * default); `sse-event-families.test.ts`
  * fails on a published family in neither list.
  */
-const EVENT_FAMILY_PERMISSION: Readonly<Record<string, string>> = {
-  session: 'sessions:read',
-  reservation: 'reservations:read',
-  supportCase: 'support:read',
-  driver: 'drivers:read',
-  token: 'tokens:read',
-  authorize: 'tokens:read',
-  invoice: 'invoices:read',
-  station: 'stations:read',
-  localController: 'stations:read',
-  ocpp: 'stations:read',
-  command: 'stations:read',
-  config: 'stations:read',
-  localAuthList: 'stations:read',
-  access: 'logs:read',
-  octt: 'conformance:read',
-  pnc: 'certificates:read',
-  certificate: 'certificates:read',
-  maintenance: 'maintenance:read',
-  load: 'loadManagement:read',
+const EVENT_FAMILY_PERMISSION: Readonly<Record<string, readonly string[]>> = {
+  session: ['sessions:read'],
+  reservation: ['reservations:read'],
+  supportCase: ['support:read'],
+  driver: ['drivers:read'],
+  token: ['tokens:read'],
+  authorize: ['tokens:read'],
+  invoice: ['invoices:read'],
+  station: ['stations:read'],
+  localController: ['stations:read'],
+  ocpp: ['stations:read'],
+  command: ['stations:read'],
+  config: ['stations:read'],
+  localAuthList: ['stations:read'],
+  access: ['logs:read'],
+  octt: ['conformance:read'],
+  pnc: ['certificates:read'],
+  certificate: ['certificates:read'],
+  maintenance: ['maintenance:read'],
+  load: ['loadManagement:read'],
   // Route-aware charging: the depot plan (fleetCharging.updated) and its departures (departure.changed).
-  fleetCharging: 'loadManagement:read',
-  departure: 'fleets:read',
-  roaming: 'roaming:read',
-  pricing: 'pricing:read',
-  displayMessage: 'stations:read',
-  firmwareCampaign: 'settings.firmware:read',
-  meter: 'stations:read',
+  fleetCharging: ['loadManagement:read'],
+  departure: ['fleets:read'],
+  roaming: ['roaming:read'],
+  pricing: ['pricing:read'],
+  displayMessage: ['stations:read'],
+  firmwareCampaign: ['settings.firmware:read'],
+  meter: ['stations:read'],
+  // Lists without a site rule of their own reach all-site clients only (no siteId).
+  notification: ['notifications:read'],
+  audit: ['audit:read'],
+  ledger: ['payments:read'],
+  // The terminal payments list needs both (payment-terminals.ts).
+  paymentTerminal: ['paymentTerminals:read', 'payments:read'],
 };
 
 /**
@@ -159,8 +165,8 @@ const EVENT_FAMILY_PERMISSION: Readonly<Record<string, string>> = {
  * security event notice reaches only security event readers (security case
  * 373), not every stations:read holder.
  */
-const EVENT_TYPE_PERMISSION: Readonly<Record<string, string>> = {
-  'station.securityEvent': 'securityEvents:read',
+const EVENT_TYPE_PERMISSION: Readonly<Record<string, readonly string[]>> = {
+  'station.securityEvent': ['securityEvents:read'],
 };
 
 /**
@@ -176,27 +182,32 @@ export function mappedEventFamilies(): string[] {
 }
 
 /**
- * The read permission an event type needs, null when every client gets it, or
- * false when no client does (a family in neither list).
+ * The read permissions an event type needs, every one of them; null when every
+ * client gets it, or false when no client does (a family in neither list). The
+ * only reader of the permission maps (source guard in sse-event-families.test.ts).
  */
-export function eventReadPermission(type: string): string | null | false {
-  const typePermission = EVENT_TYPE_PERMISSION[type];
-  if (typePermission != null) return typePermission;
+export function eventReadPermissions(type: string): readonly string[] | null | false {
+  const typePermissions = EVENT_TYPE_PERMISSION[type];
+  if (typePermissions != null) return typePermissions;
   const family = type.split('.', 1)[0] ?? '';
-  const permission = EVENT_FAMILY_PERMISSION[family];
-  if (permission != null) return permission;
+  const permissions = EVENT_FAMILY_PERMISSION[family];
+  if (permissions != null) return permissions;
   return OPEN_EVENT_FAMILIES.has(family) ? null : false;
 }
 
-/** Whether a client with these permissions may receive the event (its type's read permission). */
+/**
+ * Whether a client with these permissions may receive the event (its type's
+ * read permission). A payload that is not an object or names no type reaches
+ * no client (fail closed for delivery).
+ */
 export function isEventPermitted(permissions: string[], payload: unknown): boolean {
-  if (typeof payload !== 'object' || payload == null) return true;
+  if (typeof payload !== 'object' || payload == null) return false;
   const event = payload as Record<string, unknown>;
   const type = typeof event['eventType'] === 'string' ? event['eventType'] : event['type'];
-  if (typeof type !== 'string') return true;
-  const permission = eventReadPermission(type);
-  if (permission === false) return false;
-  return permission == null || hasPermission(permissions, permission);
+  if (typeof type !== 'string') return false;
+  const required = eventReadPermissions(type);
+  if (required === false) return false;
+  return required == null || required.every((p) => hasPermission(permissions, p));
 }
 
 /** Whether an event reaches this client: its sites and its permissions. */

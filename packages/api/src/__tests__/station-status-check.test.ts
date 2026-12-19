@@ -29,7 +29,12 @@ vi.mock('drizzle-orm', () => ({
   ),
 }));
 
-import { triggerAndWaitForStatus } from '../lib/station-status-check.js';
+import {
+  cachedStatusUnlessNewer,
+  reportedSince,
+  triggerAndWaitForStatus,
+} from '../lib/station-status-check.js';
+import { getCachedConnectorStatus, setCachedConnectorStatus } from '../lib/rate-limiters.js';
 
 const unsubscribeMock = vi.fn(async () => undefined);
 
@@ -50,7 +55,7 @@ describe('triggerAndWaitForStatus', () => {
   it('returns Connector not found when the before-row is missing', async () => {
     executeMock.mockResolvedValueOnce([]); // before SELECT
     const result = await triggerAndWaitForStatus('CS-1', 1, 1, 'sta_1', 'ocpp1.6');
-    expect(result).toEqual({ status: null, errorCode: 'CONNECTOR_NOT_FOUND' });
+    expect(result).toEqual({ status: null, errorCode: 'CONNECTOR_NOT_FOUND', observedAt: null });
   });
 
   it('returns an error when the command fails (no station response)', async () => {
@@ -64,7 +69,11 @@ describe('triggerAndWaitForStatus', () => {
     await vi.advanceTimersByTimeAsync(0);
     await vi.advanceTimersByTimeAsync(35_000);
     const result = await promise;
-    expect(result).toEqual({ status: null, errorCode: 'STATION_TIMEOUT' });
+    expect(result).toEqual({
+      status: null,
+      errorCode: 'STATION_TIMEOUT',
+      observedAt: '2026-06-04T00:00:00Z',
+    });
   });
 
   it('returns an error when the station rejects the status check', async () => {
@@ -83,7 +92,11 @@ describe('triggerAndWaitForStatus', () => {
     };
     ref.handler?.(JSON.stringify({ commandId: sent.commandId, response: { status: 'Rejected' } }));
     const result = await promise;
-    expect(result).toEqual({ status: null, errorCode: 'STATUS_CHECK_REJECTED' });
+    expect(result).toEqual({
+      status: null,
+      errorCode: 'STATUS_CHECK_REJECTED',
+      observedAt: '2026-06-04T00:00:00Z',
+    });
   });
 
   it('returns the current DB status when the station replies NotImplemented', async () => {
@@ -104,7 +117,7 @@ describe('triggerAndWaitForStatus', () => {
       JSON.stringify({ commandId: sent.commandId, response: { status: 'NotImplemented' } }),
     );
     const result = await promise;
-    expect(result).toEqual({ status: 'Charging' });
+    expect(result).toEqual({ status: 'Charging', observedAt: '2026-06-04T00:00:00Z' });
   });
 
   it('polls the DB and returns the new status once updated_at advances', async () => {
@@ -131,7 +144,7 @@ describe('triggerAndWaitForStatus', () => {
     // First poll fires after STATUS_POLL_INTERVAL_MS (500ms).
     await vi.advanceTimersByTimeAsync(600);
     const result = await promise;
-    expect(result).toEqual({ status: 'Occupied' });
+    expect(result).toEqual({ status: 'Occupied', observedAt: '2026-06-04T00:00:10Z' });
   });
 
   it('times out polling when updated_at never advances', async () => {
@@ -156,7 +169,11 @@ describe('triggerAndWaitForStatus', () => {
 
     await vi.advanceTimersByTimeAsync(11_000);
     const result = await promise;
-    expect(result).toEqual({ status: null, errorCode: 'STATUS_CHECK_TIMEOUT' });
+    expect(result).toEqual({
+      status: null,
+      errorCode: 'STATUS_CHECK_TIMEOUT',
+      observedAt: '2026-06-04T00:00:00Z',
+    });
   });
 
   it('uses a TransactionEvent trigger for OCPP 2.1 stations with an active session', async () => {
@@ -185,7 +202,7 @@ describe('triggerAndWaitForStatus', () => {
       JSON.stringify({ commandId: sent.commandId, response: { status: 'NotImplemented' } }),
     );
     const result = await promise;
-    expect(result).toEqual({ status: 'Occupied' });
+    expect(result).toEqual({ status: 'Occupied', observedAt: '2026-06-04T00:00:00Z' });
   });
 
   it('answers with the stored status when the triggered TransactionEvent omits chargingState', async () => {
@@ -213,7 +230,7 @@ describe('triggerAndWaitForStatus', () => {
     // Answered at the first poll, not after the 10 s timeout.
     await vi.advanceTimersByTimeAsync(600);
     const result = await promise;
-    expect(result).toEqual({ status: 'Charging' });
+    expect(result).toEqual({ status: 'Charging', observedAt: '2026-06-04T00:00:00Z' });
     const logLookup = executeMock.mock.calls[3]?.[0] as { strings: string[] };
     expect(logLookup.strings.join('?')).toContain("action = 'TransactionEvent'");
   });
@@ -268,7 +285,7 @@ describe('triggerAndWaitForStatus', () => {
       JSON.stringify({ commandId: sent.commandId, response: { status: 'NotImplemented' } }),
     );
     const result = await promise;
-    expect(result).toEqual({ status: 'Available' });
+    expect(result).toEqual({ status: 'Available', observedAt: '2026-06-04T00:00:00Z' });
   });
 
   it.each([
@@ -302,6 +319,93 @@ describe('triggerAndWaitForStatus', () => {
     ref.handler?.(
       JSON.stringify({ commandId: sent.commandId, response: { status: 'NotImplemented' } }),
     );
-    expect(await promise).toEqual({ status: 'Preparing' });
+    expect(await promise).toEqual({ status: 'Preparing', observedAt: '2026-06-04T00:00:00Z' });
+  });
+});
+
+// Found on a real charger: a fresh check answered Available, the charger
+// reported Occupied 3 s later, and the cache kept serving Available for 30 s.
+describe('cachedStatusUnlessNewer', () => {
+  const CHECKED_AT = '2026-12-18 01:13:08.120456+00';
+  const REPORTED_AT = '2026-12-18 01:13:11.402113+00';
+
+  it('is null when nothing is cached, without reading the database', async () => {
+    expect(await cachedStatusUnlessNewer('CS-NONE', 1, 'sta_none')).toBeNull();
+    expect(executeMock).not.toHaveBeenCalled();
+  });
+
+  it('serves the cached status while the station reported nothing newer', async () => {
+    setCachedConnectorStatus('CS-SAME', 1, { status: 'Available', observedAt: CHECKED_AT });
+    executeMock.mockResolvedValueOnce([{ status: 'Available', updated_at: CHECKED_AT }]);
+    expect(await cachedStatusUnlessNewer('CS-SAME', 1, 'sta_same')).toEqual({
+      status: 'Available',
+    });
+    expect(publishMock).not.toHaveBeenCalled();
+  });
+
+  it('returns a newer stored Occupied over a cached Available and caches it', async () => {
+    setCachedConnectorStatus('CS-NEWER', 1, { status: 'Available', observedAt: CHECKED_AT });
+    executeMock.mockResolvedValueOnce([{ status: 'Occupied', updated_at: REPORTED_AT }]);
+    expect(await cachedStatusUnlessNewer('CS-NEWER', 1, 'sta_newer')).toEqual({
+      status: 'Occupied',
+    });
+    expect(getCachedConnectorStatus('CS-NEWER', 1)).toEqual({
+      status: 'Occupied',
+      observedAt: REPORTED_AT,
+    });
+    expect(publishMock).not.toHaveBeenCalled();
+  });
+
+  it('returns a newer stored status over a cached timeout', async () => {
+    setCachedConnectorStatus('CS-TIMEOUT', 2, {
+      status: null,
+      errorCode: 'STATUS_CHECK_TIMEOUT',
+      observedAt: CHECKED_AT,
+    });
+    executeMock.mockResolvedValueOnce([{ status: 'Occupied', updated_at: REPORTED_AT }]);
+    expect(await cachedStatusUnlessNewer('CS-TIMEOUT', 2, 'sta_timeout')).toEqual({
+      status: 'Occupied',
+    });
+  });
+
+  it('replays a cached timeout while the station reported nothing newer', async () => {
+    setCachedConnectorStatus('CS-TIMEOUT-SAME', 2, {
+      status: null,
+      errorCode: 'STATUS_CHECK_TIMEOUT',
+      observedAt: CHECKED_AT,
+    });
+    executeMock.mockResolvedValueOnce([{ status: 'Available', updated_at: CHECKED_AT }]);
+    expect(await cachedStatusUnlessNewer('CS-TIMEOUT-SAME', 2, 'sta_ts')).toEqual({
+      status: null,
+      errorCode: 'STATUS_CHECK_TIMEOUT',
+    });
+  });
+
+  it('serves the cache when the connector read fails', async () => {
+    setCachedConnectorStatus('CS-DBFAIL', 1, { status: 'Available', observedAt: CHECKED_AT });
+    executeMock.mockRejectedValueOnce(new Error('connection lost'));
+    expect(await cachedStatusUnlessNewer('CS-DBFAIL', 1, 'sta_dbfail')).toEqual({
+      status: 'Available',
+    });
+  });
+
+  it('serves the cache when the connector row is gone', async () => {
+    setCachedConnectorStatus('CS-GONE', 1, { status: 'Available', observedAt: CHECKED_AT });
+    executeMock.mockResolvedValueOnce([]);
+    expect(await cachedStatusUnlessNewer('CS-GONE', 1, 'sta_gone')).toEqual({
+      status: 'Available',
+    });
+  });
+});
+
+describe('reportedSince', () => {
+  it('is true only for a row written after the observed time', () => {
+    expect(reportedSince('2026-12-18 01:13:11.4+00', '2026-12-18 01:13:08.1+00')).toBe(true);
+    expect(reportedSince('2026-12-18 01:13:08.1+00', '2026-12-18 01:13:08.1+00')).toBe(false);
+    expect(reportedSince('2026-12-18 01:13:05+00', '2026-12-18 01:13:08.1+00')).toBe(false);
+  });
+
+  it('treats any stored row as newer when the check saw no row', () => {
+    expect(reportedSince('2026-12-18 01:13:05+00', null)).toBe(true);
   });
 });
