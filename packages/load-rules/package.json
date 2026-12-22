@@ -1,6 +1,6 @@
 {
   "name": "@evtivity/load-rules",
-  "version": "0.1.55-beta.1",
+  "version": "0.1.55-beta.2",
   "private": false,
   "description": "The EVtivity load management rules (R1 to R11), their limit record state model and allocation helpers. Pure: no database, queue, clock or environment.",
   "license": "BUSL-1.1",
