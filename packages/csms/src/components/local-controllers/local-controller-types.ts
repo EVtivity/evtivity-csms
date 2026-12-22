@@ -47,10 +47,16 @@ export interface LocalControllerDetail extends LocalController {
   functions: string | null;
   /** LocalController.Functions the CSMS sets (comma separated). */
   configuredFunctions: string;
+  /** EVtivityLocalController.StationCertificateOrganization the CSMS sets; null for no check. */
+  configuredCsoName: string | null;
+  /** The value the controller reported, empty for no check; null before a report or without the variable. */
+  csoName: string | null;
   /** TransactionEvents the controller holds after repeated CSMS refusals, per member. */
   heldMessages: LocalControllerHeldEntry[];
   heldMessagesAt: string | null;
   otherCertificateEnabled: boolean;
+  /** evtivity: runs the EVtivity extension; standard: an OCA controller without it; null: not known yet. */
+  extension: 'evtivity' | 'standard' | null;
   reportedAt: string | null;
   memberListCurrent: boolean;
   memberListAcceptedAt: string | null;
@@ -65,7 +71,7 @@ export interface LocalControllerDetail extends LocalController {
   certificateRequests: LocalControllerCsr[];
 }
 
-export type MemberListDelivery = 'accepted' | 'rejected' | 'unreachable';
+export type MemberListDelivery = 'accepted' | 'rejected' | 'unreachable' | 'not_applicable';
 
 export const LOCAL_CONTROLLERS_KEY = ['local-controllers'] as const;
 

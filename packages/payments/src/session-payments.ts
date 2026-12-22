@@ -967,9 +967,9 @@ export const STALE_ADJUSTMENT_HOURS = 1;
  * it over. A settlement in flight holds its claim without a reference for at
  * most its provider call: the Adyen client allows 3 attempts of 30 s with 0.5
  * and 1 s backoff (about 92 s), then stores the reference. Two minutes is past
- * that, and far past the projection retry window (about 1.5 s of backoff plus
- * the pool's connect timeouts), so a rerun only takes over a claim whose owner
- * is gone, never one a delivery in flight or its webhook may still settle.
+ * that. A projection rerun (they go on for about 90 s) checks the age, so it
+ * only takes over a claim whose owner is gone, never one a delivery in flight
+ * or its webhook may still settle.
  */
 export const RESUME_ADJUSTMENT_MIN_AGE_MS = 120_000;
 

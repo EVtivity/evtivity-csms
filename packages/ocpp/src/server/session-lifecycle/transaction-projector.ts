@@ -169,6 +169,18 @@ interface StartedContext {
   autochargeVehicleId: string | null;
 }
 
+/** The largest value `charging_sessions.meter_start` and `meter_stop` hold (integer columns). */
+const METER_REGISTER_MAX = 2_147_483_647;
+
+/**
+ * The meter register of a start or an end, null when absent or not storable: a wrong multiplier or
+ * unit must not cost the session itself (no session means no payment gate and no bill).
+ */
+function meterRegister(value: unknown): number | null {
+  const register = value != null ? Number(value) : Number.NaN;
+  return Math.abs(register) <= METER_REGISTER_MAX ? register : null;
+}
+
 /**
  * The TransactionEvent projection: Started, Updated and Ended, and the end of
  * a session the CSMS ends because the station will not.
@@ -395,6 +407,11 @@ export class TransactionProjector {
     // one on another EVSE or the newest of the station, so an operator start
     // on one EVSE never takes a portal start waiting on another, and two
     // portal starts answered in reverse order each link their own session.
+    // The register at the start (1.6 meterStart, a 2.x Started that carries a
+    // reading). Insert NULL when absent so the MeterValues handler captures the first energy
+    // reading as meter_start. Inserting 0 here would defeat that guard and cause
+    // energy_delivered_wh to be computed against the station's lifetime register.
+    const meterStartVal = meterRegister(payload.meterStart);
     const remoteStartId = typeof payload.remoteStartId === 'number' ? payload.remoteStartId : null;
     const linkEvseUuid =
       triggerReason === 'RemoteStart' && remoteStartId == null && ocppEvseId > 0
@@ -439,6 +456,7 @@ export class TransactionProjector {
           )
           UPDATE charging_sessions cs
           SET transaction_id = ${transactionId},
+              meter_start = COALESCE(cs.meter_start, ${meterStartVal}::numeric),
               connector_id = COALESCE(cs.connector_id, (
                 SELECT c.id FROM connectors c
                 WHERE c.evse_id = cs.evse_id
@@ -472,11 +490,6 @@ export class TransactionProjector {
         await this.state.projectionQueue.settled([stationId], EVSE_LANE_WAIT_MS);
         txEvseUuid = await this.deps.lookups.resolveEvseUuid(stationUuid, ocppEvseId, true);
       }
-      // OCPP 1.6 StartTransaction carries meterStart; OCPP 2.1 TransactionEvent Started does
-      // not. Insert NULL when absent so the MeterValues handler captures the first energy
-      // reading as meter_start. Inserting 0 here would defeat that guard and cause
-      // energy_delivered_wh to be computed against the station's lifetime register.
-      const meterStartVal = payload.meterStart != null ? Number(payload.meterStart) : null;
       // Resolve the roaming-token state BEFORE the INSERT so is_roaming is
       // set atomically with row creation. Any consumer that reads the
       // session row between INSERT and a downstream UPDATE will see the
@@ -532,6 +545,11 @@ export class TransactionProjector {
             SET updated_at = CASE
               WHEN charging_sessions.status = 'active' THEN now()
               ELSE charging_sessions.updated_at
+            END,
+            meter_start = CASE
+              WHEN charging_sessions.status = 'active'
+                THEN COALESCE(charging_sessions.meter_start, EXCLUDED.meter_start)
+              ELSE charging_sessions.meter_start
             END
           RETURNING id, status, (status <> 'active' OR ended_at IS NOT NULL) AS ended
         `;
@@ -627,11 +645,15 @@ export class TransactionProjector {
     // Such a session is ended the normal way, as completed with its
     // final cost, settlement, and receipt (owner decision 2026-10-04):
     // requestCsmsSessionEnd claims it while it is still active (P5) and
-    // queues a CSMS end behind this event.
+    // queues a CSMS end behind this event. Only sessions the CSMS knew when
+    // this event arrived (its own clock, a station's may be wrong): a Started
+    // projected late, after a database outage, never ends a newer session.
+    const arrivedAt = (tx.event.occurredAt ?? new Date()).toISOString();
     const stale = await this.deps.sql`
           SELECT id FROM charging_sessions
           WHERE station_id = ${stationUuid} AND status = 'active'
             AND id != ${sessionId}
+            AND created_at <= ${arrivedAt}::timestamptz
             AND evse_id = (SELECT evse_id FROM charging_sessions WHERE id = ${sessionId})
         `;
     for (const r of stale) {
@@ -2202,7 +2224,7 @@ export class TransactionProjector {
     }
 
     const endStatus = hasPaymentFailure ? 'faulted' : 'completed';
-    const meterStopVal = payload.meterStop != null ? Number(payload.meterStop) : null;
+    const meterStopVal = meterRegister(payload.meterStop);
     // Preserve a terminal status (faulted/failed) that the payment-gate
     // eager-cleanup already set. The pre-fix UPDATE unconditionally flipped
     // the session back to 'completed' for the MissingPaymentMethod path

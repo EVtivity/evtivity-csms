@@ -3,7 +3,7 @@
 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { and, count, desc, eq, ilike, inArray, or, sql, type SQL } from 'drizzle-orm';
+import { and, count, desc, eq, ilike, inArray, isNotNull, or, sql, type SQL } from 'drizzle-orm';
 import {
   db,
   chargingStations,
@@ -26,6 +26,11 @@ import {
   parseHeldMessages,
 } from '@evtivity/lib/local-controller';
 import { LOCAL_CONTROLLER_FUNCTIONS } from '@evtivity/lib/local-controller-functions';
+import {
+  STATION_CERTIFICATE_ORGANIZATION_MAX_LENGTH,
+  STATION_CERTIFICATE_ORGANIZATION_PATTERN,
+} from '@evtivity/lib/local-controller-cso-name';
+import { watchedLcCertificateExpiry } from '@evtivity/services/local-controller-certificate-expiry';
 import { authorize, requestHasPermission } from '../middleware/rbac.js';
 import { isStoredSecret } from '../lib/settings-crypto.js';
 import { routePath } from '../plugins/encoded-path-guard.js';
@@ -58,6 +63,7 @@ import {
   retryHeldMessages,
   setDelegatedPanel,
   setLocalControllerFunctions,
+  setStationCertificateOrganization,
   signLcCertificate,
   updateLocalController,
   type LocalControllerContext,
@@ -201,10 +207,27 @@ const detailItem = controllerItem
     siteTimezone: z.string().nullable().describe('Time zone of its site'),
     lcUrl: z.string().nullable().describe('Reported station URL (OcppLcUrl)'),
     lcTlsPort: z.number().nullable().describe('Reported TLS port (OcppLcTlsPort)'),
-    functions: z.string().nullable().describe('Reported LocalController.Functions'),
+    functions: z
+      .string()
+      .nullable()
+      .describe(
+        'Reported LocalController.Functions; Proxy when the controller reports none (OCA LC.014), null before its first report',
+      ),
     configuredFunctions: z
       .string()
       .describe('LocalController.Functions the CSMS sets (comma separated)'),
+    configuredCsoName: z
+      .string()
+      .nullable()
+      .describe(
+        'EVtivityLocalController.StationCertificateOrganization the CSMS sets; null for no check',
+      ),
+    csoName: z
+      .string()
+      .nullable()
+      .describe(
+        'Reported EVtivityLocalController.StationCertificateOrganization, empty for no check; null before a report or for a controller without the variable',
+      ),
     heldMessages: z
       .array(
         z
@@ -220,12 +243,23 @@ const detailItem = controllerItem
     otherCertificateEnabled: z
       .boolean()
       .describe('Reports the LCCertificate customization enabled'),
+    extension: z
+      .enum(['evtivity', 'standard'])
+      .nullable()
+      .describe(
+        'evtivity: runs the EVtivity extension (member list, power sharing, held messages); standard: an OCA controller without it; null: not known yet',
+      ),
     reportedAt: z.string().nullable().describe('When the values above were read'),
     memberListCurrent: z.boolean().describe('The controller accepted the current member list'),
     memberListAcceptedAt: z.string().nullable().describe('When it last accepted a member list'),
     delegatedPanelId: z.string().nullable().describe('Delegated panel'),
     delegatedPanelName: z.string().nullable().describe('Delegated panel name'),
-    certificateExpiresAt: z.string().nullable().describe('Expiry of its active LCCertificate'),
+    certificateExpiresAt: z
+      .string()
+      .nullable()
+      .describe(
+        'Expiry to watch: the earliest among the newest active LCCertificate of each key type (EC, RSA)',
+      ),
     autoSignHeld: z
       .boolean()
       .describe('The DNS name changed: the next certificate waits for one manual signature'),
@@ -245,7 +279,11 @@ const joinResult = z
       .enum(['sent', 'manual'])
       .describe('sent: the station got the controller URL; manual: enter it on the station'),
     lcUrl: z.string().nullable().describe('Controller station URL'),
-    memberList: z.enum(['accepted', 'rejected', 'unreachable']).describe('Member list delivery'),
+    memberList: z
+      .enum(['accepted', 'rejected', 'unreachable', 'not_applicable'])
+      .describe(
+        'Member list delivery; not_applicable: the controller does not run the EVtivity extension',
+      ),
   })
   .loose();
 
@@ -255,7 +293,11 @@ const leaveResult = z
       .enum(['sent', 'manual'])
       .describe('sent: the station got the CSMS URL; manual: enter it on the station'),
     csmsUrl: z.string().nullable().describe('CSMS station URL'),
-    memberList: z.enum(['accepted', 'rejected', 'unreachable']).describe('Member list delivery'),
+    memberList: z
+      .enum(['accepted', 'rejected', 'unreachable', 'not_applicable'])
+      .describe(
+        'Member list delivery; not_applicable: the controller does not run the EVtivity extension',
+      ),
     password: z
       .enum(['rotated', 'change_required', 'not_applicable'])
       .describe(
@@ -289,6 +331,28 @@ const functionsBody = z
 const functionsResult = z
   .object({
     functions: z.string().describe('The stored LocalController.Functions value'),
+    delivery: z
+      .enum(['accepted', 'rejected', 'unreachable'])
+      .nullable()
+      .describe('The controller answer to SetVariables; null while offline (set at its next boot)'),
+  })
+  .loose();
+
+const csoNameBody = z
+  .object({
+    csoName: z
+      .string()
+      .max(STATION_CERTIFICATE_ORGANIZATION_MAX_LENGTH)
+      .regex(STATION_CERTIFICATE_ORGANIZATION_PATTERN)
+      .describe(
+        'The subject organization (O) a security profile 3 member certificate must name: printable ASCII, at most 64 characters, trimmed; empty for no check',
+      ),
+  })
+  .strict();
+
+const csoNameResult = z
+  .object({
+    csoName: z.string().nullable().describe('The stored value; null for no check'),
     delivery: z
       .enum(['accepted', 'rejected', 'unreachable'])
       .nullable()
@@ -543,9 +607,12 @@ export function localControllerRoutes(app: FastifyInstance): void {
           lcTlsPort: localControllers.lcTlsPort,
           functions: localControllers.functions,
           configuredFunctions: localControllers.configuredFunctions,
+          configuredCsoName: localControllers.configuredCsoName,
+          csoName: localControllers.csoName,
           heldMessages: localControllers.heldMessages,
           heldMessagesAt: localControllers.heldMessagesAt,
           otherCertificateEnabled: localControllers.otherCertificateEnabled,
+          extension: localControllers.extension,
           autoSignHeld: localControllers.autoSignHeld,
           reportedAt: localControllers.reportedAt,
           memberListHash: localControllers.memberListHash,
@@ -577,18 +644,21 @@ export function localControllerRoutes(app: FastifyInstance): void {
           .select({ id: panels.id, name: panels.name })
           .from(panels)
           .where(eq(panels.localControllerId, id)),
+        // Every active one: the page shows the watched expiry (one per key type, A00.FR.421).
         db
-          .select({ validTo: stationCertificates.validTo })
+          .select({
+            certificate: stationCertificates.certificate,
+            validTo: stationCertificates.validTo,
+          })
           .from(stationCertificates)
           .where(
             and(
               eq(stationCertificates.stationId, id),
               eq(stationCertificates.certificateType, LC_CERTIFICATE_TYPE),
               eq(stationCertificates.status, 'active'),
+              isNotNull(stationCertificates.validTo),
             ),
-          )
-          .orderBy(desc(stationCertificates.validTo))
-          .limit(1),
+          ),
         db
           .select({
             id: pkiCsrRequests.id,
@@ -632,7 +702,13 @@ export function localControllerRoutes(app: FastifyInstance): void {
         })),
         delegatedPanelId: panelRows[0]?.id ?? null,
         delegatedPanelName: panelRows[0]?.name ?? null,
-        certificateExpiresAt: iso(certRows[0]?.validTo),
+        certificateExpiresAt: iso(
+          watchedLcCertificateExpiry(
+            certRows.flatMap((c) =>
+              c.validTo == null ? [] : [{ certificate: c.certificate, validTo: c.validTo }],
+            ),
+          ),
+        ),
         operatorCaConfigured: isStoredSecret(caRows[0]?.value),
         certificateRequests: csrRows.map((c) => ({ ...c, createdAt: iso(c.createdAt) ?? '' })),
       };
@@ -902,6 +978,7 @@ export function localControllerRoutes(app: FastifyInstance): void {
             ERROR_CODES.LOCAL_CONTROLLER_DELEGATION_INVALID,
             ERROR_CODES.LOCAL_CONTROLLER_STRATEGY_UNSUPPORTED,
             ERROR_CODES.LOCAL_CONTROLLER_VERSION_UNSUPPORTED,
+            ERROR_CODES.LOCAL_CONTROLLER_EXTENSION_UNSUPPORTED,
           ]),
         },
       },
@@ -1006,6 +1083,37 @@ export function localControllerRoutes(app: FastifyInstance): void {
         return;
       }
       return setLocalControllerFunctions(id, functions, ctxOf(request));
+    },
+  );
+
+  app.put(
+    '/local-controllers/:id/station-certificate-organization',
+    {
+      onRequest: [authorize('stations:write', 'settings.stationConfig:write')],
+      schema: {
+        tags: ['Stations'],
+        summary: 'Set the local controller station certificate organization',
+        description:
+          'Stores the organization (O) a security profile 3 member certificate must name (OCPP A00.FR.404; empty for no check) and sends EVtivityLocalController.StationCertificateOrganization with SetVariables while the controller is online; an offline controller gets it at its next boot. Not queued.',
+        operationId: 'setLocalControllerStationCertificateOrganization',
+        security: [{ bearerAuth: [] }],
+        params: zodSchema(idParams),
+        body: zodSchema(csoNameBody),
+        response: {
+          200: itemResponse(csoNameResult),
+          400: errorWith('Invalid organization', [ERROR_CODES.VALIDATION_ERROR]),
+          404: notFoundError,
+        },
+      },
+    },
+    async (request, reply) => {
+      const { id } = request.params as z.infer<typeof idParams>;
+      const { csoName } = request.body as z.infer<typeof csoNameBody>;
+      if ((await controllerSite(request, id)) == null) {
+        await sendNotFound(reply);
+        return;
+      }
+      return setStationCertificateOrganization(id, csoName, ctxOf(request));
     },
   );
 

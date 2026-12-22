@@ -3849,6 +3849,7 @@ export class StationSimulator {
     },
   ): Promise<Record<string, unknown>> {
     const seqNo = opts.seqNo ?? this.evseSeqNo.get(evseId) ?? 0;
+    void this.storeSeqNo(opts.transactionId, seqNo);
     const transactionInfo: Record<string, unknown> = {
       transactionId: opts.transactionId,
     };
@@ -9373,6 +9374,7 @@ export class StationSimulator {
       this.getConfigValue('SecurityCtrlr.OrganizationName') ?? this.config.vendorName;
     // A00.FR.511: CN of the Charging Station certificate is its serial number.
     const { csrPem, privateKeyPem } = await generateKeyPairAndCsr({
+      iso15118: v2g,
       commonName: v2g ? this.config.stationId : this.config.serialNumber,
       organizationName,
     });
@@ -11110,9 +11112,10 @@ export class StationSimulator {
           transaction_id: string;
           id_token: string | null;
           token_type: string | null;
+          seq_no: number | null;
         }>
       >`
-        SELECT evse_id, transaction_id, id_token, token_type
+        SELECT evse_id, transaction_id, id_token, token_type, seq_no
         FROM css_transactions
         WHERE css_station_id = ${this.config.id} AND status = 'active'
       `;
@@ -11125,6 +11128,9 @@ export class StationSimulator {
         ctx.cablePlugged = true;
         ctx.state = 'Occupied';
         this.activeTransactionIds.set(r.evse_id, r.transaction_id);
+        // The transaction goes on with the next seqNo after the last one it sent: a process
+        // restart started it over at 1 (seen after a 3-minute OCPP outage).
+        this.evseSeqNo.set(r.evse_id, Math.max(this.evseSeqNo.get(r.evse_id) ?? 0, r.seq_no ?? 0));
         // Repopulate transactionStartTokens for any active transaction so
         // TransactionEvent Updated/Ended carry the right idToken on the
         // first post-boot send.
@@ -11466,13 +11472,31 @@ export class StationSimulator {
         UPDATE css_transactions
         SET current_power_w = ${updates.currentPowerW},
             charging_state = ${updates.chargingState},
-            seq_no = ${updates.seqNo}
+            seq_no = GREATEST(seq_no, ${updates.seqNo})
         WHERE css_station_id = ${this.config.id} AND transaction_id = ${txId} AND status = 'active'
       `;
     } catch (err) {
       logger.warn(
         { err, stationId: this.config.stationId, transactionId: txId },
         'Update of the stored transaction state failed',
+      );
+    }
+  }
+
+  /**
+   * Stores the highest seqNo a transaction sent, so a restarted simulator resumes the
+   * sequence (rebuildEvseContextsFromTransactions). Never lowers it; a failure is logged.
+   */
+  private async storeSeqNo(txId: string, seqNo: number): Promise<void> {
+    try {
+      await this.sql`
+        UPDATE css_transactions SET seq_no = GREATEST(seq_no, ${seqNo})
+        WHERE css_station_id = ${this.config.id} AND transaction_id = ${txId} AND status = 'active'
+      `;
+    } catch (err) {
+      logger.warn(
+        { err, stationId: this.config.stationId, transactionId: txId },
+        'Stored transaction seqNo not updated',
       );
     }
   }

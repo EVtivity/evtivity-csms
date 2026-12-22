@@ -15,6 +15,8 @@ const sync = vi.hoisted(() => ({
   refreshLocalControllerReport: vi.fn(),
   sendConfiguredFunctions: vi.fn(),
   sendMemberList: vi.fn(),
+  sendStationCertificateOrganization: vi.fn(),
+  stationCertificateOrganizationToSend: vi.fn(),
 }));
 vi.mock('@evtivity/services/local-controller-sync', () => sync);
 
@@ -148,6 +150,52 @@ describe('controller boot sync (F55, F69)', () => {
     const sql = sqlReturning([{ onboarding_status: 'accepted', configured_functions: 'Proxy' }]);
     await syncLocalControllerAfterBoot(sql, send, 'sta_lc', 'LC-1', logger);
     expect(sync.sendConfiguredFunctions).not.toHaveBeenCalled();
+  });
+
+  it('sends the station certificate organization the decider names, before the list', async () => {
+    const read = { ...report('Proxy'), csoName: '' };
+    sync.refreshLocalControllerReport.mockResolvedValue(read);
+    sync.stationCertificateOrganizationToSend.mockReturnValue('Example CPO');
+    sync.sendStationCertificateOrganization.mockClear();
+    const order: string[] = [];
+    sync.sendStationCertificateOrganization.mockImplementation(async () => {
+      order.push('cso');
+      return 'accepted';
+    });
+    sync.sendMemberList.mockImplementation(async () => {
+      order.push('list');
+      return 'accepted';
+    });
+    const sql = sqlReturning([
+      {
+        onboarding_status: 'accepted',
+        configured_functions: 'Proxy',
+        configured_cso_name: 'Example CPO',
+      },
+    ]);
+    await syncLocalControllerAfterBoot(sql, send, 'sta_lc', 'LC-1', logger);
+    expect(sync.stationCertificateOrganizationToSend).toHaveBeenCalledWith('Example CPO', read);
+    expect(sync.sendStationCertificateOrganization).toHaveBeenCalledWith(
+      send,
+      'sta_lc',
+      'LC-1',
+      'Example CPO',
+      logger,
+    );
+    expect(order).toEqual(['cso', 'list']);
+    sync.sendMemberList.mockReset();
+  });
+
+  it('sends no station certificate organization when the decider names none', async () => {
+    sync.refreshLocalControllerReport.mockResolvedValue(null);
+    sync.stationCertificateOrganizationToSend.mockReturnValue(null);
+    sync.sendStationCertificateOrganization.mockClear();
+    const sql = sqlReturning([
+      { onboarding_status: 'accepted', configured_functions: 'Proxy', configured_cso_name: 'X' },
+    ]);
+    await syncLocalControllerAfterBoot(sql, send, 'sta_lc', 'LC-1', logger);
+    expect(sync.stationCertificateOrganizationToSend).toHaveBeenCalledWith('X', null);
+    expect(sync.sendStationCertificateOrganization).not.toHaveBeenCalled();
   });
 
   it('does nothing while Local Controllers are off', async () => {

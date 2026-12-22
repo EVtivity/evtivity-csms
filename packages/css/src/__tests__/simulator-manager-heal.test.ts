@@ -66,6 +66,7 @@ function stubSim(opts: {
   bootStatus: 'Accepted' | 'Pending' | 'Rejected' | null;
   notReadyMs: number;
   offline?: boolean;
+  connected?: boolean;
   id?: string;
   stationId?: string;
 }): StationSimulator {
@@ -77,6 +78,7 @@ function stubSim(opts: {
   Object.defineProperty(sim, 'getBootStatus', { value: () => opts.bootStatus, writable: true });
   Object.defineProperty(sim, 'getNotReadyMs', { value: () => opts.notReadyMs, writable: true });
   Object.defineProperty(sim, 'isOffline', { value: () => opts.offline ?? false, writable: true });
+  Object.defineProperty(sim, 'isConnected', { get: () => opts.connected ?? true });
   Object.defineProperty(sim, 'start', { value: vi.fn(async () => {}), writable: true });
   Object.defineProperty(sim, 'stop', { value: vi.fn(async () => {}), writable: true });
   return sim;
@@ -152,6 +154,24 @@ describe('SimulatorManager self-heal', () => {
     expect(offline.stop).not.toHaveBeenCalled();
     expect(factory).not.toHaveBeenCalled();
     expect(manager.simulators.get(STATION_ID)).toBe(offline);
+  });
+
+  it('never restarts a booted station that lost its socket (a CSMS outage): it keeps its queue', async () => {
+    const factory = vi.fn(() => stubSim({ ready: false, bootStatus: 'Accepted', notReadyMs: 0 }));
+    const manager = new SimulatorManager(oneStationSql(), undefined, factory);
+    const reconnecting = stubSim({
+      ready: false,
+      bootStatus: 'Accepted',
+      notReadyMs: STUCK_GRACE_MS + 120_000,
+      connected: false,
+    });
+    manager.simulators.set(STATION_ID, reconnecting);
+
+    await runSync(manager);
+
+    expect(reconnecting.stop).not.toHaveBeenCalled();
+    expect(factory).not.toHaveBeenCalled();
+    expect(manager.simulators.get(STATION_ID)).toBe(reconnecting);
   });
 
   it('stops restarting a station once its attempt budget is exhausted', async () => {

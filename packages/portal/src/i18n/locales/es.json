@@ -1157,6 +1157,7 @@
     "LOCAL_CONTROLLER_DISABLED": "Los controladores locales están desactivados en Configuración",
     "LOCAL_CONTROLLER_STRATEGY_UNSUPPORTED": "Los controladores locales solo admiten reparto equitativo y prioridad de estación",
     "LOCAL_CONTROLLER_VERSION_UNSUPPORTED": "Actualice el controlador local a una versión compatible",
+    "LOCAL_CONTROLLER_EXTENSION_UNSUPPORTED": "El reparto de potencia necesita el EVtivity Local Controller en modo EVtivity",
     "LOCAL_CONTROLLER_CA_NOT_CONFIGURED": "Configure primero la CA de controladores locales en Configuración",
     "LOCAL_LIST_PUSH_IN_PROGRESS": "Hay otro envío a esta estación en curso. Inténtelo de nuevo en un momento."
   },

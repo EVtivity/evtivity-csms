@@ -28,6 +28,11 @@ export function useCanPickSites(): boolean {
   return canRead || canLookup;
 }
 
+/** Whether the viewer gets a driver picker: `drivers:read`. */
+export function useCanPickDrivers(): boolean {
+  return useCanReadSource('/drivers');
+}
+
 /** Whether the viewer gets a station picker: `stations:read`, or `stations:search`. */
 export function useCanPickStations(): boolean {
   const canRead = useCanReadSource('/stations');

@@ -14,6 +14,7 @@ import { PasswordInput } from '@/components/ui/password-input';
 import { Select } from '@/components/ui/select';
 import { SiteCombobox } from '@/components/site-combobox';
 import { FormField } from '@/components/ui/form-field';
+import { InfoNote } from '@/components/ui/info-note';
 import { SaveError } from '@/components/ui/field-error';
 import { useCreatedToast } from '@/components/saved-message';
 import { LOCAL_CONTROLLERS_KEY } from '@/components/local-controllers/local-controller-types';
@@ -83,6 +84,7 @@ export function LocalControllerNew(): React.JSX.Element {
             <CardTitle>{t('localControllers.new.controllerTitle')}</CardTitle>
           </CardHeader>
           <CardContent className="space-y-4">
+            <InfoNote>{t('localControllers.new.modeHelp')}</InfoNote>
             <div className="grid gap-4 sm:grid-cols-2 items-start">
               <FormField
                 id="lc-identity"

@@ -756,6 +756,10 @@ async function seed(): Promise<void> {
     // the default brand in the mobile repo (brands/index.js).
     'mobile.app.urlSchemes': ['evtivity'],
     'mobile.app.androidPackageNames': ['com.evtivity.driver'],
+    // App builds that portal links (Universal Links, App Links) may open:
+    // none until the operator lists its signed builds.
+    'mobile.app.iosAppIds': [],
+    'mobile.app.androidAppLinks': [],
     'audit.retentionDays': 1095,
     'refreshTokens.retentionDays': 30,
     // Per-log retention. Worker prunes each table on the daily cron; set 0 to

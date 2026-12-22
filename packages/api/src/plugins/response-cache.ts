@@ -79,6 +79,10 @@ export const CROSS_INVALIDATION: Record<string, string[]> = {
   security: ['security'],
   drivers: ['tokens'],
   tokens: ['drivers'],
+  // A Local Controller join or leave changes the station's membership (station detail and
+  // lists, the Connect Through Local Controller action), and a delegation changes the site's
+  // panels and load management.
+  'local-controllers': ['stations', 'sites'],
 };
 
 // A station's SIM status and timeline change with every Refresh of that

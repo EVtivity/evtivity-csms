@@ -20,7 +20,8 @@ import {
   parseLcOperatorCa,
   signLcCsrWithOperatorCa,
 } from '../services/pki/lc-operator-ca.js';
-import { lcSignedChainProblem } from '../services/pki/lc-certificate.js';
+import { lcCsrProblem, lcSignedChainProblem } from '../services/pki/lc-certificate.js';
+import { isValidCsr } from '../services/pki/csr-requests.js';
 
 x509.cryptoProvider.set(webcrypto as unknown as Crypto);
 
@@ -96,14 +97,15 @@ async function selfSigned(o: CaOptions = {}): Promise<{ cert: string; key: strin
 }
 
 describe('generateLcOperatorCa', () => {
-  it('creates a self-signed ECDSA P-256 CA with keyCertSign, valid for 10 years', async () => {
+  it('creates a self-signed ECDSA P-384 CA with keyCertSign, valid for 10 years', async () => {
     const ca = await generateLcOperatorCa(SUFFIX, new Date('2026-12-15T00:00:00Z'));
     const cert = new x509.X509Certificate(ca.certificate);
     expect(ca.source).toBe('generated');
     expect(cert.getExtension(x509.BasicConstraintsExtension)?.ca).toBe(true);
     const usage = cert.getExtension(x509.KeyUsagesExtension)?.usages ?? 0;
     expect(usage & x509.KeyUsageFlags.keyCertSign).not.toBe(0);
-    expect(cert.publicKey.algorithm).toMatchObject({ name: 'ECDSA', namedCurve: 'P-256' });
+    expect(cert.publicKey.algorithm).toMatchObject({ name: 'ECDSA', namedCurve: 'P-384' });
+    expect(describeLcOperatorCa(ca).weakCurve).toBe(false);
     expect(cert.notAfter.toISOString()).toBe('2036-12-14T23:59:00.000Z');
     expect(await cert.isSelfSigned()).toBe(true);
     expect(
@@ -111,6 +113,13 @@ describe('generateLcOperatorCa', () => {
         crypto.createPrivateKey(ca.privateKey),
       ),
     ).toBe(true);
+  });
+
+  it('describes a P-256 CA as one to replace', async () => {
+    const { cert, key } = await selfSigned();
+    const uploaded = upload(cert, key);
+    if (!('ca' in uploaded)) throw new Error('refused');
+    expect(describeLcOperatorCa(uploaded.ca).weakCurve).toBe(true);
   });
 
   it('passes its own upload check', async () => {
@@ -231,6 +240,124 @@ describe('signLcCsrWithOperatorCa', () => {
     const days = (leaf.notAfter.getTime() - leaf.notBefore.getTime()) / DAY;
     expect(days).toBe(90);
     expect(leaf.notBefore.getTime()).toBeLessThan(Date.now());
+    // An EC key: digitalSignature only (ECDHE-ECDSA), never keyEncipherment.
+    expect(leaf.getExtension(x509.KeyUsagesExtension)?.usages).toBe(
+      x509.KeyUsageFlags.digitalSignature,
+    );
+  });
+
+  // A00.FR.421: the controller sends a second LCCertificate request with an RSA 3072 key
+  // (same customData, same DNS name) for stations that offer only TLS_RSA suites.
+  describe('an RSA 3072 controller CSR (A00.FR.421)', () => {
+    const RSA = {
+      name: 'RSASSA-PKCS1-v1_5',
+      modulusLength: 3072,
+      publicExponent: new Uint8Array([1, 0, 1]),
+      hash: 'SHA-256',
+    } as const;
+    let rsaCsr: string | undefined;
+    let rsaKeys: CryptoKeyPair | undefined;
+
+    async function rsaCsrPem(): Promise<string> {
+      if (rsaCsr != null) return rsaCsr;
+      const keys = (await webcrypto.subtle.generateKey(RSA, true, [
+        'sign',
+        'verify',
+      ])) as CryptoKeyPair;
+      rsaKeys = keys;
+      rsaCsr = (
+        await x509.Pkcs10CertificateRequestGenerator.create({
+          name: `CN=${DNS}`,
+          keys,
+          signingAlgorithm: RSA,
+          extensions: [new x509.SubjectAlternativeNameExtension([{ type: 'dns', value: DNS }])],
+        })
+      ).toString('pem');
+      return rsaCsr;
+    }
+
+    function rsaKeyPair(): CryptoKeyPair {
+      if (rsaKeys == null) throw new Error('rsaCsrPem first');
+      return rsaKeys;
+    }
+
+    it('passes the CSR checks of the SignCertificate handler', async () => {
+      const csr = await rsaCsrPem();
+      expect(await isValidCsr(csr)).toBe(true);
+      expect(lcCsrProblem(csr, DNS)).toBeNull();
+    });
+
+    it('signs it as a server certificate with keyEncipherment for TLS 1.2 RSA key exchange', async () => {
+      const ca = await generateLcOperatorCa(SUFFIX);
+      const csr = await rsaCsrPem();
+      const chain = await signLcCsrWithOperatorCa(ca, csr, DNS);
+      expect(lcSignedChainProblem(chain, csr, DNS)).toBeNull();
+      const leaf = new x509.X509Certificate(chain);
+      const caCert = new x509.X509Certificate(ca.certificate);
+      expect(await leaf.verify({ publicKey: caCert.publicKey })).toBe(true);
+      expect(leaf.subject).toBe(`CN=${DNS}`);
+      expect(leaf.getExtension(x509.KeyUsagesExtension)?.usages).toBe(
+        x509.KeyUsageFlags.digitalSignature | x509.KeyUsageFlags.keyEncipherment,
+      );
+      expect(leaf.getExtension(x509.ExtendedKeyUsageExtension)?.usages).toEqual([
+        x509.ExtendedKeyUsage.serverAuth,
+      ]);
+      const san = leaf.getExtension(x509.SubjectAlternativeNameExtension);
+      expect(san?.names.items.map((n) => `${n.type}:${n.value}`)).toEqual([`dns:${DNS}`]);
+      // The CSR key itself, still an RSA 3072 key.
+      const spki = Buffer.from(
+        await webcrypto.subtle.exportKey('spki', rsaKeyPair().publicKey),
+      ).toString('base64');
+      expect(Buffer.from(leaf.publicKey.rawData).toString('base64')).toBe(spki);
+      const nodeLeaf = new crypto.X509Certificate(chain.split('\n\n')[0] ?? chain);
+      expect(nodeLeaf.publicKey.asymmetricKeyType).toBe('rsa');
+      expect(nodeLeaf.publicKey.asymmetricKeyDetails?.modulusLength).toBe(3072);
+      expect(nodeLeaf.checkHost(DNS)).toBe(DNS);
+    });
+
+    it('accepts an operator-signed RSA leaf on the manual path', async () => {
+      const csr = await rsaCsrPem();
+      const caKeys = await ecKeys();
+      const leaf = await x509.X509CertificateGenerator.create({
+        serialNumber: '0c',
+        subject: `CN=${DNS}`,
+        issuer: 'CN=Operator CA',
+        notBefore: new Date(Date.now() - 60_000),
+        notAfter: new Date(Date.now() + 90 * DAY),
+        signingAlgorithm: EC,
+        publicKey: rsaKeyPair().publicKey,
+        signingKey: caKeys.privateKey,
+        extensions: [
+          new x509.BasicConstraintsExtension(false, undefined, true),
+          new x509.KeyUsagesExtension(
+            x509.KeyUsageFlags.digitalSignature | x509.KeyUsageFlags.keyEncipherment,
+            true,
+          ),
+          new x509.ExtendedKeyUsageExtension([x509.ExtendedKeyUsage.serverAuth]),
+          new x509.SubjectAlternativeNameExtension([{ type: 'dns', value: DNS }]),
+        ],
+      });
+      expect(lcSignedChainProblem(leaf.toString('pem'), csr, DNS)).toBeNull();
+      // Another RSA key than the CSR's is still refused.
+      const other = (await webcrypto.subtle.generateKey(RSA, true, [
+        'sign',
+        'verify',
+      ])) as CryptoKeyPair;
+      const wrongKey = await x509.X509CertificateGenerator.create({
+        serialNumber: '0d',
+        subject: `CN=${DNS}`,
+        issuer: 'CN=Operator CA',
+        notBefore: new Date(Date.now() - 60_000),
+        notAfter: new Date(Date.now() + 90 * DAY),
+        signingAlgorithm: EC,
+        publicKey: other.publicKey,
+        signingKey: caKeys.privateKey,
+        extensions: [new x509.SubjectAlternativeNameExtension([{ type: 'dns', value: DNS }])],
+      });
+      expect(lcSignedChainProblem(wrongKey.toString('pem'), csr, DNS)).toBe(
+        'The certificate does not carry the public key of the CSR',
+      );
+    });
   });
 
   it('refuses at signing a DNS name that became a host the CSMS serves (CSMS review I2)', async () => {

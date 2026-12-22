@@ -1157,6 +1157,7 @@
     "LOCAL_CONTROLLER_DISABLED": "Lokale Controller sind in den Einstellungen ausgeschaltet",
     "LOCAL_CONTROLLER_STRATEGY_UNSUPPORTED": "Lokale Controller unterstützen nur gleichmäßige Verteilung und Ladestationspriorität",
     "LOCAL_CONTROLLER_VERSION_UNSUPPORTED": "Aktualisieren Sie den lokalen Controller auf eine kompatible Version",
+    "LOCAL_CONTROLLER_EXTENSION_UNSUPPORTED": "Die Leistungsaufteilung braucht den lokalen Controller von EVtivity im EVtivity-Modus",
     "LOCAL_CONTROLLER_CA_NOT_CONFIGURED": "Richten Sie zuerst die Local-Controller-CA in den Einstellungen ein",
     "LOCAL_LIST_PUSH_IN_PROGRESS": "Eine andere Übertragung an diese Ladestation läuft gerade. Versuchen Sie es gleich erneut."
   },

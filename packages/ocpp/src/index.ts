@@ -16,6 +16,7 @@ export { MessageRouter } from './server/message-router.js';
 export type { ActionHandlerFn } from './server/message-router.js';
 export { MiddlewarePipeline } from './server/middleware/pipeline.js';
 export { localControllerCertificateMatch } from './server/middleware/authenticate.js';
+export { syncLocalControllerAfterBoot } from './server/local-controller.js';
 export type { HandlerContext, Middleware, NextFunction } from './server/middleware/pipeline.js';
 export { createSessionState } from './server/session-state.js';
 export type { SessionState } from './server/session-state.js';

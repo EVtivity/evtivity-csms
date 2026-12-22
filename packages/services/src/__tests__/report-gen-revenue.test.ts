@@ -187,9 +187,9 @@ describe('generateRevenueReport', () => {
     expect(site(noSite)!.slice(5, 9)).toEqual(['0.00', '7.00', '1', '1']);
     expect(rows.find((r) => r[0] === 'captured')).toEqual(['captured', '3', '40.70']);
 
-    // The day costs join the stations for the site filter; every revenue query gets the filters.
+    // The day costs and every revenue query get the filters.
     const costs = h.fake.calls.find(selects('date', 'electricityCostCents'));
-    expect(costs!.ops.some((o) => o.name === 'innerJoin')).toBe(true);
+    expect(await sqlParams(opArgs(costs, 'where')?.[0])).toContain('sit_1');
     const where = (await Promise.all(h.revenueWhere[0]!.map((w) => sqlParams(w)))).flat();
     expect(where).toEqual(expect.arrayContaining(['2026-11-01', '2026-11-30', 'sit_1', 'sit_2']));
     const names = h.fake.calls.find(selects('id', 'name'));

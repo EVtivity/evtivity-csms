@@ -84,6 +84,9 @@ function isPublicPage(): boolean {
     p.startsWith('/charge') ||
     p.startsWith('/legal/') ||
     p.startsWith('/qr/') ||
+    // The browser-only paths of the QR and charger pages (mobile app guest checkout).
+    p.startsWith('/web/qr/') ||
+    p.startsWith('/web/charge/') ||
     p.startsWith('/guest-session') ||
     p.startsWith('/location') ||
     // The emailed verify link; without a token the page needs a session.

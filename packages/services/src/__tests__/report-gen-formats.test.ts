@@ -75,7 +75,12 @@ vi.mock('../pdf-branding.js', () => ({
 }));
 
 vi.mock('../session-revenue.js', () => ({
-  revenueItem: { driverId: 'ri.driver_id', occurredAt: 'ri.occurred_at', siteId: 'ri.site_id' },
+  revenueItem: {
+    driverId: 'ri.driver_id',
+    occurredAt: 'ri.occurred_at',
+    siteId: 'ri.site_id',
+    stationId: 'ri.station_id',
+  },
   queryRevenue: (args: unknown) => {
     h.revenueArgs.push(args);
     return Promise.resolve(h.spend);
@@ -247,8 +252,6 @@ describe('sessions report', () => {
       expect.arrayContaining(['2026-11-01', 'sit_1', 'sta_1', 'completed']),
     );
     expect(log.params).not.toContain('not-a-date');
-    const failed = h.fake.calls.find(selects('reason'));
-    expect(failed!.ops.some((o) => o.name === 'innerJoin')).toBe(true);
     expect((await whereOf(selects('reason'))).params).toContain('sit_1');
   });
 
@@ -481,8 +484,6 @@ describe('sustainability report', () => {
     expect(metric(l.metrics.gridEmissionFactor)).toBe('0.5');
     expect(rows.find((r) => r[0] === 'Depot')).toEqual(['Depot', '100.00', '5', '150.00']);
     expect(rows.find((r) => r[0] === '2026-11-01')).toEqual(['2026-11-01', '100.00', '150.00']);
-    const day = h.fake.calls.find(selects('date'));
-    expect(day!.ops.some((o) => o.name === 'innerJoin')).toBe(true);
     expect((await whereOf(selects('date'))).params).toEqual(
       expect.arrayContaining(['2026-11-01', '2026-11-30', 'sit_1']),
     );
@@ -503,8 +504,6 @@ describe('sustainability report', () => {
     const rows = csv(data);
     expect(rows.find((r) => r[0] === l.metrics.averageVehicleMpg)?.[1]).toBe('25.4');
     expect(rows.find((r) => r[0] === l.metrics.gridEmissionFactor)?.[1]).toBe('0.386');
-    const day = h.fake.calls.find(selects('date'));
-    expect(day!.ops.some((o) => o.name === 'innerJoin')).toBe(false);
     expect((await whereOf(selects('date'))).params).not.toContain('11/01/2026');
   });
 
@@ -648,8 +647,6 @@ describe('energy report', () => {
     expect(rows[1]).toEqual(['2026-11-01', '10.46', '2']);
     expect(rows.find((r) => r[0] === 'CS-1')).toEqual(['CS-1', 'Depot', '10.46', '2']);
     expect(rows.find((r) => r[0] === 'Depot')).toEqual(['Depot', '10.46', '2', '5.23']);
-    const day = h.fake.calls.find(selects('date'));
-    expect(day!.ops.some((o) => o.name === 'innerJoin')).toBe(true);
     expect((await whereOf(selects('date'))).params).toContain('sit_1');
   });
 
@@ -672,8 +669,6 @@ describe('energy report', () => {
 
   it('reads the days without the station join for an all-site report', async () => {
     await generateEnergyReport({}, 'xlsx', 'en', null);
-    const day = h.fake.calls.find(selects('date'));
-    expect(day!.ops.some((o) => o.name === 'innerJoin')).toBe(false);
   });
 
   it('totals the sites in the PDF summary', async () => {

@@ -191,26 +191,29 @@ describe('v2_1 TransactionEvent handler', () => {
     const response = await handleTransactionEvent(ctx);
 
     expect(response).toEqual({});
-    expect(publishMock).toHaveBeenCalledWith({
-      eventType: 'ocpp.TransactionEvent',
-      aggregateType: 'Transaction',
-      aggregateId: 'tx-1',
-      payload: {
-        stationId: 'CS-001',
-        stationDbId: 'sta_db_1',
-        eventType: 'Started',
-        triggerReason: 'Authorized',
-        seqNo: 0,
-        transactionId: 'tx-1',
-        chargingState: 'Charging',
-        stoppedReason: undefined,
-        timestamp: '2026-06-04T00:00:00Z',
-        idToken: undefined,
-        tokenType: undefined,
-        evseId: 2,
-        reservationId: 7,
+    expect(publishMock).toHaveBeenCalledWith(
+      {
+        eventType: 'ocpp.TransactionEvent',
+        aggregateType: 'Transaction',
+        aggregateId: 'tx-1',
+        payload: {
+          stationId: 'CS-001',
+          stationDbId: 'sta_db_1',
+          eventType: 'Started',
+          triggerReason: 'Authorized',
+          seqNo: 0,
+          transactionId: 'tx-1',
+          chargingState: 'Charging',
+          stoppedReason: undefined,
+          timestamp: '2026-06-04T00:00:00Z',
+          idToken: undefined,
+          tokenType: undefined,
+          evseId: 2,
+          reservationId: 7,
+        },
       },
-    });
+      { requirePersisted: true },
+    );
   });
 
   it('marks an event queued while offline (E04.FR.03) and only that one', async () => {
@@ -226,6 +229,7 @@ describe('v2_1 TransactionEvent handler', () => {
     await handleTransactionEvent(offline.ctx);
     expect(offline.publishMock).toHaveBeenCalledWith(
       expect.objectContaining({ payload: expect.objectContaining({ offline: true }) }),
+      { requirePersisted: true },
     );
 
     const online = makeCtx({
@@ -257,6 +261,7 @@ describe('v2_1 TransactionEvent handler', () => {
       expect.objectContaining({
         payload: expect.objectContaining({ remoteStartId: 42 }) as unknown,
       }),
+      { requirePersisted: true },
     );
   });
 
@@ -275,6 +280,7 @@ describe('v2_1 TransactionEvent handler', () => {
       expect.objectContaining({
         payload: expect.objectContaining({ evseId: 0 }) as unknown,
       }),
+      { requirePersisted: true },
     );
   });
 
@@ -346,6 +352,7 @@ describe('v2_1 TransactionEvent handler', () => {
         eventType: 'ocpp.TransactionEvent',
         payload: expect.objectContaining({ evseId: 2, connectorId: 1 }) as unknown,
       }),
+      { requirePersisted: true },
     );
   });
 
@@ -413,6 +420,7 @@ describe('v2_1 TransactionEvent handler', () => {
           chargingState: 'EVConnected',
         }) as unknown,
       }),
+      { requirePersisted: true },
     );
   });
 
@@ -1151,6 +1159,7 @@ describe('v2_1 TransactionEvent handler', () => {
           eventType: 'ocpp.TransactionEvent',
           payload: expect.objectContaining({ meterStop: 15000, finalCostCents: 1234 }) as unknown,
         }),
+        { requirePersisted: true },
       );
     });
 

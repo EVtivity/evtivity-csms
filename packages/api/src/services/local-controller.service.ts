@@ -10,6 +10,7 @@ import {
   ValidationError,
   createLogger,
   publishOcppCommand,
+  publishStationDisconnect,
   validateStationPassword,
   type Ocpp201NetworkInterface,
 } from '@evtivity/lib';
@@ -28,6 +29,7 @@ import {
   parseLocalControllerFunctions,
 } from '@evtivity/lib/local-controller-functions';
 import { getPubSub } from '@evtivity/lib/pubsub-instance';
+import { normalizeStationCertificateOrganization } from '@evtivity/lib/local-controller-cso-name';
 import {
   client,
   clearControllerRateUnits,
@@ -46,10 +48,16 @@ import {
 import { sendOcppCommandAndWait } from '@evtivity/services/ocpp-command';
 import { forgetStoredLimits } from '@evtivity/services/local-controller-zone';
 import {
+  joinSkipsMemberList,
+  mayDelegateToController,
+  mayMoveMember,
   refreshLocalControllerReport,
   sendConfiguredFunctions,
   sendMemberList,
+  sendStationCertificateOrganization,
+  storedLocalControllerExtension,
   type FunctionsDelivery,
+  type LocalControllerReport,
   type MemberListDelivery,
   type SendCommand,
 } from '@evtivity/services/local-controller-sync';
@@ -332,6 +340,8 @@ export async function deleteLocalController(
   await raiseStationSimHistoryFloor([id]);
   // Cascades to its local_controllers row, certificates and logs.
   await db.delete(chargingStations).where(eq(chargingStations.id, id));
+  // Its next connection is refused; end the one it holds.
+  await publishStationDisconnect(getPubSub(), controller.stationId, ctx.log);
   await audit(id, 'deleted', ctx, {
     before: { stationId: controller.stationId, dnsName: controller.dnsName },
   });
@@ -425,11 +435,12 @@ export async function addMember(
   if (station.localControllerId === localControllerId) {
     // Already a member: send the controller URL again, so a member still
     // connected directly moves (Connect Through Local Controller once more).
-    const memberList = await pushMemberList(localControllerId, ctx);
-    const moved = await sendMemberEndpoint(controller, station, memberList, ctx, options);
+    const report = await readControllerReport(controller, ctx);
+    const memberList = await pushJoinMemberList(localControllerId, report, ctx);
+    const moved = await sendMemberEndpoint(controller, station, memberList, report, ctx, options);
     if (moved.endpoint === 'sent') {
       await audit(station.id, 'updated', ctx, {
-        notes: `Controller URL of local controller ${controller.stationId} sent again`,
+        notes: `Controller URL of local controller ${controller.stationId} sent again (member list ${memberList})`,
       });
     }
     return { ...moved, memberList };
@@ -465,11 +476,20 @@ export async function addMember(
       `The station could not join: it joined another controller, or the controller has ${String(MAX_LOCAL_CONTROLLER_MEMBERS)} members`,
     );
   }
-  const memberList = await pushMemberList(localControllerId, ctx);
   let endpoint: 'sent' | 'manual';
   let lcUrl: string | null;
+  let memberList: MemberListDelivery;
   try {
-    ({ endpoint, lcUrl } = await sendMemberEndpoint(controller, station, memberList, ctx, options));
+    const report = await readControllerReport(controller, ctx);
+    memberList = await pushJoinMemberList(localControllerId, report, ctx);
+    ({ endpoint, lcUrl } = await sendMemberEndpoint(
+      controller,
+      station,
+      memberList,
+      report,
+      ctx,
+      options,
+    ));
   } catch (err) {
     await client`
       UPDATE charging_stations SET local_controller_id = NULL, updated_at = now()
@@ -481,7 +501,7 @@ export async function addMember(
   await audit(station.id, 'updated', ctx, {
     before: { localControllerId: null },
     after: { localControllerId },
-    notes: `Joined local controller ${controller.stationId} (${endpoint})`,
+    notes: `Joined local controller ${controller.stationId} (${endpoint}, member list ${memberList})`,
   });
   await audit(localControllerId, 'updated', ctx, {
     notes: `Member ${station.stationId} added`,
@@ -490,30 +510,51 @@ export async function addMember(
 }
 
 /**
+ * Reads the controller's own variables during a join (null when it is offline
+ * or did not answer). The join decides on this reply only (invariant I3).
+ */
+async function readControllerReport(
+  controller: LocalControllerRow,
+  ctx: LocalControllerContext,
+): Promise<LocalControllerReport | null> {
+  if (!controller.isOnline) return null;
+  return refreshLocalControllerReport(send, controller.id, controller.stationId, ctx.log);
+}
+
+/**
+ * The member list of a join: none for a controller this join read as
+ * standard (it keeps its own admission list, owner decision D3), else sent.
+ */
+async function pushJoinMemberList(
+  localControllerId: string,
+  report: LocalControllerReport | null,
+  ctx: LocalControllerContext,
+): Promise<MemberListDelivery> {
+  if (joinSkipsMemberList(report)) return 'not_applicable';
+  return pushMemberList(localControllerId, ctx);
+}
+
+/**
  * Sends an online OCPP 2.x member the controller's station URL (a network
- * profile and Reset OnIdle). The controller admits only listed stations
- * (F15): the station moves only after the controller holds the list and
- * reported its URL. OCPP 1.6 and offline stations: manual.
+ * profile and Reset OnIdle). An EVtivity controller admits only listed
+ * stations (F15): the station moves only after the controller holds the list
+ * and reported its URL; a controller this join read as standard moves it
+ * without one (`mayMoveMember`). OCPP 1.6 and offline stations: manual.
  */
 async function sendMemberEndpoint(
   controller: LocalControllerRow,
   station: { id: string; isOnline: boolean; ocppProtocol: string | null },
   memberList: MemberListDelivery,
+  report: LocalControllerReport | null,
   ctx: LocalControllerContext,
   options: { ocppInterface?: Ocpp201NetworkInterface | undefined },
 ): Promise<{ endpoint: 'sent' | 'manual'; lcUrl: string | null }> {
-  let lcUrl: string | null = null;
-  if (controller.isOnline) {
-    lcUrl =
-      (await refreshLocalControllerReport(send, controller.id, controller.stationId, ctx.log))
-        ?.lcUrl ?? null;
-  }
   const stored = await storedLcUrl(controller.id);
-  lcUrl ??= stored.lcUrl;
+  const lcUrl = report?.lcUrl ?? stored.lcUrl;
   if (!station.isOnline || station.ocppProtocol === 'ocpp1.6') {
     return { endpoint: 'manual', lcUrl };
   }
-  if (memberList !== 'accepted') {
+  if (!mayMoveMember(memberList, report)) {
     throw new AppError(
       'The local controller did not accept its member list; is it connected?',
       409,
@@ -663,6 +704,9 @@ export async function removeMember(
   // only the credentials of a connection it opens (AUTH-L1).
   const password = await rotateLeavingMemberPassword(station.id, station.securityProfile, ctx);
   const memberList = await pushMemberList(localControllerId, ctx);
+  // Membership is checked when a connection opens: a controller of another vendor
+  // gets no member list and would go on acting for the station on the open one.
+  await publishStationDisconnect(getPubSub(), station.stationId, ctx.log);
   await audit(station.id, 'updated', ctx, {
     before: { localControllerId },
     after: { localControllerId: null },
@@ -692,6 +736,13 @@ export async function setDelegatedPanel(
   if (panelId == null) {
     await setPanelLocalController(client, localControllerId, null);
   } else {
+    if (!mayDelegateToController(await storedLocalControllerExtension(localControllerId))) {
+      throw new AppError(
+        'Power sharing needs the EVtivity Local Controller in EVtivity mode',
+        409,
+        'LOCAL_CONTROLLER_EXTENSION_UNSUPPORTED',
+      );
+    }
     if (!isCompatibleLocalControllerVersion(controller.firmwareVersion)) {
       throw new AppError(
         'Update the local controller to a compatible version before delegating a panel',
@@ -1039,6 +1090,58 @@ export async function setLocalControllerFunctions(
     notes: `Local controller functions set to ${value}: ${delivery ?? 'sent at the next boot'}`,
   });
   return { functions: value, delivery };
+}
+
+export interface StationCertificateOrganizationChange {
+  /** The stored value; null for no check. */
+  csoName: string | null;
+  /** Null while the controller is offline: it gets the value at its next boot. */
+  delivery: FunctionsDelivery | null;
+}
+
+/**
+ * Sets the station certificate organization the controller checks a
+ * security profile 3 member's client certificate against (OCPP A00.FR.404 in
+ * EVtivity mode; trimmed, empty clears the check): stored first, so an offline
+ * controller gets it at its next boot, then sent with SetVariables while it is
+ * online. Only an Accepted answer stores it as reported; a refusal (an older
+ * build answers UnknownVariable) keeps the reported value, so the controller
+ * page never claims a check the controller does not run.
+ */
+export async function setStationCertificateOrganization(
+  localControllerId: string,
+  csoName: string,
+  ctx: LocalControllerContext,
+): Promise<StationCertificateOrganizationChange> {
+  const value = normalizeStationCertificateOrganization(csoName);
+  if (value == null) {
+    throw new ValidationError('Use at most 64 printable ASCII characters', { field: 'csoName' });
+  }
+  const controller = await loadLocalController(localControllerId);
+  const stored = value === '' ? null : value;
+  const [before] = await db
+    .select({ configuredCsoName: localControllers.configuredCsoName })
+    .from(localControllers)
+    .where(eq(localControllers.stationId, localControllerId));
+  await db
+    .update(localControllers)
+    .set({ configuredCsoName: stored, updatedAt: new Date() })
+    .where(eq(localControllers.stationId, localControllerId));
+  const delivery = controller.isOnline
+    ? await sendStationCertificateOrganization(
+        send,
+        localControllerId,
+        controller.stationId,
+        value,
+        ctx.log,
+      )
+    : null;
+  await audit(localControllerId, 'updated', ctx, {
+    before: { configuredCsoName: before?.configuredCsoName ?? null },
+    after: { configuredCsoName: stored },
+    notes: `Local controller station certificate organization ${stored == null ? 'cleared' : `set to ${stored}`}: ${delivery ?? 'sent at the next boot'}`,
+  });
+  return { csoName: stored, delivery };
 }
 
 /**

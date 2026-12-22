@@ -19,35 +19,24 @@ import { queryRevenue, revenueItem } from '../session-revenue.js';
 import type { UiLanguage } from '@evtivity/lib/languages';
 import { csvRows, moneyCell, pdfRows, type MoneyCell } from './report-cells.js';
 import { reportLocale } from './report-locale.js';
-import { reportDay, reportDayBounds, reportFileName } from './report-dates.js';
+import { reportDayBounds, reportFileName } from './report-dates.js';
+import {
+  readStationFilters,
+  sessionFilterConditions,
+  stationFilterConditions,
+  type StationReportFilters,
+} from './station-filters.js';
 import { columnVisible } from '../report-registry.js';
 import type {
   ReportColumnAccess,
   ReportColumnKind,
   ReportGeneratorResult,
 } from '../report-registry.js';
-import { stationSiteInScope, type ReportSiteScope } from '../report-scope.js';
+import type { ReportSiteScope } from '../report-scope.js';
 
-interface Filters {
-  dateFrom?: string | undefined;
-  dateTo?: string | undefined;
-  /** The report's site scope (report-scope.ts). */
-  scope: ReportSiteScope;
+interface Filters extends StationReportFilters {
   /** The company time zone the report days start and end in. */
   timeZone: string;
-}
-
-function parseFilters(
-  raw: Record<string, unknown>,
-  scope: ReportSiteScope,
-  timeZone: string,
-): Filters {
-  return {
-    dateFrom: reportDay(raw['dateFrom']),
-    dateTo: reportDay(raw['dateTo']),
-    scope,
-    timeZone,
-  };
 }
 
 function dateBounds(filters: Filters): { from: Date | null; until: Date | null } {
@@ -79,10 +68,8 @@ async function queryDriverActivity(filters: Filters, currency: string): Promise<
     sql`${chargingSessions.driverId} IS NOT NULL`,
     // Sessions of conformance test stations are never reported.
     isOperatorStation(),
+    ...sessionFilterConditions(filters),
   ];
-  // Only sessions at stations in the report's site scope count.
-  const sessionInScope = stationSiteInScope(chargingSessions.siteId, filters.scope);
-  if (sessionInScope != null) conditions.push(sessionInScope);
 
   const rows = await db
     .select({
@@ -112,13 +99,12 @@ async function queryDriverActivity(filters: Filters, currency: string): Promise<
       rows.length > 0 ? rows.map((r) => sql`${r.driverId}`) : [sql`NULL`],
       sql`, `,
     )})`,
+    ...stationFilterConditions(filters, revenueItem),
   ];
   if (from != null)
     where.push(sql`${revenueItem.occurredAt} >= ${from.toISOString()}::timestamptz`);
   if (until != null)
     where.push(sql`${revenueItem.occurredAt} < ${until.toISOString()}::timestamptz`);
-  const revenueInScope = stationSiteInScope(revenueItem.siteId, filters.scope);
-  if (revenueInScope != null) where.push(revenueInScope);
   const spend = await queryRevenue({ companyCurrency: currency, key: revenueItem.driverId, where });
 
   return rows.map((r) => ({
@@ -141,7 +127,7 @@ export async function generateDriverActivityReport(
   access: ReportColumnAccess,
 ): Promise<ReportGeneratorResult> {
   const [currency, tz] = await Promise.all([getCompanyCurrency(), getSystemTimezone()]);
-  const filters = parseFilters(rawFilters, siteIds, tz);
+  const filters = { ...readStationFilters(rawFilters, siteIds), timeZone: tz };
   const rl = reportLocale(language, format);
   const { common, columns } = rl.labels;
   const l = rl.labels.driverActivity;

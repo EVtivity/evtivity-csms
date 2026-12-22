@@ -1671,7 +1671,9 @@ export function notificationRoutes(app: FastifyInstance): void {
       }
 
       if (channel === 'email') {
-        const host = settingsMap.get('smtp.host') as string | undefined;
+        // SMTP_HOST replaces the dashboard host, as in getNotificationSettings (lib).
+        const host =
+          process.env['SMTP_HOST'] ?? (settingsMap.get('smtp.host') as string | undefined);
         if (host == null || host === '') {
           await reply
             .status(400)

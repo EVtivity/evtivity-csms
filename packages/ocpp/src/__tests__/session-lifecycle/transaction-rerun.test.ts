@@ -179,10 +179,11 @@ function route(text: string, values: unknown[]): unknown[] {
     return [{ reservation_id: db.sessionReservationId }];
   }
   // Settlement.
-  if (text.includes('SELECT cs.id, cs.final_cost_cents')) {
+  if (text.includes('SELECT cs.id, cs.status, cs.final_cost_cents')) {
     return [
       {
         id: 'session-1',
+        status: 'completed',
         final_cost_cents: 1500,
         station_uuid: 'sta-1',
         currency: 'USD',

@@ -2,9 +2,11 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
+import { AlertTriangle } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { CopyButton } from '@/components/ui/copy-button';
@@ -33,6 +35,7 @@ export interface LocalControllerCaStatus {
   validFrom: string | null;
   validTo: string | null;
   certificate: string | null;
+  weakCurve: boolean;
 }
 
 /**
@@ -144,6 +147,12 @@ export function LocalControllerCaSettings(): React.JSX.Element {
               )}
             </DescriptionItem>
           </DescriptionList>
+        )}
+        {ca?.weakCurve === true && (
+          <Alert variant="warning">
+            <AlertTriangle className="h-4 w-4" />
+            <AlertDescription>{t('settings.localControllerCa.weakCurve')}</AlertDescription>
+          </Alert>
         )}
         <p className="text-xs text-muted-foreground">{t('settings.localControllerCa.trustHint')}</p>
       </CardContent>

@@ -1,7 +1,7 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { sql, and, gte, lt, eq, count, type AnyColumn, type SQL } from 'drizzle-orm';
+import { sql, and, gte, lt, eq, count, type SQL } from 'drizzle-orm';
 import {
   db,
   chargingSessions,
@@ -18,33 +18,20 @@ import { PdfReportBuilder } from './pdf-builder.js';
 import { loadPdfBranding } from '../pdf-branding.js';
 import type { UiLanguage } from '@evtivity/lib/languages';
 import type { ReportGeneratorResult } from '../report-registry.js';
-import { stationSiteInScope, type ReportSiteScope } from '../report-scope.js';
+import type { ReportSiteScope } from '../report-scope.js';
 import { csvRows, pdfRows, percentCell } from './report-cells.js';
 import { reportLocale } from './report-locale.js';
-import { reportDay, reportDayBounds, reportFileName } from './report-dates.js';
+import { reportDayBounds, reportFileName } from './report-dates.js';
+import {
+  readStationFilters,
+  sessionFilterConditions,
+  stationFilterConditions,
+  type StationReportFilters,
+} from './station-filters.js';
 
-interface Filters {
-  dateFrom?: string | undefined;
-  dateTo?: string | undefined;
-  siteId?: string | undefined;
-  /** The report's site scope (report-scope.ts). */
-  scope: ReportSiteScope;
+interface Filters extends StationReportFilters {
   /** The company time zone the report days start and end in. */
   timeZone: string;
-}
-
-function parseFilters(
-  raw: Record<string, unknown>,
-  scope: ReportSiteScope,
-  timeZone: string,
-): Filters {
-  return {
-    dateFrom: reportDay(raw['dateFrom']),
-    dateTo: reportDay(raw['dateTo']),
-    siteId: typeof raw['siteId'] === 'string' ? raw['siteId'] : undefined,
-    scope,
-    timeZone,
-  };
 }
 
 type UtilizationPeriod = ReturnType<typeof getDateRange>;
@@ -57,20 +44,14 @@ function overlapsPeriod(period: UtilizationPeriod): SQL[] {
   ];
 }
 
-/** Hours of each session inside the period, summed. */
+/**
+ * Hours of each session inside the period, summed. A site or station without a session has
+ * one joined row of nulls, which least and greatest would read as the whole period.
+ */
 function sessionHoursInPeriod(period: UtilizationPeriod): SQL<number> {
   const since = period.since.toISOString();
   const until = period.until.toISOString();
-  return sql<number>`coalesce(sum(greatest(0, extract(epoch from (least(coalesce(${chargingSessions.endedAt}, now()), ${until}::timestamptz) - greatest(${chargingSessions.startedAt}, ${since}::timestamptz))))) / 3600, 0)`;
-}
-
-/** Conditions on a site id column: the site filter and the report's site scope. */
-function siteConditions(filters: Filters, siteIdColumn: AnyColumn): SQL | undefined {
-  const conditions: SQL[] = [];
-  if (filters.siteId) conditions.push(eq(siteIdColumn, filters.siteId));
-  const inScope = stationSiteInScope(siteIdColumn, filters.scope);
-  if (inScope != null) conditions.push(inScope);
-  return conditions.length > 0 ? and(...conditions) : undefined;
+  return sql<number>`coalesce(sum(greatest(0, extract(epoch from (least(coalesce(${chargingSessions.endedAt}, now()), ${until}::timestamptz) - greatest(${chargingSessions.startedAt}, ${since}::timestamptz))))) filter (where ${chargingSessions.id} is not null) / 3600, 0)`;
 }
 
 /**
@@ -117,6 +98,7 @@ async function querySiteUtilization(
   noSite: string,
 ): Promise<SiteUtilization[]> {
   const { totalHours } = period;
+  const { stationId } = filters;
   // Session hours of the sessions that happened at the site (site_id, kept
   // when a station moves) over the stations the site has now. Conformance
   // test stations and their sessions are left out.
@@ -125,16 +107,26 @@ async function querySiteUtilization(
     inOperatorStation(chargingSessions.stationId),
     ...overlapsPeriod(period),
   ];
+  const siteConditions = stationFilterConditions(filters, { siteId: sites.id });
+  let countedStation = sql``;
+  if (stationId != null) {
+    // One station: its own site and the sites its sessions happened at.
+    sessionJoinConditions.push(eq(chargingSessions.stationId, stationId));
+    countedStation = sql` and st.id = ${stationId}`;
+    siteConditions.push(
+      sql`(${chargingSessions.id} is not null or ${sites.id} = (select st.site_id from ${chargingStations} st where st.id = ${stationId}))`,
+    );
+  }
 
   const rows = await db
     .select({
       siteName: sql<string>`coalesce(${sites.name}, ${noSite})`,
-      stationCount: sql<number>`(select count(*)::int from ${chargingStations} st where st.site_id = ${sites.id} and ${sql.raw(operatorStationSql('st'))})`,
+      stationCount: sql<number>`(select count(*)::int from ${chargingStations} st where st.site_id = ${sites.id} and ${sql.raw(operatorStationSql('st'))}${countedStation})`,
       sessionHours: sessionHoursInPeriod(period),
     })
     .from(sites)
     .leftJoin(chargingSessions, and(...sessionJoinConditions))
-    .where(siteConditions(filters, sites.id))
+    .where(and(...siteConditions))
     .groupBy(sites.id, sites.name)
     .orderBy(sql`3 desc`);
 
@@ -171,7 +163,15 @@ async function queryStationUtilization(
     .from(chargingStations)
     .leftJoin(sites, eq(chargingStations.siteId, sites.id))
     .leftJoin(chargingSessions, and(...sessionJoinConditions))
-    .where(and(isOperatorStation(), siteConditions(filters, chargingStations.siteId)))
+    .where(
+      and(
+        isOperatorStation(),
+        ...stationFilterConditions(filters, {
+          siteId: chargingStations.siteId,
+          stationId: chargingStations.id,
+        }),
+      ),
+    )
     .groupBy(chargingStations.id, chargingStations.stationId, sites.name)
     .orderBy(sql`3 desc`);
 
@@ -195,11 +195,8 @@ async function queryPeakUsage(
     inOperatorStation(chargingSessions.stationId),
     gte(chargingSessions.startedAt, period.since),
     lt(chargingSessions.startedAt, period.until),
+    ...sessionFilterConditions(filters),
   ];
-  // Peak usage honours the site filter and the site scope like the other
-  // sheets, by the site each session happened at.
-  const atSites = siteConditions(filters, chargingSessions.siteId);
-  if (atSites != null) conditions.push(atSites);
 
   const rows = await db
     .select({
@@ -222,7 +219,7 @@ export async function generateUtilizationReport(
   siteIds: ReportSiteScope,
 ): Promise<ReportGeneratorResult> {
   const tz = await getSystemTimezone();
-  const filters = parseFilters(rawFilters, siteIds, tz);
+  const filters = { ...readStationFilters(rawFilters, siteIds), timeZone: tz };
   const rl = reportLocale(language, format);
   const { common, columns } = rl.labels;
   const l = rl.labels.utilization;

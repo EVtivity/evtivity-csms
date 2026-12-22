@@ -49,6 +49,11 @@ export async function registerOpenApi(app: FastifyInstance): Promise<void> {
       ],
       tags: [
         { name: 'Health', description: 'Health check endpoints' },
+        {
+          name: 'Mobile App Links',
+          description:
+            'Association files that let portal links open the operator mobile app (iOS Universal Links, Android App Links)',
+        },
         { name: 'Sites', description: 'Site management' },
         { name: 'Stations', description: 'Charging station management' },
         { name: 'Sessions', description: 'Charging session management' },

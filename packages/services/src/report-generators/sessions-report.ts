@@ -26,52 +26,30 @@ import { storedCostBreakdown } from '@evtivity/lib';
 import type { UiLanguage } from '@evtivity/lib/languages';
 import { csvRows, moneyCell, pdfRows } from './report-cells.js';
 import { reportLocale } from './report-locale.js';
-import { reportDay, reportFileName } from './report-dates.js';
+import { reportFileName } from './report-dates.js';
+import {
+  readStationFilters,
+  sessionFilterConditions,
+  type StationReportFilters,
+} from './station-filters.js';
 import { columnVisible } from '../report-registry.js';
 import type {
   ReportColumnAccess,
   ReportColumnKind,
   ReportGeneratorResult,
 } from '../report-registry.js';
-import { stationSiteInScope, type ReportSiteScope } from '../report-scope.js';
+import type { ReportSiteScope } from '../report-scope.js';
 
-interface Filters {
-  dateFrom?: string | undefined;
-  dateTo?: string | undefined;
-  siteId?: string | undefined;
-  stationId?: string | undefined;
+interface Filters extends StationReportFilters {
   status?: string | undefined;
-  /** The report's site scope (report-scope.ts). */
-  scope: ReportSiteScope;
-}
-
-function parseFilters(raw: Record<string, unknown>, scope: ReportSiteScope): Filters {
-  return {
-    // Drop malformed dates so the generator doesn't bind Invalid Date into SQL
-    // (which silently returns zero rows on Postgres). A 400 from the route is
-    // the right surface for explicit input errors; scheduled re-runs that
-    // somehow inherit a bad string just degrade to no-filter instead of empty.
-    dateFrom: reportDay(raw['dateFrom']),
-    dateTo: reportDay(raw['dateTo']),
-    siteId: typeof raw['siteId'] === 'string' ? raw['siteId'] : undefined,
-    stationId: typeof raw['stationId'] === 'string' ? raw['stationId'] : undefined,
-    status: typeof raw['status'] === 'string' ? raw['status'] : undefined,
-    scope,
-  };
-}
-
-/** Conditions on the joined station: the site filter and the report's site scope. */
-function stationConditions(filters: Filters): SQL[] {
-  const conditions: SQL[] = [];
-  if (filters.siteId != null) conditions.push(eq(chargingSessions.siteId, filters.siteId));
-  const inScope = stationSiteInScope(chargingSessions.siteId, filters.scope);
-  if (inScope != null) conditions.push(inScope);
-  return conditions;
 }
 
 function buildConditions(filters: Filters, tz: string): SQL[] {
   // Sessions of conformance test stations are never reported.
-  const conditions: SQL[] = [inOperatorStation(chargingSessions.stationId)];
+  const conditions: SQL[] = [
+    inOperatorStation(chargingSessions.stationId),
+    ...sessionFilterConditions(filters),
+  ];
   // Compare startedAt projected into the system timezone so YYYY-MM-DD
   // filters mean "the operator's local day" instead of UTC midnight.
   if (filters.dateFrom != null) {
@@ -83,9 +61,6 @@ function buildConditions(filters: Filters, tz: string): SQL[] {
     conditions.push(
       sql`(${chargingSessions.startedAt} AT TIME ZONE ${tz})::date <= ${filters.dateTo}::date`,
     );
-  }
-  if (filters.stationId != null) {
-    conditions.push(eq(chargingSessions.stationId, filters.stationId));
   }
   if (filters.status != null) {
     conditions.push(sql`${chargingSessions.status} = ${filters.status}`);
@@ -147,8 +122,6 @@ interface SessionLogResult {
 }
 
 async function querySessionLog(filters: Filters, tz: string): Promise<SessionLogResult> {
-  const conditions = [...buildConditions(filters, tz), ...stationConditions(filters)];
-
   // Pull the most-recent paymentRecord per session in a correlated subquery so
   // the main join is 1:1. A direct leftJoin duplicates sessions whenever the
   // session has both a pre-auth and a capture (the normal Stripe flow), or any
@@ -222,7 +195,7 @@ async function querySessionLog(filters: Filters, tz: string): Promise<SessionLog
     .leftJoin(sessionEvse, eq(sessionEvse.id, chargingSessions.evseId))
     .leftJoin(sessionUnit, eq(sessionUnit.id, sessionEvse.unitId))
     .leftJoin(sessionConnector, eq(sessionConnector.id, chargingSessions.connectorId))
-    .where(conditions.length > 0 ? and(...conditions) : undefined)
+    .where(and(...buildConditions(filters, tz)))
     .orderBy(sql`${chargingSessions.startedAt} desc`)
     // LIMIT+1 lets us flag truncation without a second count(*) on what may be
     // a multi-million-row sessions table.
@@ -280,24 +253,6 @@ async function queryFailedSessions(
   const conditions = buildConditions(filters, tz);
   conditions.push(sql`${chargingSessions.status} in ('faulted', 'invalid')`);
 
-  // The failed-session breakdown has to honour the same site filter and site
-  // scope the main session log applies; otherwise picking siteA filters the
-  // rows but leaves the summary cross-site.
-  const atStations = stationConditions(filters);
-  if (atStations.length > 0) {
-    const rows = await db
-      .select({
-        reason: sql<string>`coalesce(${chargingSessions.stoppedReason}, ${unknown})`,
-        count: count(),
-      })
-      .from(chargingSessions)
-      .innerJoin(chargingStations, eq(chargingSessions.stationId, chargingStations.id))
-      .where(and(...conditions, ...atStations))
-      .groupBy(sql`1`)
-      .orderBy(sql`2 desc`);
-    return rows;
-  }
-
   const rows = await db
     .select({
       reason: sql<string>`coalesce(${chargingSessions.stoppedReason}, ${unknown})`,
@@ -318,7 +273,10 @@ export async function generateSessionsReport(
   siteIds: ReportSiteScope,
   access: ReportColumnAccess,
 ): Promise<ReportGeneratorResult> {
-  const filters = parseFilters(rawFilters, siteIds);
+  const filters: Filters = {
+    ...readStationFilters(rawFilters, siteIds),
+    status: typeof rawFilters['status'] === 'string' ? rawFilters['status'] : undefined,
+  };
   const rl = reportLocale(language, format);
   const { common, columns } = rl.labels;
   const l = rl.labels.sessions;

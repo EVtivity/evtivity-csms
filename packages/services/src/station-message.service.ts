@@ -45,6 +45,7 @@ import {
   isOcpp21,
   stationMessageContentFor,
   resolveTaxBasis,
+  STATION_MESSAGE_NOT_IMPLEMENTED_SLOT,
 } from '@evtivity/lib';
 import type { ServiceLogger } from '@evtivity/lib';
 import { getPubSub } from '@evtivity/lib/pubsub-instance';
@@ -124,10 +125,19 @@ export function ocpp201DisplayState(state: DispatchState): DispatchState {
  *   (a 1.6 station and a slot other than Idle).
  * - `offline`: the station is not connected; nothing was sent or queued. The
  *   boot of its next connection sends every slot again.
- * - `failed`: any other status (Rejected, NotSupportedState, ...), a CallError,
- *   no answer in time, or the connection closed while the CALL was out.
+ * - `not_implemented`: an OCPP 2.x station answered SetDisplayMessage or
+ *   ClearDisplayMessage with CALLERROR NotImplemented. It has no display
+ *   messages: the station gets no station message until its next boot
+ *   (owner decision 2026-12-19, `recordDisplayNotImplemented`), and no retry.
+ * - `failed`: any other status (Rejected, NotSupportedState, ...), another
+ *   CallError, no answer in time, or the connection closed while the CALL was out.
  */
-export type SlotDelivery = 'accepted' | 'unsupported' | 'offline' | 'failed';
+export type SlotDelivery = 'accepted' | 'unsupported' | 'offline' | 'not_implemented' | 'failed';
+
+// STATION_MESSAGE_NOT_IMPLEMENTED_SLOT (0, @evtivity/lib) marks a 2.x station without
+// display messages until its next boot: the boot render's forgetStationPushes removes
+// it with the slots, so the station is tried again after every boot.
+const NOT_IMPLEMENTED_STATE = 'not_implemented';
 
 /**
  * Delays of the retries after a failed delivery while the station stays
@@ -223,12 +233,19 @@ export async function clearStationMessageSlot(
   });
 }
 
+/** The CALLERROR a station answers when it does not implement the action. */
+function isNotImplemented(result: CommandResult): boolean {
+  return typeof result.error === 'string' && /^CALLERROR NotImplemented\b/.test(result.error);
+}
+
 function deliveryOf(
   result: CommandResult,
   accepted: readonly string[],
   lasting: readonly string[] = [],
+  displayMessages = false,
 ): SlotDelivery {
   if (result.offline === true || result.queued === true) return 'offline';
+  if (displayMessages && isNotImplemented(result)) return 'not_implemented';
   const status = result.response?.['status'];
   if (result.error == null && typeof status === 'string') {
     if (accepted.includes(status)) return 'accepted';
@@ -274,7 +291,7 @@ export async function deliverStationMessageSlot(
   );
   return command.action === 'DataTransfer'
     ? deliveryOf(result, ['Accepted'], ['UnknownVendorId', 'UnknownMessageId'])
-    : deliveryOf(result, ['Accepted']);
+    : deliveryOf(result, ['Accepted'], [], true);
 }
 
 /** Clears a slot and waits for the station's answer (OCPP 2.x only). */
@@ -291,12 +308,13 @@ export async function deliverStationMessageClear(
     ocppProtocol,
     { noQueue: true, timeoutMs: STATION_MESSAGE_DELIVERY_TIMEOUT_MS },
   );
-  return deliveryOf(result, ['Accepted', 'Unknown']);
+  return deliveryOf(result, ['Accepted', 'Unknown'], [], true);
 }
 
 // The only writes of station_message_pushes. A row says the station holds
 // that content in that slot: written on an accepted (or lasting unsupported)
-// delivery, removed on an accepted clear and at boot.
+// delivery, removed on an accepted clear and at boot. Slot 0 marks a station
+// that does not implement display messages (recordDisplayNotImplemented).
 
 async function recordSlotPush(
   internalStationId: string,
@@ -333,6 +351,49 @@ async function forgetStationPushes(internalStationId: string): Promise<void> {
   await db
     .delete(stationMessagePushes)
     .where(eq(stationMessagePushes.stationId, internalStationId));
+}
+
+/**
+ * Marks a 2.x station that answered NotImplemented: no station message goes to
+ * it until its next boot. One info line when the mark is new.
+ */
+async function recordDisplayNotImplemented(
+  internalStationId: string,
+  stationOcppId: string,
+  log: ServiceLogger,
+): Promise<void> {
+  const inserted = await db
+    .insert(stationMessagePushes)
+    .values({
+      stationId: internalStationId,
+      state: NOT_IMPLEMENTED_STATE,
+      ocppMessageId: STATION_MESSAGE_NOT_IMPLEMENTED_SLOT,
+      contentHash: '',
+    })
+    .onConflictDoNothing({
+      target: [stationMessagePushes.stationId, stationMessagePushes.ocppMessageId],
+    })
+    .returning({ id: stationMessagePushes.id });
+  if (inserted.length > 0) {
+    log.info(
+      { stationId: stationOcppId },
+      'Station does not implement display messages; no station messages until its next boot',
+    );
+  }
+}
+
+/** True while the station answered NotImplemented since its last boot. */
+async function displayNotImplemented(internalStationId: string): Promise<boolean> {
+  const [row] = await db
+    .select({ id: stationMessagePushes.id })
+    .from(stationMessagePushes)
+    .where(
+      and(
+        eq(stationMessagePushes.stationId, internalStationId),
+        eq(stationMessagePushes.ocppMessageId, STATION_MESSAGE_NOT_IMPLEMENTED_SLOT),
+      ),
+    );
+  return row != null;
 }
 
 function sha256Hex(value: string): string {
@@ -417,6 +478,7 @@ async function dispatchAndUpsert(
   if (existing != null && existing.contentHash === contentHash) {
     return null;
   }
+  if (await displayNotImplemented(internalStationId)) return null;
 
   const delivery = await deliverStationMessageSlot(
     stationOcppId,
@@ -431,6 +493,8 @@ async function dispatchAndUpsert(
       { stationId: stationOcppId, slot, templateState, delivery },
       'Station message dispatched',
     );
+  } else if (delivery === 'not_implemented') {
+    await recordDisplayNotImplemented(internalStationId, stationOcppId, log);
   } else {
     log.info(
       { stationId: stationOcppId, slot, templateState, delivery },
@@ -884,6 +948,7 @@ export async function pushTransactionMessage(
   const content = stationMessageContentFor(ocppProtocol, rendered);
   const contentHash = sha256Hex(content);
 
+  if (await displayNotImplemented(internalStationId)) return NO_RETRY;
   if (existingBySlot.get(mapping.slot) !== contentHash) {
     try {
       const delivery = await deliverStationMessageSlot(
@@ -905,6 +970,9 @@ export async function pushTransactionMessage(
           },
           'Transaction station message dispatched',
         );
+      } else if (delivery === 'not_implemented') {
+        await recordDisplayNotImplemented(internalStationId, stationOcppId, log);
+        return NO_RETRY;
       } else {
         log.info(
           { stationId: stationOcppId, slot: mapping.slot, delivery },
@@ -946,9 +1014,12 @@ async function clearTrackedSlot(
   log: ServiceLogger,
 ): Promise<SlotDelivery> {
   try {
+    if (await displayNotImplemented(internalStationId)) return 'not_implemented';
     const delivery = await deliverStationMessageClear(stationOcppId, ocppProtocol, slot);
     if (delivery === 'accepted') {
       await forgetSlotPush(internalStationId, slot);
+    } else if (delivery === 'not_implemented') {
+      await recordDisplayNotImplemented(internalStationId, stationOcppId, log);
     } else {
       log.info({ stationId: stationOcppId, slot, delivery }, 'Station message slot not cleared');
     }

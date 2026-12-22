@@ -65,6 +65,71 @@
     "description": "OCTT test case results for the EVtivity CSMS on OCPP 2.1, by module."
   },
   {
+    "path": "/docs/conformance/local-controller-evtivity-mode",
+    "title": "Local Controller in EVtivity Mode",
+    "description": "Test cases and release results of the EVtivity Local Controller in EVtivity mode."
+  },
+  {
+    "path": "/docs/conformance/local-controller-overview",
+    "title": "Local Controller Conformance",
+    "description": "How EVtivity tests its Local Controller against the Open Charge Alliance document Local Controllers in OCPP 2.x, in EVtivity mode and in Universal mode."
+  },
+  {
+    "path": "/docs/conformance/local-controller-requirements",
+    "title": "Local Controller Requirements",
+    "description": "Every requirement of the Open Charge Alliance document Local Controllers in OCPP 2.x with the EVtivity test cases that cover it."
+  },
+  {
+    "path": "/docs/conformance/local-controller-tests-a",
+    "title": "Own Connection Tests (A)",
+    "description": "The steps and expected results of the Local Controller test cases in module A, Own Connection."
+  },
+  {
+    "path": "/docs/conformance/local-controller-tests-b",
+    "title": "Online Relay Tests (B)",
+    "description": "The steps and expected results of the Local Controller test cases in module B, Online Relay."
+  },
+  {
+    "path": "/docs/conformance/local-controller-tests-c",
+    "title": "Offline Admission Tests (C)",
+    "description": "The steps and expected results of the Local Controller test cases in module C, Offline Admission."
+  },
+  {
+    "path": "/docs/conformance/local-controller-tests-d",
+    "title": "Cached Credentials Tests (D)",
+    "description": "The steps and expected results of the Local Controller test cases in module D, Cached Credentials."
+  },
+  {
+    "path": "/docs/conformance/local-controller-tests-e",
+    "title": "Offline Tests (E)",
+    "description": "The steps and expected results of the Local Controller test cases in module E, Offline."
+  },
+  {
+    "path": "/docs/conformance/local-controller-tests-f",
+    "title": "Reconnection Tests (F)",
+    "description": "The steps and expected results of the Local Controller test cases in module F, Reconnection."
+  },
+  {
+    "path": "/docs/conformance/local-controller-tests-g",
+    "title": "Power Sharing Tests (G)",
+    "description": "The steps and expected results of the Local Controller test cases in module G, Power Sharing."
+  },
+  {
+    "path": "/docs/conformance/local-controller-tests-h",
+    "title": "Local Authorization Tests (H)",
+    "description": "The steps and expected results of the Local Controller test cases in module H, Local Authorization."
+  },
+  {
+    "path": "/docs/conformance/local-controller-tests-i",
+    "title": "Proxy Tests (I)",
+    "description": "The steps and expected results of the Local Controller test cases in module I, Proxy."
+  },
+  {
+    "path": "/docs/conformance/local-controller-universal-mode",
+    "title": "Local Controller in Universal Mode",
+    "description": "Test cases and release results of the EVtivity Local Controller in Universal mode."
+  },
+  {
     "path": "/docs/conformance/overview",
     "title": "OCPP Conformance Testing",
     "description": "How EVtivity tests the CSMS and the Charging Station Simulator against the OCTT test cases for OCPP 1.6, 2.0.1 and 2.1."
@@ -215,6 +280,16 @@
     "description": "Serve station firmware from a Local Controller in a firmware campaign, and update or restart the controller itself."
   },
   {
+    "path": "/docs/csms/local-controller-hardware",
+    "title": "Controller Hardware",
+    "description": "Pick the gateway the EVtivity Local Controller runs on, and place it so it keeps working at the site."
+  },
+  {
+    "path": "/docs/csms/local-controller-how-it-works",
+    "title": "How a Local Controller Works",
+    "description": "A plain overview of what a Local Controller does online and offline, its two modes, and the safety rules it follows, station certificates included."
+  },
+  {
     "path": "/docs/csms/local-controller-members",
     "title": "Local Controller Members",
     "description": "Connect stations through a Local Controller and back to the CSMS directly, and see what the member list and the station page show."
@@ -225,6 +300,11 @@
     "description": "See what a site with a Local Controller does while the CSMS is unreachable, which alerts you get, and how to handle transaction messages the controller holds."
   },
   {
+    "path": "/docs/csms/local-controller-other-vendors",
+    "title": "Controllers From Other Vendors",
+    "description": "Connect an OCA Local Controller from another vendor to the EVtivity CSMS, and see what works with it today."
+  },
+  {
     "path": "/docs/csms/local-controller-power-sharing",
     "title": "Local Power Sharing",
     "description": "Hand a panel to a Local Controller so it shares one power budget among its member stations, also while the CSMS is unreachable."
@@ -233,6 +313,16 @@
     "path": "/docs/csms/local-controller-register",
     "title": "Register a Local Controller",
     "description": "Register a Local Controller before it connects, read its page and tabs, set its functions, and handle a station that reports itself as an unregistered controller."
+  },
+  {
+    "path": "/docs/csms/local-controller-site-security",
+    "title": "Local Controller Site Security",
+    "description": "\"Protect a Local Controller at the site: the network, the open ports, remote access, the cabinet and what to do when a gateway is stolen.\""
+  },
+  {
+    "path": "/docs/csms/local-controller-universal-mode",
+    "title": "Universal Mode",
+    "description": "Run the EVtivity Local Controller with any OCPP CSMS and set it up on its own admin page, with the CSMS address, the stations, the panel layout and certificate sign-in for stations."
   },
   {
     "path": "/docs/csms/local-controllers",
@@ -288,6 +378,16 @@
     "path": "/docs/csms/route-aware-charging",
     "title": "Route Aware Charging",
     "description": "Charge every fleet vehicle at a Depot by its departure time with the energy its next route needs, within the site power limits and in the cheapest hours."
+  },
+  {
+    "path": "/docs/csms/security-profile-change",
+    "title": "Change a Security Profile",
+    "description": "Prepare and change the OCPP security profile of a charging station, and fix a station that does not come back."
+  },
+  {
+    "path": "/docs/csms/security-profiles",
+    "title": "Security Profiles",
+    "description": "What the OCPP security profiles 0 to 3 are, what each one protects, and which one to use."
   },
   {
     "path": "/docs/csms/sessions",

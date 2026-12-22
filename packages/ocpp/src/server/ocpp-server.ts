@@ -635,12 +635,15 @@ export class OcppServer {
     });
   }
 
-  /** Closes a blocked station's connection when this process holds it (1008, policy violation). */
+  /**
+   * Closes the connection of a station that may no longer hold it (blocked, deleted or no member
+   * of its Local Controller now) when this process has it (1008, policy violation).
+   */
   closeBlockedStation(stationId: string): void {
     const connection = this.connectionManager.get(stationId);
     if (connection == null) return;
-    this.logger.info({ stationId }, 'Closing the connection of a blocked station');
-    connection.ws.close(1008, 'Station is blocked');
+    this.logger.info({ stationId }, 'Closing the connection of a station that may not hold it now');
+    connection.ws.close(1008, 'Connection no longer allowed');
   }
 
   // The CSMS sends a station queued commands and screen messages only once it

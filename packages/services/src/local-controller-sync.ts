@@ -1,7 +1,7 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { client } from '@evtivity/database';
+import { client, stationAuditLog, writeAudit } from '@evtivity/database';
 import {
   LOCAL_CONTROLLER_VENDOR_ID,
   MEMBER_LIST_MESSAGE_ID,
@@ -9,6 +9,13 @@ import {
   memberListData,
   memberListHash,
 } from '@evtivity/lib/local-controller';
+import { ASSUMED_LOCAL_CONTROLLER_FUNCTIONS } from '@evtivity/lib/local-controller-functions';
+import {
+  STATION_CERTIFICATE_ORGANIZATION_COMPONENT,
+  STATION_CERTIFICATE_ORGANIZATION_VARIABLE,
+  normalizeStationCertificateOrganization,
+  stationCertificateOrganizationOf,
+} from '@evtivity/lib/local-controller-cso-name';
 import type { CommandResult } from './ocpp-command.js';
 
 /**
@@ -25,7 +32,11 @@ interface Logger {
   warn: (obj: unknown, msg?: string) => void;
 }
 
-export type MemberListDelivery = 'accepted' | 'rejected' | 'unreachable';
+/**
+ * not_applicable: the controller does not run the EVtivity extension
+ * (`localControllerExtension` answered standard), so no member list goes out.
+ */
+export type MemberListDelivery = 'accepted' | 'rejected' | 'unreachable' | 'not_applicable';
 
 /**
  * Sends a Local Controller its member list (plan 8.2, F15; controller
@@ -39,12 +50,15 @@ export async function sendMemberList(
   localControllerDbId: string,
   logger: Logger,
 ): Promise<MemberListDelivery> {
-  const [controller] = await client<{ station_id: string }[]>`
-    SELECT cs.station_id FROM charging_stations cs
+  const [controller] = await client<{ station_id: string; extension: string | null }[]>`
+    SELECT cs.station_id, lc.extension FROM charging_stations cs
     JOIN local_controllers lc ON lc.station_id = cs.id
     WHERE cs.id = ${localControllerDbId} AND cs.kind = 'local_controller'
   `;
   if (controller == null) return 'rejected';
+  // A standard controller keeps its own admission list (owner decision D3);
+  // an unknown state still gets the list.
+  if (storedExtension(controller.extension) === 'standard') return 'not_applicable';
   const members = (
     await client<{ station_id: string }[]>`
       SELECT station_id FROM charging_stations
@@ -81,6 +95,88 @@ export async function sendMemberList(
   return 'accepted';
 }
 
+const EXTENSION_COMPONENT = 'EVtivityLocalController';
+const EXTENSION_VARIABLE = 'ZoneConfigSchemaVersions';
+/** The zone configuration schema versions this CSMS sends (ZoneConfig, MemberList: 1). */
+const SUPPORTED_EXTENSION_SCHEMA_VERSIONS = ['1'];
+
+/**
+ * Whether a controller runs the EVtivity extension (DataTransfer
+ * `com.evtivity.lc`: MemberList, ZoneConfig, HeldMessages). NULL is unknown.
+ */
+export type LocalControllerExtension = 'evtivity' | 'standard';
+
+/**
+ * The single decider of the extension state (plan
+ * 2026-12-19-lc-standard-members, safety spec), from the controller's own
+ * GetVariables reply. evtivity: `EVtivityLocalController.ZoneConfigSchemaVersions`
+ * Accepted and listing a supported version. standard: the controller reports
+ * the component or variable unknown (an OCA controller without the
+ * extension). Anything else, no reply included, is unknown (null), which
+ * never relaxes a check: the member list is still required.
+ */
+export function localControllerExtension(
+  response: Record<string, unknown> | undefined,
+): LocalControllerExtension | null {
+  const results = response?.['getVariableResult'];
+  if (!Array.isArray(results)) return null;
+  const match = (
+    results as {
+      attributeStatus?: string;
+      attributeValue?: string;
+      component?: { name?: string };
+      variable?: { name?: string };
+    }[]
+  ).find(
+    (r) => r.component?.name === EXTENSION_COMPONENT && r.variable?.name === EXTENSION_VARIABLE,
+  );
+  if (match == null) return null;
+  if (match.attributeStatus === 'UnknownComponent' || match.attributeStatus === 'UnknownVariable') {
+    return 'standard';
+  }
+  if (match.attributeStatus !== 'Accepted' || typeof match.attributeValue !== 'string') return null;
+  const versions = match.attributeValue.split(',').map((v) => v.trim());
+  return versions.some((v) => SUPPORTED_EXTENSION_SCHEMA_VERSIONS.includes(v)) ? 'evtivity' : null;
+}
+
+/** Reads a stored `local_controllers.extension` value; anything unexpected is unknown. */
+function storedExtension(value: string | null | undefined): LocalControllerExtension | null {
+  return value === 'evtivity' || value === 'standard' ? value : null;
+}
+
+/** The extension state the controller's last answered GetVariables reply set. */
+export async function storedLocalControllerExtension(
+  localControllerDbId: string,
+): Promise<LocalControllerExtension | null> {
+  const [row] = await client<{ extension: string | null }[]>`
+    SELECT extension FROM local_controllers WHERE station_id = ${localControllerDbId}
+  `;
+  return storedExtension(row?.extension);
+}
+
+/**
+ * Whether a join may move an online OCPP 2.x station to the controller
+ * (invariant I3): the controller accepted the current member list, or the
+ * GetVariables reply read during this join says standard. A stored state is
+ * never enough: no fresh reply, no move without an accepted list.
+ */
+export function mayMoveMember(
+  memberList: MemberListDelivery,
+  freshReport: LocalControllerReport | null,
+): boolean {
+  return memberList === 'accepted' || freshReport?.extension === 'standard';
+}
+
+/** Whether a join sends no member list: the reply read during this join says standard. */
+export function joinSkipsMemberList(freshReport: LocalControllerReport | null): boolean {
+  return freshReport?.extension === 'standard';
+}
+
+/** Whether the controller may hold a delegated panel (owner decision D1): the extension only. */
+export function mayDelegateToController(extension: LocalControllerExtension | null): boolean {
+  return extension === 'evtivity';
+}
+
 /** The controller variables the CSMS reads ([LC-WP] Table 1, 3.4). */
 export const LOCAL_CONTROLLER_VARIABLES = [
   { component: 'LocalController', variable: 'OcppLcUrl' },
@@ -92,14 +188,31 @@ export const LOCAL_CONTROLLER_VARIABLES = [
     variable: 'CustomImplementationEnabled',
     variableInstance: OTHER_CERTIFICATE_VENDOR_ID,
   },
+  // The EVtivity extension marker: a constant of the EVtivity Local Controller.
+  { component: EXTENSION_COMPONENT, variable: EXTENSION_VARIABLE },
+  // A00.FR.404 in EVtivity mode; an older build answers it unknown.
+  {
+    component: STATION_CERTIFICATE_ORGANIZATION_COMPONENT,
+    variable: STATION_CERTIFICATE_ORGANIZATION_VARIABLE,
+  },
 ] as const;
 
 export interface LocalControllerReport {
   lcUrl: string | null;
   lcPort: number | null;
   lcTlsPort: number | null;
+  /** The reported Functions value; Proxy when none is reported (LC.014), null when too long. */
   functions: string | null;
   otherCertificateEnabled: boolean;
+  /** `localControllerExtension` of the same reply. */
+  extension: LocalControllerExtension | null;
+  /**
+   * The reported `EVtivityLocalController.StationCertificateOrganization`,
+   * empty for no check. Null when the controller does not report it (an older
+   * build answers UnknownComponent or UnknownVariable) or reports a value the
+   * variable cannot hold.
+   */
+  csoName: string | null;
 }
 
 function portValue(value: string | undefined): number | null {
@@ -128,15 +241,26 @@ export function parseLocalControllerReport(
     return match?.attributeValue;
   };
   const url = value('LocalController', 'OcppLcUrl');
-  const functions = value('LocalController', 'Functions');
+  // LC.014: a controller that reports no Functions value counts as Proxy.
+  const reported = value('LocalController', 'Functions');
+  const functions =
+    reported == null || reported.trim() === '' ? ASSUMED_LOCAL_CONTROLLER_FUNCTIONS : reported;
   return {
     lcUrl: url != null && url.length <= 512 ? url : null,
     lcPort: portValue(value('LocalController', 'OcppLcPort')),
     lcTlsPort: portValue(value('LocalController', 'OcppLcTlsPort')),
-    functions: functions != null && functions.length <= 128 ? functions : null,
+    functions: functions.length <= 128 ? functions : null,
     otherCertificateEnabled:
       value('CustomizationCtrlr', 'CustomImplementationEnabled')?.toLowerCase() === 'true',
+    extension: localControllerExtension(response),
+    csoName: reportedCsoName(
+      value(STATION_CERTIFICATE_ORGANIZATION_COMPONENT, STATION_CERTIFICATE_ORGANIZATION_VARIABLE),
+    ),
   };
+}
+
+function reportedCsoName(value: string | undefined): string | null {
+  return value == null ? null : normalizeStationCertificateOrganization(value);
 }
 
 /**
@@ -166,14 +290,39 @@ export async function refreshLocalControllerReport(
   }
   if (result.error != null || result.response == null) return null;
   const report = parseLocalControllerReport(result.response);
-  await client`
-    UPDATE local_controllers
+  const [row] = await client<{ old_extension: string | null }[]>`
+    UPDATE local_controllers lc
     SET lc_url = ${report.lcUrl}, lc_port = ${report.lcPort}, lc_tls_port = ${report.lcTlsPort},
         functions = ${report.functions},
         other_certificate_enabled = ${report.otherCertificateEnabled},
+        extension = ${report.extension}, cso_name = ${report.csoName},
         reported_at = now(), updated_at = now()
-    WHERE station_id = ${localControllerDbId}
+    FROM (
+      SELECT station_id, extension FROM local_controllers
+      WHERE station_id = ${localControllerDbId} FOR UPDATE
+    ) old
+    WHERE lc.station_id = old.station_id
+    RETURNING old.extension AS old_extension
   `;
+  // A change of the extension state changes which checks a join takes: audit it.
+  const before = storedExtension(row?.old_extension);
+  if (row != null && before !== report.extension) {
+    await writeAudit(
+      { table: stationAuditLog, idColumn: 'station_id' },
+      {
+        entityId: localControllerDbId,
+        entityIdSnapshot: localControllerDbId,
+        action: 'updated',
+        actor: 'ocpp',
+        actorLabel: 'GetVariables',
+        before: { extension: before },
+        after: { extension: report.extension },
+        notes: `Local controller extension state changed from ${before ?? 'unknown'} to ${report.extension ?? 'unknown'}`,
+      },
+      undefined,
+      logger,
+    );
+  }
   return report;
 }
 
@@ -218,6 +367,70 @@ export async function sendConfiguredFunctions(
   }
   await client`
     UPDATE local_controllers SET functions = ${functions}, reported_at = now(), updated_at = now()
+    WHERE station_id = ${localControllerDbId}
+  `;
+  return 'accepted';
+}
+
+/**
+ * The station certificate organization to send after a boot, or null for
+ * none: the configured value (null or empty: no check) when the controller
+ * reported the variable with another value. A controller that did not answer
+ * or does not know the variable (an older build) gets nothing, so it never
+ * sees a SetVariables it refuses at every boot.
+ */
+export function stationCertificateOrganizationToSend(
+  configured: string | null,
+  report: LocalControllerReport | null,
+): string | null {
+  if (report?.csoName == null) return null;
+  const wanted = stationCertificateOrganizationOf(configured);
+  return wanted === report.csoName ? null : wanted;
+}
+
+/**
+ * Sets the controller's `EVtivityLocalController.StationCertificateOrganization`
+ * with SetVariables (empty: no check), and stores it as the reported value
+ * once the controller accepted it. A refusal or no answer leaves the reported
+ * value as it is, so the controller page never shows a check the controller
+ * does not run.
+ */
+export async function sendStationCertificateOrganization(
+  send: SendCommand,
+  localControllerDbId: string,
+  stationOcppId: string,
+  csoName: string,
+  logger: Logger,
+): Promise<FunctionsDelivery> {
+  let result: CommandResult;
+  try {
+    result = await send(stationOcppId, 'SetVariables', {
+      setVariableData: [
+        {
+          attributeValue: csoName,
+          component: { name: STATION_CERTIFICATE_ORGANIZATION_COMPONENT },
+          variable: { name: STATION_CERTIFICATE_ORGANIZATION_VARIABLE },
+        },
+      ],
+    });
+  } catch (err) {
+    logger.warn(
+      { err, localControllerDbId },
+      'Local Controller station certificate organization not sent',
+    );
+    return 'unreachable';
+  }
+  if (result.error != null || result.response == null) return 'unreachable';
+  const [first] = (result.response['setVariableResult'] ?? []) as { attributeStatus?: string }[];
+  if (first?.attributeStatus !== 'Accepted') {
+    logger.warn(
+      { localControllerDbId, status: first?.attributeStatus },
+      'The Local Controller refused its station certificate organization',
+    );
+    return 'rejected';
+  }
+  await client`
+    UPDATE local_controllers SET cso_name = ${csoName}, reported_at = now(), updated_at = now()
     WHERE station_id = ${localControllerDbId}
   `;
   return 'accepted';

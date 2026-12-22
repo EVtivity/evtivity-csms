@@ -695,7 +695,7 @@ describe('OCPP 1.6 certificates', () => {
     await call(h, 'requestChargePointCertificate16');
     const csrPem = h.sent('SignCertificate')[0]?.['csr'] as string;
     const csr = new x509.Pkcs10CertificateRequest(csrPem);
-    const publicKey = await csr.publicKey.export(ALG, ['verify']);
+    const publicKey = await csr.publicKey.export(csr.publicKey.algorithm, ['verify']);
     const signed = await leaf(root, 'CN=SN', publicKey);
     const update = vi.fn();
     Object.defineProperty(h.sim.client, 'updateConnection', { value: update, writable: true });
@@ -734,7 +734,7 @@ describe('OCPP 2.1 certificate signing (A02)', () => {
   async function csrKey(h: Harness, index = 0): Promise<CryptoKey> {
     const csrPem = h.sent('SignCertificate')[index]?.['csr'] as string;
     const csr = new x509.Pkcs10CertificateRequest(csrPem);
-    return csr.publicKey.export(ALG, ['verify']);
+    return csr.publicKey.export(csr.publicKey.algorithm, ['verify']);
   }
 
   it('TriggerMessage SignChargingStationCertificate sends a CSR with the serial number as CN', async () => {
@@ -849,6 +849,8 @@ describe('OCPP 2.1 certificate signing (A02)', () => {
     await call(h, 'requestCertificateSigning', 'V2GCertificate');
     const csr = new x509.Pkcs10CertificateRequest(h.sent('SignCertificate')[0]?.['csr'] as string);
     expect(csr.subject).toContain('CN=TEST-SIM');
+    // ISO 15118-2 requires P-256.
+    expect(csr.publicKey.algorithm).toMatchObject({ namedCurve: 'P-256' });
     const signed = await leaf(v2gRoot, 'CN=TEST-SIM', await csrKey(h));
     expect(
       await h.invoke('CertificateSigned', {

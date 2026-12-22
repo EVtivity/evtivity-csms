@@ -61,3 +61,65 @@ describe('getMobileAppConfig', () => {
     expect(await getMobileAppConfig()).toEqual({ urlSchemes: [], androidPackageNames: [] });
   });
 });
+
+describe('getMobileAppLinkConfig', () => {
+  const FP = Array.from({ length: 32 }, () => 'AB').join(':');
+
+  beforeEach(() => {
+    vi.resetModules();
+    vi.clearAllMocks();
+    mockSelect.mockReset();
+  });
+
+  it('reads the app ids and app links and caches them', async () => {
+    mockSelect.mockReturnValue(
+      rows([
+        { key: 'mobile.app.iosAppIds', value: ['ABCDE12345.com.acme.charge'] },
+        {
+          key: 'mobile.app.androidAppLinks',
+          value: [{ packageName: 'com.acme.charge', sha256CertFingerprints: [FP] }],
+        },
+      ]),
+    );
+    const { getMobileAppLinkConfig, clearMobileAppConfigCache } =
+      await import('../lib/mobile-app-settings.js');
+    const expected = {
+      iosAppIds: ['ABCDE12345.com.acme.charge'],
+      androidAppLinks: [{ packageName: 'com.acme.charge', sha256CertFingerprints: [FP] }],
+    };
+    expect(await getMobileAppLinkConfig()).toEqual(expected);
+    expect(await getMobileAppLinkConfig()).toEqual(expected);
+    expect(mockSelect).toHaveBeenCalledTimes(1);
+    clearMobileAppConfigCache();
+    await getMobileAppLinkConfig();
+    expect(mockSelect).toHaveBeenCalledTimes(2);
+  });
+
+  it('treats an invalid stored value as no app', async () => {
+    mockSelect.mockReturnValue(
+      rows([
+        { key: 'mobile.app.iosAppIds', value: ['com.acme.charge'] },
+        { key: 'mobile.app.androidAppLinks', value: [{ packageName: 'com.acme.charge' }] },
+      ]),
+    );
+    const { getMobileAppLinkConfig } = await import('../lib/mobile-app-settings.js');
+    expect(await getMobileAppLinkConfig()).toEqual({ iosAppIds: [], androidAppLinks: [] });
+  });
+
+  it('answers the cached value, else no app, when the read fails', async () => {
+    mockSelect.mockReturnValueOnce(
+      rows([{ key: 'mobile.app.iosAppIds', value: ['ABCDE12345.com.acme.charge'] }]),
+    );
+    const mod = await import('../lib/mobile-app-settings.js');
+    expect(await mod.getMobileAppLinkConfig()).toEqual({
+      iosAppIds: ['ABCDE12345.com.acme.charge'],
+      androidAppLinks: [],
+    });
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 120_000);
+    mockSelect.mockReturnValue(rows(new Error('db down')));
+    expect((await mod.getMobileAppLinkConfig()).iosAppIds).toEqual(['ABCDE12345.com.acme.charge']);
+    vi.restoreAllMocks();
+    mod.clearMobileAppConfigCache();
+    expect(await mod.getMobileAppLinkConfig()).toEqual({ iosAppIds: [], androidAppLinks: [] });
+  });
+});

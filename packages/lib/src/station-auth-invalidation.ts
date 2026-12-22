@@ -70,8 +70,9 @@ export function parseStationDisconnect(msg: unknown): string | null {
 }
 
 /**
- * Fail-open: the station is already blocked in the database, so its next
- * connection is refused even when this message is lost; the message only ends
+ * Fail-open: the station is already blocked, deleted or no member of its Local
+ * Controller in the database, so its next connection is refused even when this
+ * message is lost; the message only ends
  * the connection it holds now.
  */
 export async function publishStationDisconnect(

@@ -402,6 +402,26 @@ describe('Notification routes: validation, test sends, templates', () => {
       expect(res.json().error).toBe('recipient must be a valid phone number');
     });
 
+    it('tests the SMTP_HOST mail server when it is set, as every other email does', async () => {
+      vi.stubEnv('SMTP_HOST', 'relay.example.com');
+      try {
+        setupDbResults([
+          { key: 'smtp.host', value: 'localhost' },
+          { key: 'smtp.port', value: 1025 },
+        ]);
+        const res = await req('POST', '/notifications/test', {
+          channel: 'email',
+          recipient: 'ops@example.com',
+        });
+        expect(res.statusCode).toBe(200);
+        expect(mockCreateTransport).toHaveBeenCalledWith(
+          expect.objectContaining({ host: 'relay.example.com', port: 1025 }),
+        );
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
+
     it('sends a test email with decrypted SMTP credentials on port 465', async () => {
       setupDbResults([
         { key: 'smtp.host', value: 'smtp.example.com' },

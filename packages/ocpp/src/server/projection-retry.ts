@@ -38,6 +38,8 @@ export interface ProjectionAttempt {
 export interface ProjectionRetryOptions {
   /** Runs in total, the first included. 1 disables retries. */
   maxAttempts: number;
+  /** A run that starts this long after the first is the last one. */
+  maxElapsedMs?: number;
   /** Backoff before the first retry; doubles per retry, capped at maxDelayMs. */
   baseDelayMs: number;
   maxDelayMs: number;
@@ -57,6 +59,18 @@ export const PROJECTION_RETRY_DEFAULTS: ProjectionRetryOptions = {
   maxAttempts: 3,
   baseDelayMs: 500,
   maxDelayMs: 4000,
+};
+
+/**
+ * The transaction projections retry for about a minute: the station was
+ * answered and has deleted its copy, so giving up loses the session's end and
+ * its bill. Only this transaction's lane waits.
+ */
+export const TRANSACTION_RETRY: ProjectionRetryOptions = {
+  ...PROJECTION_RETRY_DEFAULTS,
+  maxAttempts: 22,
+  // A run against a host that does not answer takes the pool's connect timeout.
+  maxElapsedMs: 90_000,
 };
 
 /**
@@ -89,6 +103,7 @@ export async function runProjectionWithRetry(
   // committed, so running the projection again could repeat it.
   const state = { mayHaveCommitted: false };
   const random = options.random ?? Math.random;
+  const startedAt = Date.now();
 
   async function remember<T>(key: string, step: () => Promise<T>, once: boolean): Promise<T> {
     if (results.has(key)) return results.get(key) as T;
@@ -103,9 +118,11 @@ export async function runProjectionWithRetry(
   }
 
   for (let number = 1; ; number++) {
+    const isLast =
+      number >= options.maxAttempts || Date.now() - startedAt >= (options.maxElapsedMs ?? Infinity);
     const attempt: ProjectionAttempt = {
       number,
-      isLast: number >= options.maxAttempts,
+      isLast,
       once: (key, step) => remember(key, step, true),
       memo: (key, step) => remember(key, step, false),
     };
@@ -113,11 +130,7 @@ export async function runProjectionWithRetry(
       await work(attempt);
       return;
     } catch (err) {
-      if (
-        number >= options.maxAttempts ||
-        state.mayHaveCommitted ||
-        pgConnectionErrorKind(err) == null
-      ) {
+      if (isLast || state.mayHaveCommitted || pgConnectionErrorKind(err) == null) {
         throw err;
       }
       const delayMs = projectionRetryDelayMs(number, options, random);

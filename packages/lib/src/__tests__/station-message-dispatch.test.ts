@@ -22,7 +22,11 @@ import { clearStationMessage, dispatchOneShotStationMessage } from '../station-m
 
 interface SqlMock {
   sql: Sql;
-  setProtocol: (protocol: string | null | undefined, siteLanguage?: string | null) => void;
+  setProtocol: (
+    protocol: string | null | undefined,
+    siteLanguage?: string | null,
+    displayNotImplemented?: boolean,
+  ) => void;
   setThrow: (err: Error) => void;
   calls: unknown[][];
 }
@@ -40,12 +44,18 @@ function createSqlMock(): SqlMock {
 
   return {
     sql: sqlFn as unknown as Sql,
-    setProtocol: (protocol, siteLanguage = null) => {
+    setProtocol: (protocol, siteLanguage = null, displayNotImplemented = false) => {
       toThrow = null;
       rows =
         protocol === undefined
           ? [{}]
-          : [{ ocpp_protocol: protocol, station_message_language: siteLanguage }];
+          : [
+              {
+                ocpp_protocol: protocol,
+                station_message_language: siteLanguage,
+                display_not_implemented: displayNotImplemented,
+              },
+            ];
     },
     setThrow: (err) => {
       toThrow = err;
@@ -279,6 +289,40 @@ describe('clearStationMessage', () => {
 });
 
 describe('dispatchOneShotStationMessage', () => {
+  it('sends nothing to a 2.x station that answered NotImplemented since its boot (owner decision 2026-12-19)', async () => {
+    const sqlMock = createSqlMock();
+    sqlMock.setProtocol('ocpp2.1', null, true);
+    mockRenderStationMessage.mockResolvedValue('Payment failed');
+    const { pubsub, publish } = createPubSubMock();
+
+    const result = await dispatchOneShotStationMessage(pubsub, sqlMock.sql, {
+      stationOcppId: 'CS-1',
+      stationDbId: 'sta_1',
+      state: 'payment_failed',
+      context: baseContext,
+    });
+
+    expect(result).toBe(false);
+    expect(publish).not.toHaveBeenCalled();
+  });
+
+  it('still sends the 1.6 DataTransfer: the mark is a 2.x display rule', async () => {
+    const sqlMock = createSqlMock();
+    sqlMock.setProtocol('ocpp1.6', null, true);
+    mockRenderStationMessage.mockResolvedValue('Payment failed');
+    const { pubsub, publish } = createPubSubMock();
+
+    const result = await dispatchOneShotStationMessage(pubsub, sqlMock.sql, {
+      stationOcppId: 'CS-1',
+      stationDbId: 'sta_1',
+      state: 'payment_failed',
+      context: baseContext,
+    });
+
+    expect(result).toBe(true);
+    expect(publish).toHaveBeenCalled();
+  });
+
   it('returns false when the protocol lookup query throws', async () => {
     const sqlMock = createSqlMock();
     sqlMock.setThrow(new Error('db down'));

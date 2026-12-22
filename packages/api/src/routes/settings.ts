@@ -125,9 +125,11 @@ import {
   resolveChargerPlateColor,
   UI_LANGUAGES,
   isMobileAppSettingKey,
-  parseMobileAppList,
+  parseMobileAppSetting,
   MOBILE_APP_URL_SCHEMES_KEY,
   MOBILE_APP_ANDROID_PACKAGES_KEY,
+  MOBILE_APP_IOS_APP_IDS_KEY,
+  MOBILE_APP_ANDROID_APP_LINKS_KEY,
   parseAllowedPrivateHosts,
   MAX_ALLOWED_PRIVATE_HOSTS,
   validateAiBaseUrl,
@@ -488,7 +490,7 @@ function normalizeSettingValue(key: string, value: unknown): { value: unknown } 
     return color != null ? { value: color } : null;
   }
   if (isMobileAppSettingKey(key)) {
-    const list = parseMobileAppList(key, value);
+    const list = parseMobileAppSetting(key, value);
     return list != null ? { value: list } : null;
   }
   if (key === WEBHOOK_ALLOWED_PRIVATE_HOSTS_KEY) {
@@ -613,6 +615,18 @@ const invalidMobileAppSchemesError = {
 
 const invalidMobileAppPackagesError = {
   error: 'mobile.app.androidPackageNames must be an array of Android application ids',
+  code: 'VALIDATION_ERROR',
+};
+
+const invalidMobileAppIosAppIdsError = {
+  error:
+    'mobile.app.iosAppIds must be an array of iOS app ids: the 10 character Apple team id, a dot and the bundle id (ABCDE12345.com.example.app)',
+  code: 'VALIDATION_ERROR',
+};
+
+const invalidMobileAppAndroidLinksError = {
+  error:
+    'mobile.app.androidAppLinks must be an array of { packageName, sha256CertFingerprints } with an Android application id and at least one SHA-256 certificate fingerprint (32 hex bytes separated by colons), one entry per package',
   code: 'VALIDATION_ERROR',
 };
 
@@ -919,6 +933,8 @@ function invalidSettingError(key: string, value?: unknown): { error: string; cod
   }
   if (key === MOBILE_APP_URL_SCHEMES_KEY) return invalidMobileAppSchemesError;
   if (key === MOBILE_APP_ANDROID_PACKAGES_KEY) return invalidMobileAppPackagesError;
+  if (key === MOBILE_APP_IOS_APP_IDS_KEY) return invalidMobileAppIosAppIdsError;
+  if (key === MOBILE_APP_ANDROID_APP_LINKS_KEY) return invalidMobileAppAndroidLinksError;
   if (key === COMPANY_PRICE_DISPLAY_KEY) return invalidPriceDisplayError;
   if (key === EMAIL_WRAPPER_TEMPLATE_KEY) return invalidEmailWrapperError;
   if (key === COMPANY_TAX_BASIS_KEY) return invalidTaxBasisError;
@@ -1153,6 +1169,43 @@ async function requirePortalUrlOriginProof(
   if (isApiKeyRequest(request)) {
     await reply.status(403).send({
       error: 'The Company Portal URL moves to another address only from a signed-in session',
+      code: 'SESSION_REQUIRED',
+    });
+    return false;
+  }
+  const { proof } = (request.body ?? {}) as { proof?: z.infer<typeof factorProof> };
+  return requireSessionProof(request, reply, proof);
+}
+
+/** Whether a key is one of the two mobile app link lists. */
+function isAppLinkSettingKey(key: string): boolean {
+  return key === MOBILE_APP_IOS_APP_IDS_KEY || key === MOBILE_APP_ANDROID_APP_LINKS_KEY;
+}
+
+/**
+ * The app link lists (`mobile.app.iosAppIds`, `mobile.app.androidAppLinks`)
+ * decide which apps the portal domain hands its links to (station QR codes,
+ * charger links, the association files the API serves), the case 709 rule
+ * like the Company Portal URL. A change through the generic PUT, PATCH or
+ * DELETE answers 403 SESSION_REQUIRED to an API key and takes a fresh proof
+ * from a session. An unchanged value (after normalizing) writes as before.
+ * False when a refusal was sent.
+ */
+async function requireAppLinkListProof(
+  request: FastifyRequest,
+  reply: FastifyReply,
+  key: string,
+  next: unknown,
+): Promise<boolean> {
+  const [before] = await db
+    .select({ value: settings.value })
+    .from(settings)
+    .where(eq(settings.key, key));
+  const stored = JSON.stringify(parseMobileAppSetting(key, before?.value) ?? []);
+  if (stored === JSON.stringify(next ?? [])) return true;
+  if (isApiKeyRequest(request)) {
+    await reply.status(403).send({
+      error: 'The mobile app link builds change only from a signed-in session',
       code: 'SESSION_REQUIRED',
     });
     return false;
@@ -1867,6 +1920,12 @@ export function settingsRoutes(app: FastifyInstance): void {
       ) {
         return;
       }
+      if (
+        isAppLinkSettingKey(key) &&
+        !(await requireAppLinkListProof(request, reply, key, normalized.value))
+      ) {
+        return;
+      }
       try {
         await assertPaymentProviderWritable(key, normalized.value);
       } catch (err) {
@@ -1985,6 +2044,12 @@ export function settingsRoutes(app: FastifyInstance): void {
       if (
         key === COMPANY_PORTAL_URL_KEY &&
         !(await requirePortalUrlOriginProof(request, reply, String(normalized.value)))
+      ) {
+        return;
+      }
+      if (
+        isAppLinkSettingKey(key) &&
+        !(await requireAppLinkListProof(request, reply, key, normalized.value))
       ) {
         return;
       }
@@ -2108,6 +2173,9 @@ export function settingsRoutes(app: FastifyInstance): void {
         key === COMPANY_PORTAL_URL_KEY &&
         !(await requirePortalUrlOriginProof(request, reply, null))
       ) {
+        return;
+      }
+      if (isAppLinkSettingKey(key) && !(await requireAppLinkListProof(request, reply, key, null))) {
         return;
       }
       const [row] = await db.delete(settings).where(eq(settings.key, key)).returning();

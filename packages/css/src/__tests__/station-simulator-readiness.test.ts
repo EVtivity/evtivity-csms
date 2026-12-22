@@ -109,6 +109,8 @@ describe('StationSimulator readiness signal', () => {
           bootStatus: 'Accepted',
           healAttempts: 0,
           offline: sim.isOffline(),
+          // Connected: only the restarted not-ready clock may keep it from counting as stuck.
+          connected: true,
         }),
       ).toBe(false);
     } finally {

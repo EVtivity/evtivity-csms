@@ -1454,7 +1454,18 @@
     "securityEventsHidden": "Station security events are shown only to users with the Security Events permission. This log lists the connection events.",
     "noSecurityLogs": "No security events recorded",
     "eventType": "Event",
-    "eventTypePlaceholder": "e.g., TamperDetectionActivated",
+    "eventTypePlaceholder": "e.g., Station Started",
+    "connectionEvents": {
+      "auth_failed": "Authentication Failed",
+      "password_changed": "Password Changed",
+      "credentials_rotated": "Credentials Rotated",
+      "security_profile_change_sent": "Security Profile Change Sent",
+      "security_profile_upgraded": "Security Profile Upgraded",
+      "simulator_self_healed": "Simulator Flag Cleared",
+      "simulator_conflict": "Simulator Conflict",
+      "connected": "Connected",
+      "disconnected": "Disconnected"
+    },
     "securityLogSource": "Source",
     "securityLogSourceConnection": "Auth / Connection",
     "securityLogSourceSecurity": "OCPP Security",
@@ -3953,7 +3964,7 @@
     "companyCountryNone": "Not set",
     "companyCountryUnknown": "The stored country \"{{value}}\" is not a known country. Pick the country from the list.",
     "companyPortalUrl": "Driver Portal URL",
-    "companyPortalUrlHint": "The driver portal address for QR codes, payment return pages and the sign-in page link. Enter an https address without a query or fragment, such as https://portal.example.com (http only for localhost in production). If the portal runs only at this address, also add its origin to CORS_ORIGIN. Passkeys, emailed links that carry a one-time code (password reset, account activation, email verification, invitations, payout onboarding) and payment terminal receipt links keep using the PORTAL_URL of the deployment. While this field is empty, every link uses PORTAL_URL.",
+    "companyPortalUrlHint": "The driver portal address for QR codes, payment return pages and the sign-in page link. Enter an https address without a query or fragment, such as https://portal.example.com (http only for localhost in production). If the portal runs only at this address, also add its origin to CORS_ORIGIN. Passkeys, emailed links that carry a one-time code (password reset, account activation, email verification, invitations, payout onboarding) and payment terminal receipt links keep using the PORTAL_URL of the deployment. While this field is empty, every link uses PORTAL_URL. Enter the base address of the portal, not a page such as /login. The same address works as a Universal Link and App Link for your mobile app: a phone opens the app when it is installed and verified for this domain, else the web portal. That needs https on a public domain, the two files under /.well-known/ (deployment settings mobile.app.iosAppIds and mobile.app.androidAppLinks) and the domain in each branded app build. An http address on your local network always opens the browser.",
     "companyPortalUrlInvalid": "Enter an http or https address such as https://portal.example.com, without a query or fragment, or leave the field empty.",
     "companyPortalUrlProofHint": "Changing the address to another host needs a fresh confirmation, because driver links and station QR codes then point there.",
     "companyLogo": "Logo",
@@ -4993,7 +5004,7 @@
       "notConfigured": "Not Configured",
       "generate": "Generate CA",
       "upload": "Upload CA",
-      "generateDescription": "Creates a new ECDSA P-256 CA valid for 10 years. Its private key stays encrypted in the CSMS and is never shown.",
+      "generateDescription": "Creates a new ECDSA P-384 CA valid for 10 years. Its private key stays encrypted in the CSMS and is never shown.",
       "uploadDescription": "Stores your own CA certificate and its private key. The certificate must be a CA that may sign certificates and stay valid for at least 90 more days. The key is stored encrypted and never shown.",
       "replaceWarning": "This replaces the stored CA. Install the new CA certificate on your stations, then replace each controller certificate. Certificates the old CA signed stay valid until they expire.",
       "subject": "Subject",
@@ -5006,6 +5017,7 @@
       "privateKeyPem": "Private Key (PEM)",
       "privateKeyHelp": "An unencrypted PEM key: ECDSA P-256, P-384, P-521 or RSA of at least 2048 bits.",
       "proofHint": "Confirm it is you to change the CA.",
+      "weakCurve": "This CA uses an ECDSA P-256 key. The Open Charge Alliance advises moving to P-384. Generate a new CA when you can: stations must trust the new CA before the controller certificates are replaced.",
       "trustHint": "Stations must trust this CA to accept a controller certificate: install it as the CSMS root certificate with Install CA on Members on the controller page, or on the station.",
       "saved": "Local Controller CA saved.",
       "dnsSuffix": "Controller Domain Suffix",
@@ -5909,6 +5921,7 @@
     "LOCAL_CONTROLLER_DISABLED": "Local controllers are turned off in Settings",
     "LOCAL_CONTROLLER_STRATEGY_UNSUPPORTED": "Local controllers support Equal Share and station priority only",
     "LOCAL_CONTROLLER_VERSION_UNSUPPORTED": "Update the local controller to a compatible version",
+    "LOCAL_CONTROLLER_EXTENSION_UNSUPPORTED": "Power sharing needs the EVtivity Local Controller in EVtivity mode",
     "LOCAL_CONTROLLER_CA_NOT_CONFIGURED": "Set up the Local Controller CA in Settings first",
     "LOCAL_LIST_PUSH_IN_PROGRESS": "Another push to this station is in progress. Try again in a moment."
   },
@@ -5960,6 +5973,7 @@
     "dateRange": "Date Range",
     "site": "Site",
     "station": "Station",
+    "driver": "Driver",
     "generate": "Generate Report",
     "download": "Download",
     "deleteReport": "Delete Report",
@@ -10176,6 +10190,13 @@
     }
   },
   "localControllers": {
+    "password": {
+      "title": "CSMS Password",
+      "description": "The password the controller uses to sign in to this CSMS (security profile 2).",
+      "confirm": "This creates a new password for {{name}} and sends it to the controller. The old password stops working once the controller accepts the new one, also the one in its bootstrap file.",
+      "changed": "The controller accepted its new password.",
+      "offline": "The controller must be online to take a new password."
+    },
     "title": "Local Controllers",
     "subtitle": "Site gateways that relay your stations and keep a site running while the CSMS is unreachable.",
     "create": "Register Local Controller",
@@ -10207,7 +10228,8 @@
       "lastMessage": "Last Message",
       "stationUrl": "Station URL",
       "functions": "Functions",
-      "connection": "Own Connection"
+      "connection": "Own Connection",
+      "extension": "Extension"
     },
     "new": {
       "title": "Register Local Controller",
@@ -10222,6 +10244,7 @@
       "passwordHelp": "The commissioning password in the controller's bootstrap file, 16 to 40 characters.",
       "passwordInvalid": "Use 16 to 40 letters, digits and * - _ = : + | @ .",
       "profile3Help": "Install the controller's client certificate on its station page before it connects.",
+      "modeHelp": "To use power sharing and held message reports, run the EVtivity Local Controller in EVtivity mode (mode: \"evtivity\" in its bootstrap file). Local Controllers of other vendors that follow the OCA Local Controller note connect with fewer features.",
       "submit": "Register Local Controller"
     },
     "detail": {
@@ -10245,7 +10268,9 @@
       "acceptedAt": "Last accepted {{time}}",
       "accepted": "The controller accepted the member list.",
       "rejected": "The controller refused the member list.",
-      "unreachable": "The controller could not be reached. It gets the list when it connects."
+      "unreachable": "The controller could not be reached. It gets the list when it connects.",
+      "notApplicable": "This controller does not run the EVtivity extension. It keeps its own list of the stations it admits. The CSMS still checks the own password or certificate of each station that connects through it.",
+      "not_applicable": "This controller does not run the EVtivity extension, so no member list was sent."
     },
     "certificate": {
       "title": "Server Certificate",
@@ -10297,7 +10322,9 @@
       "description": "The panel whose stations the controller manages. The CSMS then sends the controller one budget for that panel.",
       "panel": "Delegated Panel",
       "help": "Every station under the panel must be a member, and the site must use Equal Share or station priority.",
-      "none": "No delegated panel"
+      "none": "No delegated panel",
+      "extensionRequired": "Only an EVtivity Local Controller in EVtivity mode can take a delegated panel.",
+      "extensionLost": "This controller does not report the EVtivity extension now. Until it reports a current zone status, the CSMS counts the delegated panel at its full capacity."
     },
     "station": {
       "join": "Connect Through Local Controller",
@@ -10343,6 +10370,26 @@
         "Proxy": "Proxy"
       }
     },
+    "csoName": {
+      "title": "Station Certificate Organization",
+      "description": "When set, the controller admits a security profile 3 station only when its client certificate names this organization (O). Leave empty for no check.",
+      "edit": "Edit Organization",
+      "editTitle": "Edit Station Certificate Organization",
+      "editDescription": "An offline controller gets the change at its next boot.",
+      "label": "Organization (O)",
+      "help": "Enter the organization exactly as the station client certificates name it, with at most 64 printable ASCII characters.",
+      "configured": "Set by the CSMS",
+      "reported": "Reported by the Controller",
+      "none": "No Check",
+      "notReported": "Not Reported",
+      "differs": "The controller reports another organization than the CSMS set. It gets the setting again at its next boot, or save it again.",
+      "notConfirmed": "The controller has not confirmed this organization, so it does not check member certificates against it. Controller versions without this setting refuse it.",
+      "invalid": "Use at most 64 printable ASCII characters.",
+      "accepted": "The controller accepted the organization",
+      "rejected": "The controller refused the organization",
+      "unreachable": "The controller did not answer",
+      "offline": "Saved. The controller gets it at its next boot."
+    },
     "held": {
       "title_one": "{{count}} transaction message held at the controller",
       "title_other": "{{count}} transaction messages held at the controller",
@@ -10373,6 +10420,11 @@
       "accepted": "The controller accepted the update.",
       "rejected": "The controller refused the update.",
       "unreachable": "The controller is not connected."
+    },
+    "extension": {
+      "evtivity": "EVtivity Mode",
+      "standard": "OCA Standard",
+      "unknown": "Not Known Yet"
     }
   }
 }

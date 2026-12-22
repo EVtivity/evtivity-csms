@@ -27,39 +27,23 @@ import {
 } from '../session-revenue.js';
 import { MoneyCell, moneyCell, csvRows, dateCell, pdfRows } from './report-cells.js';
 import { reportLocale } from './report-locale.js';
-import { reportDay, reportFileName } from './report-dates.js';
+import { reportFileName } from './report-dates.js';
+import {
+  readStationFilters,
+  sessionFilterConditions,
+  stationFilterConditions,
+  type StationReportFilters,
+} from './station-filters.js';
 import type { ReportGeneratorResult } from '../report-registry.js';
-import { stationSiteInScope, type ReportSiteScope } from '../report-scope.js';
+import type { ReportSiteScope } from '../report-scope.js';
 
-interface Filters {
-  dateFrom?: string | undefined;
-  dateTo?: string | undefined;
-  siteId?: string | undefined;
-  /** The report's site scope (report-scope.ts). */
-  scope: ReportSiteScope;
-}
-
-function parseFilters(raw: Record<string, unknown>, scope: ReportSiteScope): Filters {
-  return {
-    dateFrom: reportDay(raw['dateFrom']),
-    dateTo: reportDay(raw['dateTo']),
-    siteId: typeof raw['siteId'] === 'string' ? raw['siteId'] : undefined,
-    scope,
-  };
-}
-
-/** The site filter and the report's site scope, by the site each session happened at. */
-function stationConditions(filters: Filters): SQL[] {
-  const conditions: SQL[] = [];
-  if (filters.siteId != null) conditions.push(eq(chargingSessions.siteId, filters.siteId));
-  const inScope = stationSiteInScope(chargingSessions.siteId, filters.scope);
-  if (inScope != null) conditions.push(inScope);
-  return conditions;
-}
-
-function buildDateConditions(filters: Filters, tz: string): SQL[] {
+/** The sessions the report covers: its period, filters and site scope. */
+function sessionConditions(filters: StationReportFilters, tz: string): SQL[] {
   // Sessions of conformance test stations are never reported.
-  const conditions: SQL[] = [inOperatorStation(chargingSessions.stationId)];
+  const conditions: SQL[] = [
+    inOperatorStation(chargingSessions.stationId),
+    ...sessionFilterConditions(filters),
+  ];
   // Compare startedAt projected into the system timezone so YYYY-MM-DD
   // filters mean "the operator's local day" instead of UTC midnight.
   if (filters.dateFrom != null) {
@@ -108,9 +92,9 @@ interface PaymentBreakdown {
   totalCents: number;
 }
 
-/** Revenue items (session-revenue.ts) in the report's date range and site. */
-function revenueConditions(filters: Filters, tz: string): SQL[] {
-  const where: SQL[] = [];
+/** The revenue items (session-revenue.ts) the report covers, fees included. */
+function revenueConditions(filters: StationReportFilters, tz: string): SQL[] {
+  const where = stationFilterConditions(filters, revenueItem);
   if (filters.dateFrom != null) {
     where.push(
       sql`(${revenueItem.occurredAt} AT TIME ZONE ${tz})::date >= ${filters.dateFrom}::date`,
@@ -121,35 +105,26 @@ function revenueConditions(filters: Filters, tz: string): SQL[] {
       sql`(${revenueItem.occurredAt} AT TIME ZONE ${tz})::date <= ${filters.dateTo}::date`,
     );
   }
-  if (filters.siteId != null) where.push(sql`${revenueItem.siteId} = ${filters.siteId}`);
-  const inScope = stationSiteInScope(revenueItem.siteId, filters.scope);
-  if (inScope != null) where.push(inScope);
   return where;
 }
 
 async function queryRevenueByDay(
-  filters: Filters,
+  filters: StationReportFilters,
   tz: string,
   currency: string,
 ): Promise<RevenueByDay[]> {
   const billed = inCompanyCurrency(chargingSessions.currency, currency);
   const day = sql<string>`date_trunc('day', ${chargingSessions.startedAt} AT TIME ZONE ${tz})::date::text`;
-  const conditions = [...buildDateConditions(filters, tz), billed];
-
-  const costsQuery = db
-    .select({
-      date: day,
-      electricityCostCents: sql<number>`coalesce(sum(${chargingSessions.electricityCostCents}), 0)::float8`,
-    })
-    .from(chargingSessions);
-  const atStations = stationConditions(filters);
-  if (atStations.length > 0) {
-    conditions.push(...atStations);
-    costsQuery.innerJoin(chargingStations, eq(chargingSessions.stationId, chargingStations.id));
-  }
 
   const [costs, revenue] = await Promise.all([
-    costsQuery.where(and(...conditions)).groupBy(sql`1`),
+    db
+      .select({
+        date: day,
+        electricityCostCents: sql<number>`coalesce(sum(${chargingSessions.electricityCostCents}), 0)::float8`,
+      })
+      .from(chargingSessions)
+      .where(and(...sessionConditions(filters, tz), billed))
+      .groupBy(sql`1`),
     queryRevenue({
       companyCurrency: currency,
       key: sql`date_trunc('day', ${revenueItem.occurredAt} AT TIME ZONE ${tz})::date`,
@@ -179,13 +154,12 @@ async function queryRevenueByDay(
 }
 
 async function queryRevenueBySite(
-  filters: Filters,
+  filters: StationReportFilters,
   tz: string,
   currency: string,
   noSite: string,
 ): Promise<RevenueBySite[]> {
   const billed = inCompanyCurrency(chargingSessions.currency, currency);
-  const conditions = [...buildDateConditions(filters, tz), billed, ...stationConditions(filters)];
 
   const [rows, revenue] = await Promise.all([
     db
@@ -198,7 +172,7 @@ async function queryRevenueBySite(
       .from(chargingSessions)
       .leftJoin(chargingStations, eq(chargingSessions.stationId, chargingStations.id))
       .leftJoin(sites, eq(chargingSessions.siteId, sites.id))
-      .where(and(...conditions))
+      .where(and(...sessionConditions(filters, tz), billed))
       .groupBy(sites.id, sites.name),
     queryRevenue({
       companyCurrency: currency,
@@ -277,15 +251,10 @@ async function queryRevenueBySite(
 }
 
 async function queryPaymentBreakdown(
-  filters: Filters,
+  filters: StationReportFilters,
   tz: string,
   currency: string,
 ): Promise<PaymentBreakdown[]> {
-  // Payment breakdown must honour the same date + site filters as the rest
-  // of the report. Without joining to chargingSessions, the prior version
-  // returned cross-time/cross-site totals even when the report was scoped.
-  const conditions = [...buildDateConditions(filters, tz), ...stationConditions(filters)];
-
   return db
     .select({
       status: paymentRecords.status,
@@ -295,7 +264,7 @@ async function queryPaymentBreakdown(
     .from(paymentRecords)
     .innerJoin(chargingSessions, eq(paymentRecords.sessionId, chargingSessions.id))
     .innerJoin(chargingStations, eq(chargingSessions.stationId, chargingStations.id))
-    .where(conditions.length > 0 ? and(...conditions) : undefined)
+    .where(and(...sessionConditions(filters, tz)))
     .groupBy(paymentRecords.status);
 }
 
@@ -305,7 +274,7 @@ export async function generateRevenueReport(
   language: UiLanguage,
   siteIds: ReportSiteScope,
 ): Promise<ReportGeneratorResult> {
-  const filters = parseFilters(rawFilters, siteIds);
+  const filters = readStationFilters(rawFilters, siteIds);
   const rl = reportLocale(language, format);
   const { common, columns } = rl.labels;
   const l = rl.labels.revenue;

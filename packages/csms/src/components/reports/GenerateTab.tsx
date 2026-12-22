@@ -5,8 +5,6 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
-import { SiteCombobox } from '@/components/site-combobox';
-import { StationIdCombobox } from '@/components/station-id-combobox';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { GenerateButton } from '@/components/generate-button';
 import { Input } from '@/components/ui/input';
@@ -21,10 +19,13 @@ import {
   reportFiltersFor,
   type FinanceFilterValues,
 } from '@/components/reports/FinanceReportFilters';
+import {
+  StationReportFilters,
+  type StationFilterValues,
+} from '@/components/reports/StationReportFilters';
 import { ErrorState } from '@/components/ui/content-state';
 import { SaveError } from '@/components/ui/field-error';
 import { FormField } from '@/components/ui/form-field';
-import { useCanPickSites, useCanPickStations } from '@/components/picker-lookups';
 
 export function GenerateTab({ onGenerated }: { onGenerated: () => void }): React.JSX.Element {
   const { t } = useTranslation();
@@ -35,8 +36,7 @@ export function GenerateTab({ onGenerated }: { onGenerated: () => void }): React
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
   const [reportPeriod, setReportPeriod] = useState<ReportPeriod>('custom');
-  const [siteId, setSiteId] = useState('');
-  const [stationId, setStationId] = useState('');
+  const [stationFilters, setStationFilters] = useState<StationFilterValues>({});
   const [financeFilters, setFinanceFilters] = useState<FinanceFilterValues>({});
   const [hasSubmitted, setHasSubmitted] = useState(false);
 
@@ -46,10 +46,6 @@ export function GenerateTab({ onGenerated }: { onGenerated: () => void }): React
   const formats = reportTypeFormats(offered, selectedType);
   const selectedFormat = formats.includes(format) ? format : (formats[0] ?? '');
   const typeFilters = reportTypeFilters(offered, selectedType);
-  const canPickSites = useCanPickSites();
-  const canPickStations = useCanPickStations();
-  const takesSite = typeFilters.includes('siteId');
-  const takesStation = typeFilters.includes('stationId');
 
   const generateMutation = useMutation({
     mutationFn: (body: {
@@ -63,8 +59,7 @@ export function GenerateTab({ onGenerated }: { onGenerated: () => void }): React
       setName('');
       setDateFrom('');
       setDateTo('');
-      setSiteId('');
-      setStationId('');
+      setStationFilters({});
       setFinanceFilters({});
       setHasSubmitted(false);
       // A generated report is listed in the page's History (report_schedule audit).
@@ -87,13 +82,11 @@ export function GenerateTab({ onGenerated }: { onGenerated: () => void }): React
     e.preventDefault();
     setHasSubmitted(true);
     if (Object.keys(generateErrors).length > 0 || selectedType === '') return;
-    const base: Record<string, string> = {};
+    const base: Record<string, string> = { ...stationFilters };
     if (reportPeriod === 'custom') {
       if (dateFrom) base['dateFrom'] = dateFrom;
       if (dateTo) base['dateTo'] = dateTo;
     }
-    if (siteId) base['siteId'] = siteId;
-    if (stationId) base['stationId'] = stationId;
     // Only the filters the selected type takes are sent.
     const filters = reportFiltersFor(base, typeFilters, financeFilters, DASHBOARD_REPORT_FILTERS);
     generateMutation.mutate({
@@ -191,37 +184,12 @@ export function GenerateTab({ onGenerated }: { onGenerated: () => void }): React
             </p>
           )}
 
-          {(takesSite || takesStation) && (canPickSites || canPickStations) && (
-            <div className="grid gap-4 sm:grid-cols-2 items-start">
-              {canPickSites && (
-                <FormField id="report-site" label={t('reports.site')}>
-                  <SiteCombobox
-                    id="report-site"
-                    value={siteId}
-                    placeholder={t('common.all')}
-                    onChange={(id) => {
-                      setSiteId(id);
-                      setStationId('');
-                    }}
-                  />
-                </FormField>
-              )}
-
-              {canPickStations && (
-                <FormField id="report-station" label={t('reports.station')}>
-                  <StationIdCombobox
-                    id="report-station"
-                    value={stationId}
-                    siteId={siteId}
-                    placeholder={t('common.all')}
-                    onChange={(id) => {
-                      setStationId(id);
-                    }}
-                  />
-                </FormField>
-              )}
-            </div>
-          )}
+          <StationReportFilters
+            idPrefix="report"
+            typeFilters={typeFilters}
+            values={stationFilters}
+            onChange={setStationFilters}
+          />
 
           {generateMutation.isError && <SaveError error={generateMutation.error} />}
 

@@ -17,11 +17,20 @@ const stuck: StuckCheckState = {
   bootStatus: 'Accepted',
   healAttempts: 0,
   offline: false,
+  connected: true,
 };
 
 describe('isStationStuck', () => {
   it('heals a station stuck past the grace period after an Accepted boot', () => {
     expect(isStationStuck(stuck)).toBe(true);
+  });
+
+  it('never heals a booted station whose socket is down: its client reconnects with its queue', () => {
+    expect(isStationStuck({ ...stuck, connected: false })).toBe(false);
+  });
+
+  it('still heals a disconnected station that never got a boot response', () => {
+    expect(isStationStuck({ ...stuck, connected: false, bootStatus: null })).toBe(true);
   });
 
   it('heals a station that never got a boot response (null) once past grace', () => {

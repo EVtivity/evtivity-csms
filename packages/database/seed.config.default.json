@@ -200,6 +200,8 @@
     "mobile.attestation.android.serviceAccount": "",
     "mobile.app.urlSchemes": ["evtivity"],
     "mobile.app.androidPackageNames": ["com.evtivity.driver"],
+    "mobile.app.iosAppIds": [],
+    "mobile.app.androidAppLinks": [],
     "audit.retentionDays": 1095,
     "refreshTokens.retentionDays": 30,
     "logs.access.retentionDays": 30,

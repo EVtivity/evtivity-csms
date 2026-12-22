@@ -181,6 +181,10 @@ describe('tagsForWrite', () => {
     expect(tagsForWrite('sites')).toEqual(['sites', 'dashboard', 'sessions']);
   });
 
+  it('busts the station and site reads on a Local Controller join, leave or delegation', () => {
+    expect(tagsForWrite('local-controllers')).toEqual(['local-controllers', 'stations', 'sites']);
+  });
+
   it('returns only the resource tag when unmapped', () => {
     expect(tagsForWrite('fleets')).toEqual(['fleets']);
   });

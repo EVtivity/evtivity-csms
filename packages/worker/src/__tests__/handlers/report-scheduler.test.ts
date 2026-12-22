@@ -99,7 +99,10 @@ vi.mock('@evtivity/services/report.service', () => ({
   computeNextRunAtInTz: (...args: unknown[]) => mockComputeNextRunAt(...args),
   operatorReportLanguage: (...args: unknown[]) => mockOperatorReportLanguage(...args),
   renderReport: (...args: unknown[]) => mockRenderReport(...args),
-  reportRequiredPermissions: (type: string) => (type === 'revenue' ? ['payments:read'] : []),
+  reportRequiredPermissions: (type: string, filters: Record<string, unknown>) => [
+    ...(type === 'revenue' ? ['payments:read'] : []),
+    ...(filters['driverId'] != null ? ['drivers:read'] : []),
+  ],
   reportCoversAllSites: (type: string) => type === 'invoices',
   reportSchedulable: (type: string) => type !== 'invoicePdfs',
 }));
@@ -229,6 +232,14 @@ describe('reportSchedulerHandler', () => {
       expect.anything(),
       expect.anything(),
     );
+  });
+
+  it('checks the owner for the permission a stored driver filter needs', async () => {
+    mockScheduleSkipReason.mockResolvedValue('creator_lacks_report_permission');
+    setupDbResults([makeSchedule({ filters: { driverId: 'drv_1' } })]);
+    await reportSchedulerModule.reportSchedulerHandler(makeLog());
+    expect(mockScheduleSkipReason).toHaveBeenCalledWith('usr_1', ['drivers:read'], 'sessions');
+    expect(mockQueueReport).not.toHaveBeenCalled();
   });
 
   it('uses the same anchor when a run is retried after midnight', async () => {

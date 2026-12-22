@@ -175,6 +175,7 @@ describe('OCPP 1.6 StartTransaction handler', () => {
           stationId: 'CS-001',
         }) as unknown,
       }),
+      { requirePersisted: true },
     );
   });
 });
@@ -202,6 +203,7 @@ describe('OCPP 1.6 StopTransaction handler', () => {
           stationId: 'CS-001',
         }) as unknown,
       }),
+      { requirePersisted: true },
     );
   });
 
@@ -394,6 +396,7 @@ describe('OCPP 1.6 StopTransaction handler - transactionData', () => {
     expect(publishMock).toHaveBeenCalledTimes(2);
     expect(publishMock).toHaveBeenCalledWith(
       expect.objectContaining({ eventType: 'ocpp.TransactionEvent' }),
+      { requirePersisted: true },
     );
     expect(publishMock).toHaveBeenCalledWith(
       expect.objectContaining({ eventType: 'ocpp.MeterValues' }),

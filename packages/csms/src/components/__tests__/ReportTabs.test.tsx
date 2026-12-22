@@ -55,7 +55,7 @@ const STATION = { schedulable: true, filters: ['siteId', 'stationId'] };
 const REPORT_TYPES = [
   { type: 'revenue', formats: ALL, generateFromUi: true, ...STATION },
   { type: 'custom', formats: ['pdf'], generateFromUi: true, ...STATION },
-  { type: 'nevi', formats: ['xlsx'], generateFromUi: false, ...STATION },
+  { type: 'nevi', formats: ['xlsx'], generateFromUi: false, ...STATION, filters: [] },
 ];
 const INVOICE_FILTERS = ['periodBasis', 'status', 'recipientType', 'paymentMethod'];
 /** The types a Finance Manager gets: the finance exports only. */
@@ -196,6 +196,90 @@ describe('SchedulesTab', () => {
     fireEvent.change(typeSelect, { target: { value: 'custom' } });
     const formatSelect = document.getElementById('schedule-format') as HTMLSelectElement;
     expect(options(formatSelect).map((o) => o.value)).toEqual(['pdf']);
+  });
+});
+
+describe('Site, Station and Driver filters', () => {
+  const SESSIONS = {
+    type: 'sessions',
+    formats: ALL,
+    generateFromUi: true,
+    schedulable: true,
+    filters: ['siteId', 'stationId', 'driverId'],
+  };
+  const pickers = (prefix: string): string[] =>
+    ['site', 'station', 'driver'].filter((f) => document.getElementById(`${prefix}-${f}`) != null);
+
+  afterEach(() => {
+    useAuth.setState({ permissions: permissionCatalog.all() });
+    serveTypes(REPORT_TYPES);
+  });
+
+  it('shows in both tabs only the filters the chosen type takes', async () => {
+    serveTypes([SESSIONS, ...REPORT_TYPES, ...FINANCE_TYPES]);
+    renderTab(<GenerateTab onGenerated={vi.fn()} />);
+    renderTab(<SchedulesTab />);
+    fireEvent.click(screen.getByText('reports.createSchedule'));
+    for (const [prefix, count] of [
+      ['report', 5],
+      ['schedule', 4],
+    ] as const) {
+      const type = await selectWithOptions(`${prefix}-type`, count);
+      expect(pickers(prefix)).toEqual(['site', 'station', 'driver']);
+      fireEvent.change(type, { target: { value: 'revenue' } });
+      expect(pickers(prefix)).toEqual(['site', 'station']);
+      fireEvent.change(type, { target: { value: 'invoices' } });
+      expect(pickers(prefix)).toEqual([]);
+    }
+  });
+
+  it('hides the driver without drivers:read', async () => {
+    useAuth.setState({
+      permissions: permissionCatalog.all().filter((p) => !p.startsWith('drivers:')),
+    });
+    serveTypes([SESSIONS]);
+    renderTab(<GenerateTab onGenerated={vi.fn()} />);
+    await selectWithOptions('report-type', 1);
+    expect(pickers('report')).toEqual(['site', 'station']);
+  });
+
+  it('loads the stored filters of a schedule and saves a cleared and a picked one', async () => {
+    const stored = { siteId: 'sit_1', stationId: 'sta_1', dateFrom: '2026-01-01' };
+    getMock.mockImplementation((url: string) => {
+      if (url === '/v1/reports/types') return Promise.resolve([SESSIONS]);
+      if (url === '/v1/report-schedules') {
+        return Promise.resolve({
+          data: [{ ...SCHEDULE, reportType: 'sessions', filters: stored }],
+        });
+      }
+      if (url === '/v1/sites/sit_1') return Promise.resolve({ id: 'sit_1', name: 'Harbor' });
+      if (url === '/v1/stations/sta_1') return Promise.resolve({ id: 'sta_1', stationId: 'CS-1' });
+      if (url.startsWith('/v1/drivers')) {
+        const ana = { id: 'drv_1', firstName: 'Ana', lastName: 'Lee', email: null };
+        return Promise.resolve(url.includes('?') ? { data: [ana], total: 1 } : ana);
+      }
+      return Promise.resolve({ data: [], total: 0 });
+    });
+    patchMock.mockResolvedValue({});
+    renderTab(<SchedulesTab />);
+    fireEvent.click(await screen.findByText('reports.editSchedule'));
+    await waitFor(() => {
+      expect((document.getElementById('schedule-site') as HTMLInputElement).value).toBe('Harbor');
+      expect((document.getElementById('schedule-station') as HTMLInputElement).value).toBe('CS-1');
+    });
+    fireEvent.focus(screen.getByLabelText('tokens.searchDrivers'));
+    fireEvent.click(await screen.findByRole('option', { name: /Ana Lee/ }));
+    // Clearing the station keeps the site.
+    fireEvent.click(screen.getAllByLabelText('common.clear')[1] as HTMLElement);
+    submitForm(document.getElementById('schedule-name') as HTMLElement);
+    await waitFor(() => {
+      expect(patchMock).toHaveBeenCalledWith(
+        '/v1/report-schedules/7',
+        expect.objectContaining({
+          filters: { siteId: 'sit_1', driverId: 'drv_1', dateFrom: '2026-01-01' },
+        }),
+      );
+    });
   });
 });
 

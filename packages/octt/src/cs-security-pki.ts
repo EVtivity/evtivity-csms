@@ -186,7 +186,7 @@ export async function signCertificateRequest(
   const csr = new x509.Pkcs10CertificateRequest(csrPem);
   const ok = await csr.verify();
   if (!ok) throw new Error('CSR signature is not valid');
-  const publicKey = await csr.publicKey.export(EC_ALGORITHM, ['verify']);
+  const publicKey = await csr.publicKey.export(csr.publicKey.algorithm, ['verify']);
   const leaf = await x509.X509CertificateGenerator.create({
     serialNumber: randomSerial(),
     subject: csr.subject,

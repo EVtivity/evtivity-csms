@@ -1452,7 +1452,18 @@
     "securityEventsHidden": "充电桩安全事件仅向拥有安全事件权限的用户显示。此日志列出连接事件。",
     "noSecurityLogs": "没有安全事件记录",
     "eventType": "事件",
-    "eventTypePlaceholder": "例如：TamperDetectionActivated",
+    "eventTypePlaceholder": "例如：充电桩已启动",
+    "connectionEvents": {
+      "auth_failed": "身份验证失败",
+      "password_changed": "密码已更改",
+      "credentials_rotated": "凭证已轮换",
+      "security_profile_change_sent": "安全配置文件更改已发送",
+      "security_profile_upgraded": "安全配置文件已升级",
+      "simulator_self_healed": "模拟器标记已清除",
+      "simulator_conflict": "模拟器冲突",
+      "connected": "已连接",
+      "disconnected": "已断开"
+    },
     "securityLogSource": "来源",
     "securityLogSourceConnection": "认证 / 连接",
     "securityLogSourceSecurity": "OCPP 安全",
@@ -3951,7 +3962,7 @@
     "companyCountryNone": "未设置",
     "companyCountryUnknown": "已保存的国家“{{value}}”不是已知国家。请从列表中选择国家。",
     "companyPortalUrl": "驾驶员门户网址",
-    "companyPortalUrlHint": "用于二维码、支付返回页面和登录页面链接的驾驶员门户地址。请输入不含查询或片段的 https 地址，例如 https://portal.example.com（生产环境中仅 localhost 可使用 http）。如果门户只在此地址运行，还请将其来源添加到 CORS_ORIGIN。通行密钥、包含一次性代码的邮件链接（重置密码、账户激活、邮箱验证、邀请、收款设置）以及支付终端收据链接仍使用部署的 PORTAL_URL。此字段为空时，所有链接都使用 PORTAL_URL。",
+    "companyPortalUrlHint": "用于二维码、支付返回页面和登录页面链接的驾驶员门户地址。请输入不含查询或片段的 https 地址，例如 https://portal.example.com（生产环境中仅 localhost 可使用 http）。如果门户只在此地址运行，还请将其来源添加到 CORS_ORIGIN。通行密钥、包含一次性代码的邮件链接（重置密码、账户激活、邮箱验证、邀请、收款设置）以及支付终端收据链接仍使用部署的 PORTAL_URL。此字段为空时，所有链接都使用 PORTAL_URL。请输入门户的基础地址，而不是 /login 等页面。同一地址也用作移动应用的通用链接（Universal Link）和应用链接（App Link）：如果手机已安装该应用且该应用已针对此域名验证，则打开应用，否则打开网页门户。这需要公共域名上的 https、/.well-known/ 下的两个文件（部署设置 mobile.app.iosAppIds 和 mobile.app.androidAppLinks），以及每个品牌应用构建中列出的该域名。本地网络中的 http 地址始终在浏览器中打开。",
     "companyPortalUrlInvalid": "请输入 http 或 https 地址（例如 https://portal.example.com），不含查询或片段，或将此字段留空。",
     "companyPortalUrlProofHint": "将地址改为其他主机需要重新确认，因为驾驶员链接和充电桩二维码随后会指向该地址。",
     "companyLogo": "标志",
@@ -4991,7 +5002,7 @@
       "notConfigured": "未配置",
       "generate": "生成 CA",
       "upload": "上传 CA",
-      "generateDescription": "创建一个新的 ECDSA P-256 CA，有效期 10 年。其私钥加密保存在 CSMS 中，永不显示。",
+      "generateDescription": "创建一个新的 ECDSA P-384 CA，有效期 10 年。其私钥加密保存在 CSMS 中，永不显示。",
       "uploadDescription": "保存您自己的 CA 证书及其私钥。证书必须是可签发证书的 CA，并且至少还有 90 天有效期。私钥加密保存，永不显示。",
       "replaceWarning": "这将替换已保存的 CA。请先在充电桩上安装新的 CA 证书，然后更换每个控制器的证书。旧 CA 签发的证书在到期前仍然有效。",
       "subject": "主题",
@@ -5004,6 +5015,7 @@
       "privateKeyPem": "私钥 (PEM)",
       "privateKeyHelp": "未加密的 PEM 私钥：ECDSA P-256、P-384、P-521 或至少 2048 位的 RSA。",
       "proofHint": "请确认您的身份以更改 CA。",
+      "weakCurve": "此 CA 使用 ECDSA P-256 密钥。Open Charge Alliance 建议改用 P-384。请在方便时生成新的 CA：更换控制器证书之前，充电桩必须先信任新的 CA。",
       "trustHint": "充电桩必须信任此 CA 才能接受控制器证书：在控制器页面使用\"在成员上安装 CA\"将其安装为 CSMS 根证书，或在充电桩上安装。",
       "saved": "本地控制器 CA 已保存。",
       "dnsSuffix": "控制器域名后缀",
@@ -5907,6 +5919,7 @@
     "LOCAL_CONTROLLER_DISABLED": "本地控制器已在设置中关闭",
     "LOCAL_CONTROLLER_STRATEGY_UNSUPPORTED": "本地控制器仅支持平均分配和充电桩优先级",
     "LOCAL_CONTROLLER_VERSION_UNSUPPORTED": "请将本地控制器更新到兼容的版本",
+    "LOCAL_CONTROLLER_EXTENSION_UNSUPPORTED": "功率共享需要以 EVtivity 模式运行的 EVtivity Local Controller",
     "LOCAL_CONTROLLER_CA_NOT_CONFIGURED": "请先在设置中配置本地控制器 CA",
     "LOCAL_LIST_PUSH_IN_PROGRESS": "正在向此充电桩进行另一项推送。请稍后重试。"
   },
@@ -5958,6 +5971,7 @@
     "dateRange": "日期范围",
     "site": "充电站",
     "station": "充电桩",
+    "driver": "驾驶员",
     "generate": "生成报告",
     "download": "下载",
     "deleteReport": "删除报告",
@@ -10171,6 +10185,13 @@
     }
   },
   "localControllers": {
+    "password": {
+      "title": "CSMS 密码",
+      "description": "控制器登录此 CSMS 时使用的密码（安全配置文件 2）。",
+      "confirm": "这将为 {{name}} 创建新密码并发送到控制器。控制器接受新密码后，旧密码立即失效，其引导文件中的密码也同样失效。",
+      "changed": "控制器已接受新密码。",
+      "offline": "控制器必须在线才能接收新密码。"
+    },
     "title": "本地控制器",
     "subtitle": "转发充电桩通信的充电站网关，在 CSMS 无法访问时保持充电站运行。",
     "create": "注册本地控制器",
@@ -10202,7 +10223,8 @@
       "lastMessage": "最后消息",
       "stationUrl": "充电桩连接地址",
       "functions": "功能",
-      "connection": "自身连接"
+      "connection": "自身连接",
+      "extension": "扩展"
     },
     "new": {
       "title": "注册本地控制器",
@@ -10217,6 +10239,7 @@
       "passwordHelp": "控制器启动文件中的调试密码，16 到 40 个字符。",
       "passwordInvalid": "请使用 16 到 40 个字母、数字及 * - _ = : + | @ .",
       "profile3Help": "在控制器连接之前，在其充电桩页面上安装其客户端证书。",
+      "modeHelp": "要使用功率共享和滞留消息报告，EVtivity Local Controller 必须以 EVtivity 模式运行（在其引导文件中设置 mode: \"evtivity\"）。遵循 OCA 本地控制器说明的其他厂商本地控制器可以连接，但功能较少。",
       "submit": "注册本地控制器"
     },
     "detail": {
@@ -10240,7 +10263,9 @@
       "acceptedAt": "上次接受于 {{time}}",
       "accepted": "控制器已接受成员列表。",
       "rejected": "控制器拒绝了成员列表。",
-      "unreachable": "无法连接控制器。它连接后会收到该列表。"
+      "unreachable": "无法连接控制器。它连接后会收到该列表。",
+      "notApplicable": "此控制器未运行 EVtivity 扩展。它自行维护允许接入的充电桩列表。CSMS 仍会检查通过它连接的每个充电桩自己的密码或证书。",
+      "not_applicable": "此控制器未运行 EVtivity 扩展，因此未发送成员列表。"
     },
     "certificate": {
       "title": "服务器证书",
@@ -10292,7 +10317,9 @@
       "description": "由控制器管理其充电桩的配电盘。CSMS 随后为该配电盘向控制器发送一个功率预算。",
       "panel": "委托配电盘",
       "help": "配电盘下的每个充电桩都必须是成员，且充电站必须使用平均分配或充电桩优先级。",
-      "none": "无委托配电盘"
+      "none": "无委托配电盘",
+      "extensionRequired": "只有以 EVtivity 模式运行的 EVtivity Local Controller 才能接管委托的配电板。",
+      "extensionLost": "此控制器当前未报告 EVtivity 扩展。在它报告当前的区域状态之前，CSMS 按委托配电盘的全部容量计算。"
     },
     "station": {
       "join": "通过本地控制器连接",
@@ -10338,6 +10365,26 @@
         "Proxy": "代理"
       }
     },
+    "csoName": {
+      "title": "充电桩证书组织",
+      "description": "设置后，控制器仅在安全配置文件 3 充电桩的客户端证书指明此组织 (O) 时才接纳该充电桩。留空则不检查。",
+      "edit": "编辑组织",
+      "editTitle": "编辑充电桩证书组织",
+      "editDescription": "离线的控制器会在下次启动时收到更改。",
+      "label": "组织 (O)",
+      "help": "请完全按照充电桩客户端证书中的写法输入组织，最多 64 个可打印 ASCII 字符。",
+      "configured": "由 CSMS 设置",
+      "reported": "控制器报告",
+      "none": "不检查",
+      "notReported": "未报告",
+      "differs": "控制器报告的组织与 CSMS 设置的不同。它会在下次启动时再次收到该设置，或请再次保存。",
+      "notConfirmed": "控制器尚未确认此组织，因此不会据此检查成员证书。不支持此设置的控制器版本会拒绝它。",
+      "invalid": "最多使用 64 个可打印 ASCII 字符。",
+      "accepted": "控制器已接受该组织",
+      "rejected": "控制器拒绝了该组织",
+      "unreachable": "控制器未响应",
+      "offline": "已保存。控制器会在下次启动时收到。"
+    },
     "held": {
       "title_one": "控制器暂存了 {{count}} 条交易消息",
       "title_other": "控制器暂存了 {{count}} 条交易消息",
@@ -10368,6 +10415,11 @@
       "accepted": "控制器已接受更新。",
       "rejected": "控制器拒绝了更新。",
       "unreachable": "控制器未连接。"
+    },
+    "extension": {
+      "evtivity": "EVtivity 模式",
+      "standard": "OCA 标准",
+      "unknown": "尚未知道"
     }
   }
 }

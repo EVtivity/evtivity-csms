@@ -354,6 +354,18 @@ describe('api', () => {
       expect(window.location.href).toBe('/charge/abc');
     });
 
+    it.each(['/web/qr/CS-1/1/abc/v1', '/web/charge/CS-1/1'])(
+      'does not redirect to /login on 401 from the browser-only path %s',
+      async (path) => {
+        window.location.pathname = path;
+        window.location.href = path;
+        fetchMock.mockResolvedValue(createMockResponse({ ok: false, status: 401, jsonData: null }));
+
+        await expect(api.get('/v1/portal/me')).rejects.toThrow(DynApiError);
+        expect(window.location.href).toBe(path);
+      },
+    );
+
     it('does not redirect to /login on 401 from /guest-session path', async () => {
       window.location.pathname = '/guest-session/xyz';
       window.location.href = '/guest-session/xyz';

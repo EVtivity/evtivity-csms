@@ -38,6 +38,17 @@ describe('buildCssConfigDefaults', () => {
       expect(m.get('NetworkConfiguration.OcppVersion#2')).toBe('OCPP20');
     });
 
+    it.each(['ocpp2.0.1', 'ocpp2.1'] as const)(
+      'reports the required ProfileStackLevel, ReadOnly (%s)',
+      (ocppProtocol) => {
+        expect(buildCssConfigDefaults(baseInput({ ocppProtocol }))).toContainEqual({
+          key: 'SmartChargingCtrlr.ProfileStackLevel',
+          value: '5',
+          readonly: true,
+        });
+      },
+    );
+
     it('reports a 2.0.1 OcppInterface (Wired0), never the 2.1-only Any', () => {
       const m = keyMap(buildCssConfigDefaults(baseInput({ ocppProtocol: 'ocpp2.0.1' })));
       expect(m.get('NetworkConfiguration.OcppInterface#1')).toBe('Wired0');

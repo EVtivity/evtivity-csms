@@ -60,15 +60,17 @@ async function runOneSchedule(
       await advanceSchedule(schedule, null);
       return;
     }
+    const storedFilters =
+      schedule.filters != null ? (schedule.filters as Record<string, unknown>) : {};
     // A schedule runs with its creator's access: no run (and no email) for a
     // missing or deactivated creator, or one without reports:read or the
     // report type's own permissions (payments:read for revenue, drivers:read
-    // for driver activity), or whose role excludes the type (a Finance Manager and a
-    // station data report). The next run moves on, so the schedule resumes once
-    // the creator has access again.
+    // for driver activity or a driver filter), or whose role excludes the type
+    // (a Finance Manager and a station data report). The next run moves on, so
+    // the schedule resumes once the creator has access again.
     const skipReason = await scheduleSkipReason(
       schedule.createdById,
-      reportRequiredPermissions(schedule.reportType),
+      reportRequiredPermissions(schedule.reportType, storedFilters),
       schedule.reportType,
     );
     if (skipReason != null || schedule.createdById == null) {
@@ -80,8 +82,6 @@ async function runOneSchedule(
       return;
     }
 
-    const storedFilters =
-      schedule.filters != null ? (schedule.filters as Record<string, unknown>) : {};
     // The run covers the period of its due occurrence, so a late or retried
     // run covers the same days as an on-time one; a to-date period ends yesterday.
     const filters = await reportFiltersForPeriod(

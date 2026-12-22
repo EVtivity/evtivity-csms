@@ -1076,7 +1076,11 @@ export type {
 } from './lib/vehicle-departures.js';
 export { getAttestationConfig, clearAttestationConfigCache } from './lib/attestation-settings.js';
 export type { AttestationConfig } from './lib/attestation-settings.js';
-export { getMobileAppConfig, clearMobileAppConfigCache } from './lib/mobile-app-settings.js';
+export {
+  getMobileAppConfig,
+  getMobileAppLinkConfig,
+  clearMobileAppConfigCache,
+} from './lib/mobile-app-settings.js';
 export {
   CONFORMANCE_STATION_ID_PREFIX,
   CONFORMANCE_CS_STATION_ID_PREFIX,

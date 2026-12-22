@@ -4625,6 +4625,14 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
     { body: () => ({ functions: ['AuthorizationCache'] }) },
   ),
   s(
+    'PUT',
+    '/local-controllers/:id/station-certificate-organization',
+    'stations:write',
+    (f) => `${lcPath(f)}/station-certificate-organization`,
+    'LOCAL_CONTROLLER_NOT_FOUND',
+    { body: () => ({ csoName: 'Example CPO' }) },
+  ),
+  s(
     'POST',
     '/local-controllers/:id/held-messages/retry',
     'stations:write',
@@ -6407,6 +6415,16 @@ export const SITE_ISOLATION_ALLOWLIST: AllowlistEntry[] = [
   },
   { method: 'GET', path: '/v1/health', reason: 'health check' },
   { method: 'GET', path: '/v1/version', reason: 'API version' },
+  {
+    method: 'GET',
+    path: '/.well-known/apple-app-site-association',
+    reason: 'public mobile app link file built from deployment settings, no site data',
+  },
+  {
+    method: 'GET',
+    path: '/.well-known/assetlinks.json',
+    reason: 'public mobile app link file built from deployment settings, no site data',
+  },
   { method: 'GET', path: '/pricing-holidays', reason: 'pricing reads are company-wide' },
   ...(
     [

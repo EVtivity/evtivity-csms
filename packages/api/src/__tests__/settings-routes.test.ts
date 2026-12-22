@@ -54,6 +54,8 @@ vi.mock('../lib/site-access.js', async () =>
 );
 
 vi.mock('@evtivity/database', () => ({
+  // OCPI tariff push after a pricing setting change: roaming off in these tests.
+  isRoamingEnabled: vi.fn().mockResolvedValue(false),
   clearCompanyPortalUrlCache: vi.fn(),
   isDriverRfidSelfServiceEnabled: vi.fn(() => Promise.resolve(true)),
   clearDriverRfidSelfServiceCache: vi.fn(),
@@ -1386,6 +1388,78 @@ describe('Settings routes', () => {
     });
   });
 
+  describe('mobile app link lists (the case 709 rule)', () => {
+    const FP = Array.from({ length: 32 }, () => 'AB').join(':');
+    const LINKS = [{ packageName: 'com.acme.charge', sha256CertFingerprints: [FP] }];
+    beforeEach(() => {
+      sessionProof.apiKey = false;
+      sessionProof.proofOk = true;
+      sessionProof.calls = 0;
+      vi.mocked(db.insert).mockClear();
+    });
+    afterEach(() => {
+      sessionProof.apiKey = false;
+      sessionProof.proofOk = true;
+    });
+    const put = (key: string, value: unknown) =>
+      app.inject({
+        method: 'PUT',
+        url: `/settings/${key}`,
+        headers: { authorization: `Bearer ${token}` },
+        payload: { value },
+      });
+
+    it.each([
+      ['mobile.app.iosAppIds', ['ABCDE12345.com.evil.app']],
+      ['mobile.app.androidAppLinks', LINKS],
+    ])('refuses an API key that changes %s, with nothing written', async (key, value) => {
+      sessionProof.apiKey = true;
+      setupDbResults([{ value: [] }]);
+      const res = await put(key, value);
+      expect(res.statusCode).toBe(403);
+      expect(res.json().code).toBe('SESSION_REQUIRED');
+      expect(sessionProof.calls).toBe(0);
+      expect(db.insert).not.toHaveBeenCalled();
+    });
+
+    it('refuses an API key that deletes a list', async () => {
+      sessionProof.apiKey = true;
+      setupDbResults([{ value: ['ABCDE12345.com.acme.charge'] }]);
+      const res = await app.inject({
+        method: 'DELETE',
+        url: '/settings/mobile.app.iosAppIds',
+        headers: { authorization: `Bearer ${token}` },
+      });
+      expect(res.statusCode).toBe(403);
+      expect(res.json().code).toBe('SESSION_REQUIRED');
+    });
+
+    it('takes a fresh proof from a session, writes with it and writes nothing without it', async () => {
+      sessionProof.proofOk = false;
+      setupDbResults([{ value: [] }]);
+      expect((await put('mobile.app.androidAppLinks', LINKS)).statusCode).toBe(400);
+      expect(db.insert).not.toHaveBeenCalled();
+      sessionProof.proofOk = true;
+      setupDbResults([{ value: [] }], [], [{ key: 'mobile.app.androidAppLinks', value: LINKS }]);
+      expect((await put('mobile.app.androidAppLinks', LINKS)).statusCode).toBe(200);
+      expect(sessionProof.calls).toBe(2);
+      expect(db.insert).toHaveBeenCalled();
+    });
+
+    it('needs no proof for an unchanged list, also from an API key', async () => {
+      sessionProof.apiKey = true;
+      setupDbResults(
+        [{ value: ['ABCDE12345.com.acme.charge'] }],
+        [],
+        [{ key: 'mobile.app.iosAppIds', value: ['ABCDE12345.com.acme.charge'] }],
+      );
+      expect((await put('mobile.app.iosAppIds', [' ABCDE12345.com.acme.charge '])).statusCode).toBe(
+        200,
+      );
+      expect(sessionProof.calls).toBe(0);
+    });
+  });
+
   it.each([
     ['https://portal.example.com/?ref=1'],
     ['https://portal.example.com/#x'],
@@ -1608,10 +1682,39 @@ describe('Settings routes', () => {
     expect(clearMobileAppConfigCache).toHaveBeenCalled();
   });
 
+  it('PUT /v1/settings/mobile.app.androidAppLinks stores normalized links and clears the cache', async () => {
+    vi.mocked(db.insert).mockClear();
+    vi.mocked(clearMobileAppConfigCache).mockClear();
+    const fp = Array.from({ length: 32 }, () => 'ab').join(':');
+    setupDbResults([{ value: [] }], [], [{ key: 'mobile.app.androidAppLinks', value: [] }]);
+    const response = await app.inject({
+      method: 'PUT',
+      url: '/settings/mobile.app.androidAppLinks',
+      headers: { authorization: `Bearer ${token}` },
+      payload: { value: [{ packageName: ' com.acme.charge ', sha256CertFingerprints: [fp] }] },
+    });
+    expect(response.statusCode).toBe(200);
+    const insertChain = vi.mocked(db.insert).mock.results.at(-1)?.value as {
+      values: ReturnType<typeof vi.fn>;
+    };
+    expect(insertChain.values).toHaveBeenCalledWith({
+      key: 'mobile.app.androidAppLinks',
+      value: [{ packageName: 'com.acme.charge', sha256CertFingerprints: [fp.toUpperCase()] }],
+    });
+    expect(clearMobileAppConfigCache).toHaveBeenCalled();
+  });
+
   it.each([
     ['mobile.app.urlSchemes', ['https'], 'mobile.app.urlSchemes must be'],
     ['mobile.app.urlSchemes', 'myapp', 'mobile.app.urlSchemes must be'],
     ['mobile.app.androidPackageNames', ['driver'], 'mobile.app.androidPackageNames must be'],
+    ['mobile.app.iosAppIds', ['com.acme.charge'], 'mobile.app.iosAppIds must be'],
+    ['mobile.app.androidAppLinks', ['com.acme.charge'], 'mobile.app.androidAppLinks must be'],
+    [
+      'mobile.app.androidAppLinks',
+      [{ packageName: 'com.acme.charge', sha256CertFingerprints: ['AB:CD'] }],
+      'mobile.app.androidAppLinks must be',
+    ],
   ])('PUT /v1/settings/%s refuses %j', async (key, value, message) => {
     vi.mocked(db.insert).mockClear();
     const response = await app.inject({

@@ -42,6 +42,7 @@ import { FleetInvitationRateLimitedError } from './services/fleet-invitation.ser
 import { registerOpenApi } from './plugins/openapi.js';
 import { registerResponseCache, cacheRoutes } from './plugins/response-cache.js';
 import { healthRoutes } from './routes/health.js';
+import { wellKnownRoutes } from './routes/well-known.js';
 import { siteRoutes } from './routes/sites.js';
 import { lookupRoutes } from './routes/lookups.js';
 import { siteOcppMessageRoutes } from './routes/site-ocpp-messages.js';
@@ -282,6 +283,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
 
   // Routes
   await app.register(healthRoutes);
+  await app.register(wellKnownRoutes);
 
   // All versioned routes under /v1
   await app.register(

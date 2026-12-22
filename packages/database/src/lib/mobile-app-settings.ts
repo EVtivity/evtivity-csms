@@ -4,10 +4,14 @@
 import { like } from 'drizzle-orm';
 import {
   createLogger,
+  MOBILE_APP_ANDROID_APP_LINKS_KEY,
   MOBILE_APP_ANDROID_PACKAGES_KEY,
+  MOBILE_APP_IOS_APP_IDS_KEY,
   MOBILE_APP_URL_SCHEMES_KEY,
+  parseAndroidAppLinks,
   parseMobileAppList,
   type MobileAppConfig,
+  type MobileAppLinkConfig,
 } from '@evtivity/lib';
 import { db } from '../config.js';
 import { settings } from '../schema/settings.js';
@@ -58,7 +62,45 @@ export async function getMobileAppConfig(): Promise<MobileAppConfig> {
   }
 }
 
+const NO_LINKS: MobileAppLinkConfig = { iosAppIds: [], androidAppLinks: [] };
+let linkCache: MobileAppLinkConfig | undefined;
+let linkCachedAt = 0;
+
+/**
+ * The app builds that portal links may open (`mobile.app.iosAppIds`,
+ * `mobile.app.androidAppLinks`, 60 s cache), for the two association files.
+ * An invalid stored value reads as empty. A read failure answers the cached
+ * value, else no app: the files are then not served and phones open the
+ * portal in the browser.
+ */
+export async function getMobileAppLinkConfig(): Promise<MobileAppLinkConfig> {
+  const now = Date.now();
+  if (linkCache != null && now - linkCachedAt < TTL_MS) return linkCache;
+  try {
+    const rows = await db
+      .select({ key: settings.key, value: settings.value })
+      .from(settings)
+      .where(like(settings.key, 'mobile.app.%'));
+    const map = new Map(rows.map((row) => [row.key, row.value]));
+    linkCache = {
+      iosAppIds:
+        parseMobileAppList(MOBILE_APP_IOS_APP_IDS_KEY, map.get(MOBILE_APP_IOS_APP_IDS_KEY)) ?? [],
+      androidAppLinks: parseAndroidAppLinks(map.get(MOBILE_APP_ANDROID_APP_LINKS_KEY)) ?? [],
+    };
+    linkCachedAt = now;
+    return linkCache;
+  } catch (err) {
+    logger.warn(
+      { err, key: 'mobile.app.*' },
+      'getMobileAppLinkConfig failed, using the cached value or no app builds',
+    );
+    return linkCache ?? NO_LINKS;
+  }
+}
+
 export function clearMobileAppConfigCache(): void {
   cache = undefined;
   cachedAt = 0;
+  linkCache = undefined;
+  linkCachedAt = 0;
 }

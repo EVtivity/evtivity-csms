@@ -65,6 +65,9 @@ warn_published() {
 umask 077
 out="$acl"
 [ "$reload" = true ] && out="$acl.new"
+# The file of the last start belongs to redis: where fs.protected_regular is on,
+# root may not reopen it in the sticky /tmp, so a new file replaces it.
+rm -f "$out"
 : > "$out"
 echo 'user default off' >> "$out"
 admin_password=$(password_of REDIS_ADMIN_PASSWORD redis_admin_password)

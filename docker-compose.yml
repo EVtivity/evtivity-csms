@@ -238,7 +238,7 @@ services:
       FLEET_INVITATION_USER_HOURLY_LIMIT: ${FLEET_INVITATION_USER_HOURLY_LIMIT:-20}
       FLEET_INVITATION_FLEET_DAILY_LIMIT: ${FLEET_INVITATION_FLEET_DAILY_LIMIT:-100}
       METRICS_PORT: 9091
-      SMTP_HOST: mailpit
+      SMTP_HOST: ${SMTP_HOST:-mailpit}
       SEED_DEMO: ${SEED_DEMO:-false}
     healthcheck:
       test:
@@ -322,7 +322,7 @@ services:
       OCPP_TLS_PORT: 8443
       <<: *served-hosts
       LOG_LEVEL: info
-      SMTP_HOST: mailpit
+      SMTP_HOST: ${SMTP_HOST:-mailpit}
     healthcheck:
       test:
         [
@@ -592,7 +592,7 @@ services:
       WORKER_METRICS_PORT: ${WORKER_METRICS_PORT:-}
       LOG_LEVEL: info
       NODE_ENV: development
-      SMTP_HOST: mailpit
+      SMTP_HOST: ${SMTP_HOST:-mailpit}
     depends_on:
       secrets-setup:
         condition: service_completed_successfully

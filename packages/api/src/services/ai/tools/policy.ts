@@ -425,6 +425,9 @@ export const AI_TOOL_POLICY: Readonly<Record<string, ToolPolicy>> = {
   // Health
   getHealth: N,
   getVersion: N,
+  // Mobile app link files (public, for phones)
+  getAndroidAssetLinks: N,
+  getAppleAppSiteAssociation: N,
   // Invoices
   createAggregatedInvoice: N,
   createCreditNote: N,
@@ -519,6 +522,7 @@ export const AI_TOOL_POLICY: Readonly<Record<string, ToolPolicy>> = {
   replaceLocalControllerCertificate: N,
   installLocalControllerCaOnMembers: N,
   setLocalControllerFunctions: N,
+  setLocalControllerStationCertificateOrganization: N,
   retryLocalControllerHeldMessages: N,
   updateLocalControllerFirmware: N,
   getLocalControllerCa: N,

@@ -33,6 +33,7 @@ function renderAt(path: string): void {
     <MemoryRouter initialEntries={[path]}>
       <Routes>
         <Route path="/qr/*" element={<QrLanding />} />
+        <Route path="/web/qr/*" element={<QrLanding />} />
         <Route path="/charge/:stationId/:evseId" element={<ChargerPage />} />
       </Routes>
     </MemoryRouter>,
@@ -52,6 +53,16 @@ describe('QrLanding', () => {
     expect(await screen.findByText('charger /charge/CS-1/1?maxenergy=20000')).toBeTruthy();
     expect(postMock).toHaveBeenCalledWith('/v1/portal/guest/qr/validate', {
       url: 'http://localhost:3000/qr/CS-1/1/aHicux89/v1?maxenergy=20000',
+    });
+  });
+
+  it('checks a code on the browser-only path the mobile app opens', async () => {
+    postMock.mockResolvedValue({ valid: true, stationId: 'CS-1', evseId: 1 });
+    renderAt('/web/qr/CS-1/1/aHicux89/v1?maxcost=5');
+
+    expect(await screen.findByText('charger /charge/CS-1/1?maxcost=5')).toBeTruthy();
+    expect(postMock).toHaveBeenCalledWith('/v1/portal/guest/qr/validate', {
+      url: 'http://localhost:3000/web/qr/CS-1/1/aHicux89/v1?maxcost=5',
     });
   });
 

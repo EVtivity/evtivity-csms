@@ -49,6 +49,15 @@ export default defineConfig({
         target: `http://localhost:${process.env['API_PORT'] || '7102'}`,
         changeOrigin: true,
       },
+      // Mobile app link association files, served by the API.
+      '/.well-known/apple-app-site-association': {
+        target: `http://localhost:${process.env['API_PORT'] || '7102'}`,
+        changeOrigin: true,
+      },
+      '/.well-known/assetlinks.json': {
+        target: `http://localhost:${process.env['API_PORT'] || '7102'}`,
+        changeOrigin: true,
+      },
     },
   },
 });

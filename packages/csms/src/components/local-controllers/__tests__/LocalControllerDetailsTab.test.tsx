@@ -60,9 +60,12 @@ function controller(overrides: Partial<LocalControllerDetail> = {}): LocalContro
     lcTlsPort: 8443,
     functions: 'Proxy',
     configuredFunctions: 'AuthorizationCache,LocalAuthorizationList',
+    configuredCsoName: null,
+    csoName: '',
     heldMessages: [],
     heldMessagesAt: null,
     otherCertificateEnabled: true,
+    extension: 'evtivity',
     reportedAt: null,
     memberListCurrent: true,
     memberListAcceptedAt: null,
@@ -257,6 +260,79 @@ describe('Local controller functions', () => {
   });
 });
 
+describe('Local controller station certificate organization', () => {
+  it('shows no check while nothing is set and the controller reports none', () => {
+    setup(controller());
+    expect(screen.getByText('localControllers.csoName.title')).toBeTruthy();
+    expect(screen.getAllByText('localControllers.csoName.none')).toHaveLength(2);
+    expect(screen.queryByText('localControllers.csoName.notConfirmed')).toBeNull();
+    expect(screen.queryByText('localControllers.csoName.differs')).toBeNull();
+  });
+
+  it('warns that a value the controller has not reported is not checked', () => {
+    setup(controller({ configuredCsoName: 'Example CPO', csoName: null }));
+    expect(screen.getByText('Example CPO')).toBeTruthy();
+    expect(screen.getByText('localControllers.csoName.notReported')).toBeTruthy();
+    expect(screen.getByText('localControllers.csoName.notConfirmed')).toBeTruthy();
+  });
+
+  it('warns while the controller reports another value, and not when it reports the set one', () => {
+    setup(controller({ configuredCsoName: 'Example CPO', csoName: '' }));
+    expect(screen.getByText('localControllers.csoName.differs')).toBeTruthy();
+    cleanup();
+    setup(controller({ configuredCsoName: 'Example CPO', csoName: 'Example CPO' }));
+    expect(screen.queryByText('localControllers.csoName.differs')).toBeNull();
+    expect(screen.queryByText('localControllers.csoName.notConfirmed')).toBeNull();
+  });
+
+  it('saves the trimmed organization and reports the delivery', async () => {
+    apiMock.put.mockResolvedValue({ csoName: 'Example CPO', delivery: 'rejected' });
+    setup(controller());
+    fireEvent.click(screen.getByRole('button', { name: 'localControllers.csoName.edit' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('localControllers.csoName.label'), {
+      target: { value: '  Example CPO ' },
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'common.save' }));
+    await waitFor(() => {
+      expect(apiMock.put).toHaveBeenCalledWith(
+        '/v1/local-controllers/sta_lc0000000001/station-certificate-organization',
+        { csoName: 'Example CPO' },
+      );
+    });
+    await waitFor(() => {
+      expect(toastMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: 'localControllers.csoName.rejected',
+          variant: 'destructive',
+        }),
+      );
+    });
+  });
+
+  it('refuses characters outside printable ASCII before sending', async () => {
+    setup(controller());
+    fireEvent.click(screen.getByRole('button', { name: 'localControllers.csoName.edit' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('localControllers.csoName.label'), {
+      target: { value: 'Caf\u00e9' },
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'common.save' }));
+    expect(await within(dialog).findByText('localControllers.csoName.invalid')).toBeTruthy();
+    expect(apiMock.put).not.toHaveBeenCalled();
+  });
+
+  it('hides Edit without settings.stationConfig:write or stations:write', () => {
+    for (const missing of ['settings.stationConfig:write', 'stations:write']) {
+      granted.clear();
+      for (const p of ALL_GRANTED) if (p !== missing) granted.add(p);
+      setup(controller());
+      expect(screen.queryByRole('button', { name: 'localControllers.csoName.edit' })).toBeNull();
+      cleanup();
+    }
+  });
+});
+
 describe('Local controller held messages', () => {
   it('shows nothing while the controller holds no message', () => {
     setup(controller());
@@ -291,5 +367,30 @@ describe('Local controller held messages', () => {
         expect.objectContaining({ title: 'localControllers.held.accepted', variant: 'success' }),
       );
     });
+  });
+});
+
+describe('Local controller extension (standard members)', () => {
+  it('names the extension state, unknown included', () => {
+    setup(controller());
+    expect(screen.getByText('localControllers.extension.evtivity')).toBeTruthy();
+    cleanup();
+    setup(controller({ extension: null }));
+    expect(screen.getByText('localControllers.extension.unknown')).toBeTruthy();
+  });
+
+  it('shows the member list state and Send Again for an EVtivity controller', () => {
+    setup(controller());
+    expect(screen.getByText('localControllers.memberList.current')).toBeTruthy();
+    expect(screen.getByText('localControllers.memberList.send')).toBeTruthy();
+    expect(screen.queryByText('localControllers.memberList.notApplicable')).toBeNull();
+  });
+
+  it('explains that a standard controller keeps its own list and offers no Send Again', () => {
+    setup(controller({ extension: 'standard' }));
+    expect(screen.getByText('localControllers.extension.standard')).toBeTruthy();
+    expect(screen.getByText('localControllers.memberList.notApplicable')).toBeTruthy();
+    expect(screen.queryByText('localControllers.memberList.current')).toBeNull();
+    expect(screen.queryByText('localControllers.memberList.send')).toBeNull();
   });
 });

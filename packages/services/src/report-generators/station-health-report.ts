@@ -9,46 +9,34 @@ import { PdfReportBuilder } from './pdf-builder.js';
 import { loadPdfBranding } from '../pdf-branding.js';
 import type { UiLanguage } from '@evtivity/lib/languages';
 import type { ReportGeneratorResult } from '../report-registry.js';
-import { stationSiteInScope, type ReportSiteScope } from '../report-scope.js';
+import type { ReportSiteScope } from '../report-scope.js';
 import { csvRows, dateCell, pdfRows, percentCell } from './report-cells.js';
 import { reportLocale } from './report-locale.js';
-import { reportDay, reportDayBounds, reportFileName } from './report-dates.js';
+import { reportDayBounds, reportFileName } from './report-dates.js';
+import {
+  readStationFilters,
+  stationFilterConditions,
+  type StationReportFilters,
+} from './station-filters.js';
 
-interface Filters {
-  dateFrom?: string | undefined;
-  dateTo?: string | undefined;
-  siteId?: string | undefined;
-  /** The report's site scope (report-scope.ts). */
-  scope: ReportSiteScope;
+interface Filters extends StationReportFilters {
   /** The company time zone the report days start and end in. */
   timeZone: string;
 }
 
-function parseFilters(
-  raw: Record<string, unknown>,
-  scope: ReportSiteScope,
-  timeZone: string,
-): Filters {
-  return {
-    dateFrom: reportDay(raw['dateFrom']),
-    dateTo: reportDay(raw['dateTo']),
-    siteId: typeof raw['siteId'] === 'string' ? raw['siteId'] : undefined,
-    scope,
-    timeZone,
-  };
-}
-
 /**
  * `AND ...` conditions on the station alias `cs`: an operator station (never a
- * conformance test station), the site filter and the report's site scope.
+ * conformance test station), the site and station filters and the report's site scope.
  */
-function stationSiteCondition(filters: Filters): SQL {
-  const operator = sql.raw(`AND ${operatorStationSql('cs')}`);
-  const siteFilter = filters.siteId
-    ? sql`${operator} AND cs.site_id = ${filters.siteId}`
-    : operator;
-  const inScope = stationSiteInScope(sql.raw('cs.site_id'), filters.scope);
-  return inScope != null ? sql`${siteFilter} AND ${inScope}` : siteFilter;
+function stationCondition(filters: Filters): SQL {
+  const conditions = [
+    sql.raw(operatorStationSql('cs')),
+    ...stationFilterConditions(filters, {
+      siteId: sql.raw('cs.site_id'),
+      stationId: sql.raw('cs.id'),
+    }),
+  ];
+  return sql`AND ${sql.join(conditions, sql` AND `)}`;
 }
 
 export interface HealthPeriod {
@@ -103,14 +91,14 @@ async function queryStationUptime(
   const periodMinutes = Math.floor((end.getTime() - since.getTime()) / 60000);
   const periodMinutesStr = String(periodMinutes);
 
-  const siteCondition = stationSiteCondition(filters);
+  const stationFilter = stationCondition(filters);
 
   const rows = await db.execute(sql`
     WITH all_ports AS (
       SELECT DISTINCT e.station_id, e.evse_id
       FROM evses e
       INNER JOIN charging_stations cs ON cs.id = e.station_id
-      WHERE e.retired_at IS NULL ${siteCondition}
+      WHERE e.retired_at IS NULL ${stationFilter}
     ),
     pre_period_status AS (
       SELECT DISTINCT ON (psl.station_id, psl.evse_id)
@@ -200,7 +188,7 @@ async function queryFaultFrequency(
 ): Promise<FaultFrequency[]> {
   const { sinceIso, endIso } = period;
 
-  const siteCondition = stationSiteCondition(filters);
+  const stationFilter = stationCondition(filters);
 
   const rows = await db.execute(sql`
     SELECT
@@ -211,7 +199,7 @@ async function queryFaultFrequency(
     WHERE psl.new_status = 'faulted'
       AND psl.timestamp >= ${sinceIso}::timestamptz
       AND psl.timestamp < ${endIso}::timestamptz
-      ${siteCondition}
+      ${stationFilter}
     GROUP BY cs.station_id
     ORDER BY fault_count DESC
     LIMIT 50
@@ -228,7 +216,7 @@ async function queryDowntimeIncidents(
   period: HealthPeriod,
 ): Promise<DowntimeIncident[]> {
   const { sinceIso, endIso } = period;
-  const siteCondition = stationSiteCondition(filters);
+  const stationFilter = stationCondition(filters);
   const tz = filters.timeZone;
   // An incident lasts until the port's next status of any kind, cut at the period end.
   const rows = await db.execute(sql`
@@ -248,7 +236,7 @@ async function queryDowntimeIncidents(
       FROM port_status_log psl
       INNER JOIN charging_stations cs ON cs.id = psl.station_id
       WHERE psl.timestamp >= ${sinceIso}::timestamptz
-        ${siteCondition}
+        ${stationFilter}
     ) t
     WHERE t.status IN ('faulted', 'unavailable')
       AND t.timestamp < ${endIso}::timestamptz
@@ -280,7 +268,7 @@ export async function generateStationHealthReport(
   siteIds: ReportSiteScope,
 ): Promise<ReportGeneratorResult> {
   const tz = await getSystemTimezone();
-  const filters = parseFilters(rawFilters, siteIds, tz);
+  const filters = { ...readStationFilters(rawFilters, siteIds), timeZone: tz };
   const period = getDateRange(filters.dateFrom, filters.dateTo, tz);
   const rl = reportLocale(language, format);
   const { common, columns } = rl.labels;

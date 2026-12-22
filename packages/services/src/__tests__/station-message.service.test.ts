@@ -2059,8 +2059,23 @@ describe('station message delivery rule', () => {
 
   describe('transaction screens after a boot', () => {
     const SESSIONS = [{ id: 'ses_1' }, { id: 'ses_2' }];
-    // The boot render's reads and writes (station, forget, three accepted slots), then the sessions.
-    const bootRender = (): unknown[][] => [[STATION_ROW], [], [], [], [], [], [], [], [], SESSIONS];
+    // The boot render's reads and writes (station, forget, three accepted slots, each with its
+    // NotImplemented mark read), then the sessions.
+    const bootRender = (): unknown[][] => [
+      [STATION_ROW],
+      [],
+      [],
+      [],
+      [],
+      [],
+      [],
+      [],
+      [],
+      [],
+      [],
+      [],
+      SESSIONS,
+    ];
     const transactionAdds = () =>
       mockAddJob.mock.calls.filter(([name]) => name === STATION_MESSAGE_JOBS.TRANSACTION);
 

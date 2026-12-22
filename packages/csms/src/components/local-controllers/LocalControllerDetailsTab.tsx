@@ -21,6 +21,8 @@ import { PushButton } from '@/components/push-button';
 import { VerifyButton } from '@/components/verify-button';
 import { useToast } from '@/components/ui/toast';
 import { LocalControllerFunctionsPanel } from './LocalControllerFunctionsPanel';
+import { LocalControllerCsoNamePanel } from './LocalControllerCsoNamePanel';
+import { LocalControllerPasswordPanel } from './LocalControllerPasswordPanel';
 import { LocalControllerUpdatePanel } from './LocalControllerUpdatePanel';
 import { LocalControllerHeldMessages } from './LocalControllerHeldMessages';
 import { api } from '@/lib/api';
@@ -169,6 +171,9 @@ export function LocalControllerDetailsTab({
               ? formatDateTime(controller.lastHeartbeat, timezone)
               : na}
           </DescriptionItem>
+          <DescriptionItem label={t('localControllers.fields.extension')}>
+            {t(`localControllers.extension.${controller.extension ?? 'unknown'}`)}
+          </DescriptionItem>
           <DescriptionItem label={t('localControllers.fields.stationUrl')}>
             {controller.lcUrl ?? na}
           </DescriptionItem>
@@ -182,37 +187,49 @@ export function LocalControllerDetailsTab({
 
       <LocalControllerFunctionsPanel controller={controller} />
 
+      <LocalControllerCsoNamePanel controller={controller} />
+
+      {controller.securityProfile === 2 && <LocalControllerPasswordPanel controller={controller} />}
+
       <LocalControllerUpdatePanel controller={controller} />
 
       <TabPanel
         title={t('localControllers.memberList.title')}
         description={t('localControllers.memberList.description')}
         actions={
-          <SendButton
-            access={['stations:write', 'settings.stationConfig:write']}
-            label={t('localControllers.memberList.send')}
-            variant="outline"
-            pending={resend.isPending}
-            onClick={() => {
-              resend.mutate();
-            }}
-          />
+          controller.extension === 'standard' ? undefined : (
+            <SendButton
+              access={['stations:write', 'settings.stationConfig:write']}
+              label={t('localControllers.memberList.send')}
+              variant="outline"
+              pending={resend.isPending}
+              onClick={() => {
+                resend.mutate();
+              }}
+            />
+          )
         }
       >
-        <div className="flex flex-wrap items-center gap-2 text-sm">
-          <Badge variant={controller.memberListCurrent ? 'success' : 'warning'}>
-            {controller.memberListCurrent
-              ? t('localControllers.memberList.current')
-              : t('localControllers.memberList.notCurrent')}
-          </Badge>
-          {controller.memberListAcceptedAt != null && (
-            <span className="text-muted-foreground">
-              {t('localControllers.memberList.acceptedAt', {
-                time: formatDateTime(controller.memberListAcceptedAt, timezone),
-              })}
-            </span>
-          )}
-        </div>
+        {controller.extension === 'standard' ? (
+          <p className="text-sm text-muted-foreground">
+            {t('localControllers.memberList.notApplicable')}
+          </p>
+        ) : (
+          <div className="flex flex-wrap items-center gap-2 text-sm">
+            <Badge variant={controller.memberListCurrent ? 'success' : 'warning'}>
+              {controller.memberListCurrent
+                ? t('localControllers.memberList.current')
+                : t('localControllers.memberList.notCurrent')}
+            </Badge>
+            {controller.memberListAcceptedAt != null && (
+              <span className="text-muted-foreground">
+                {t('localControllers.memberList.acceptedAt', {
+                  time: formatDateTime(controller.memberListAcceptedAt, timezone),
+                })}
+              </span>
+            )}
+          </div>
+        )}
         {resend.isError && <SaveError error={resend.error} />}
       </TabPanel>
 

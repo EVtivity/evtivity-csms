@@ -1453,7 +1453,18 @@
     "securityEventsHidden": "Sicherheitsereignisse der Station sehen nur Benutzer mit der Berechtigung Sicherheitsereignisse. Dieses Protokoll listet die Verbindungsereignisse.",
     "noSecurityLogs": "Keine Sicherheitsereignisse aufgezeichnet",
     "eventType": "Ereignis",
-    "eventTypePlaceholder": "z. B. TamperDetectionActivated",
+    "eventTypePlaceholder": "z. B. Station gestartet",
+    "connectionEvents": {
+      "auth_failed": "Authentifizierung fehlgeschlagen",
+      "password_changed": "Passwort geändert",
+      "credentials_rotated": "Anmeldedaten erneuert",
+      "security_profile_change_sent": "Änderung des Sicherheitsprofils gesendet",
+      "security_profile_upgraded": "Upgrade des Sicherheitsprofils abgeschlossen",
+      "simulator_self_healed": "Simulator-Kennzeichnung entfernt",
+      "simulator_conflict": "Simulator-Konflikt",
+      "connected": "Verbunden",
+      "disconnected": "Getrennt"
+    },
     "securityLogSource": "Quelle",
     "securityLogSourceConnection": "Auth / Verbindung",
     "securityLogSourceSecurity": "OCPP-Sicherheit",
@@ -3953,7 +3964,7 @@
     "companyCountryNone": "Nicht festgelegt",
     "companyCountryUnknown": "Das gespeicherte Land \"{{value}}\" ist kein bekanntes Land. Wählen Sie das Land aus der Liste.",
     "companyPortalUrl": "Fahrer-Portal-URL",
-    "companyPortalUrlHint": "Die Adresse des Fahrerportals für QR-Codes, Rückkehrseiten von Zahlungen und den Link auf der Anmeldeseite. Geben Sie eine https-Adresse ohne Abfrage oder Fragment ein, zum Beispiel https://portal.example.com (http in der Produktion nur für localhost). Läuft das Portal nur unter dieser Adresse, fügen Sie ihren Ursprung auch zu CORS_ORIGIN hinzu. Passkeys, per E-Mail gesendete Links mit einem Einmalcode (Passwort zurücksetzen, Kontoaktivierung, E-Mail-Bestätigung, Einladungen, Auszahlungseinrichtung) und Beleglinks von Zahlungsterminals verwenden weiterhin die PORTAL_URL der Installation. Solange dieses Feld leer ist, verwenden alle Links PORTAL_URL.",
+    "companyPortalUrlHint": "Die Adresse des Fahrerportals für QR-Codes, Rückkehrseiten von Zahlungen und den Link auf der Anmeldeseite. Geben Sie eine https-Adresse ohne Abfrage oder Fragment ein, zum Beispiel https://portal.example.com (http in der Produktion nur für localhost). Läuft das Portal nur unter dieser Adresse, fügen Sie ihren Ursprung auch zu CORS_ORIGIN hinzu. Passkeys, per E-Mail gesendete Links mit einem Einmalcode (Passwort zurücksetzen, Kontoaktivierung, E-Mail-Bestätigung, Einladungen, Auszahlungseinrichtung) und Beleglinks von Zahlungsterminals verwenden weiterhin die PORTAL_URL der Installation. Solange dieses Feld leer ist, verwenden alle Links PORTAL_URL. Geben Sie die Basisadresse des Portals ein, keine Seite wie /login. Dieselbe Adresse dient als Universal Link und App Link für Ihre mobile App: Ein Telefon öffnet die App, wenn sie installiert und für diese Domain verifiziert ist, sonst das Webportal. Dafür sind https auf einer öffentlichen Domain, die beiden Dateien unter /.well-known/ (Bereitstellungseinstellungen mobile.app.iosAppIds und mobile.app.androidAppLinks) und die Domain in jedem App-Build Ihrer Marke nötig. Eine http-Adresse in Ihrem lokalen Netzwerk öffnet immer den Browser.",
     "companyPortalUrlInvalid": "Geben Sie eine http- oder https-Adresse wie https://portal.example.com ohne Abfrage oder Fragment ein oder lassen Sie das Feld leer.",
     "companyPortalUrlProofHint": "Eine Änderung auf einen anderen Host erfordert eine erneute Bestätigung, da Links für Fahrer und QR-Codes der Ladestationen dann dorthin zeigen.",
     "companyLogo": "Logo",
@@ -4993,7 +5004,7 @@
       "notConfigured": "Nicht eingerichtet",
       "generate": "CA erzeugen",
       "upload": "CA hochladen",
-      "generateDescription": "Erzeugt eine neue ECDSA-P-256-CA mit 10 Jahren Gültigkeit. Ihr privater Schlüssel bleibt verschlüsselt im CSMS und wird nie angezeigt.",
+      "generateDescription": "Erzeugt eine neue ECDSA-P-384-CA mit 10 Jahren Gültigkeit. Ihr privater Schlüssel bleibt verschlüsselt im CSMS und wird nie angezeigt.",
       "uploadDescription": "Speichert Ihr eigenes CA-Zertifikat und seinen privaten Schlüssel. Das Zertifikat muss eine CA sein, die Zertifikate signieren darf, und noch mindestens 90 Tage gültig bleiben. Der Schlüssel wird verschlüsselt gespeichert und nie angezeigt.",
       "replaceWarning": "Dies ersetzt die gespeicherte CA. Installieren Sie das neue CA-Zertifikat auf Ihren Ladestationen und ersetzen Sie dann jedes Controller-Zertifikat. Von der alten CA signierte Zertifikate bleiben bis zu ihrem Ablauf gültig.",
       "subject": "Subjekt",
@@ -5006,6 +5017,7 @@
       "privateKeyPem": "Privater Schlüssel (PEM)",
       "privateKeyHelp": "Ein unverschlüsselter PEM-Schlüssel: ECDSA P-256, P-384, P-521 oder RSA mit mindestens 2048 Bit.",
       "proofHint": "Bestätigen Sie Ihre Identität, um die CA zu ändern.",
+      "weakCurve": "Diese CA verwendet einen ECDSA-P-256-Schlüssel. Die Open Charge Alliance empfiehlt den Wechsel zu P-384. Erzeugen Sie bei Gelegenheit eine neue CA: Die Stationen müssen ihr vertrauen, bevor die Controller-Zertifikate ersetzt werden.",
       "trustHint": "Ladestationen müssen dieser CA vertrauen, um ein Controller-Zertifikat zu akzeptieren: Installieren Sie sie als CSMS-Stammzertifikat mit CA auf Mitgliedern installieren auf der Controller-Seite oder an der Ladestation.",
       "saved": "Local-Controller-CA gespeichert.",
       "dnsSuffix": "Controller-Domänensuffix",
@@ -5909,6 +5921,7 @@
     "LOCAL_CONTROLLER_DISABLED": "Lokale Controller sind in den Einstellungen ausgeschaltet",
     "LOCAL_CONTROLLER_STRATEGY_UNSUPPORTED": "Lokale Controller unterstützen nur gleichmäßige Verteilung und Ladestationspriorität",
     "LOCAL_CONTROLLER_VERSION_UNSUPPORTED": "Aktualisieren Sie den lokalen Controller auf eine kompatible Version",
+    "LOCAL_CONTROLLER_EXTENSION_UNSUPPORTED": "Die Leistungsaufteilung braucht den lokalen Controller von EVtivity im EVtivity-Modus",
     "LOCAL_CONTROLLER_CA_NOT_CONFIGURED": "Richten Sie zuerst die Local-Controller-CA in den Einstellungen ein",
     "LOCAL_LIST_PUSH_IN_PROGRESS": "Eine andere Übertragung an diese Ladestation läuft gerade. Versuchen Sie es gleich erneut."
   },
@@ -5960,6 +5973,7 @@
     "dateRange": "Zeitraum",
     "site": "Standort",
     "station": "Station",
+    "driver": "Fahrer",
     "generate": "Bericht generieren",
     "download": "Herunterladen",
     "deleteReport": "Bericht löschen",
@@ -10176,6 +10190,13 @@
     }
   },
   "localControllers": {
+    "password": {
+      "title": "CSMS-Passwort",
+      "description": "Das Passwort, mit dem sich der Controller an diesem CSMS anmeldet (Sicherheitsprofil 2).",
+      "confirm": "Dies erstellt ein neues Passwort für {{name}} und sendet es an den Controller. Sobald der Controller es annimmt, funktioniert das alte Passwort nicht mehr, auch nicht das in seiner Bootstrap-Datei.",
+      "changed": "Der Controller hat sein neues Passwort angenommen.",
+      "offline": "Der Controller muss online sein, um ein neues Passwort zu erhalten."
+    },
     "title": "Lokale Controller",
     "subtitle": "Standort-Gateways, die Ihre Ladestationen weiterleiten und einen Standort weiterbetreiben, wenn das CSMS nicht erreichbar ist.",
     "create": "Lokalen Controller registrieren",
@@ -10207,7 +10228,8 @@
       "lastMessage": "Letzte Nachricht",
       "stationUrl": "Ladestations-URL",
       "functions": "Funktionen",
-      "connection": "Eigene Verbindung"
+      "connection": "Eigene Verbindung",
+      "extension": "Erweiterung"
     },
     "new": {
       "title": "Lokalen Controller registrieren",
@@ -10222,6 +10244,7 @@
       "passwordHelp": "Das Inbetriebnahme-Passwort aus der Startdatei des Controllers, 16 bis 40 Zeichen.",
       "passwordInvalid": "Verwenden Sie 16 bis 40 Buchstaben, Ziffern und * - _ = : + | @ .",
       "profile3Help": "Installieren Sie das Client-Zertifikat des Controllers auf seiner Ladestationsseite, bevor er sich verbindet.",
+      "modeHelp": "Für Leistungsaufteilung und Berichte zu zurückgehaltenen Nachrichten muss der lokale Controller von EVtivity im EVtivity-Modus laufen (mode: \"evtivity\" in seiner Bootstrap-Datei). Lokale Controller anderer Hersteller, die dem OCA-Dokument zu lokalen Controllern folgen, verbinden sich mit weniger Funktionen.",
       "submit": "Lokalen Controller registrieren"
     },
     "detail": {
@@ -10245,7 +10268,9 @@
       "acceptedAt": "Zuletzt angenommen {{time}}",
       "accepted": "Der Controller hat die Mitgliederliste angenommen.",
       "rejected": "Der Controller hat die Mitgliederliste abgelehnt.",
-      "unreachable": "Der Controller war nicht erreichbar. Er erhält die Liste, sobald er sich verbindet."
+      "unreachable": "Der Controller war nicht erreichbar. Er erhält die Liste, sobald er sich verbindet.",
+      "notApplicable": "Dieser Controller nutzt die EVtivity-Erweiterung nicht. Er führt seine eigene Liste der zugelassenen Stationen. Das CSMS prüft weiterhin das eigene Passwort oder Zertifikat jeder Station, die sich über ihn verbindet.",
+      "not_applicable": "Dieser Controller nutzt die EVtivity-Erweiterung nicht, daher wurde keine Mitgliederliste gesendet."
     },
     "certificate": {
       "title": "Serverzertifikat",
@@ -10297,7 +10322,9 @@
       "description": "Der Verteiler, dessen Ladestationen der Controller verwaltet. Das CSMS sendet dem Controller dann ein Budget für diesen Verteiler.",
       "panel": "Delegierter Verteiler",
       "help": "Jede Ladestation unter dem Verteiler muss Mitglied sein, und der Standort muss gleichmäßige Verteilung oder Ladestationspriorität verwenden.",
-      "none": "Kein delegierter Verteiler"
+      "none": "Kein delegierter Verteiler",
+      "extensionRequired": "Nur ein lokaler Controller von EVtivity im EVtivity-Modus kann eine delegierte Schalttafel übernehmen.",
+      "extensionLost": "Dieser Controller meldet die EVtivity-Erweiterung derzeit nicht. Bis er einen aktuellen Zonenstatus meldet, rechnet das CSMS den delegierten Verteiler mit seiner vollen Kapazität."
     },
     "station": {
       "join": "Über lokalen Controller verbinden",
@@ -10343,6 +10370,26 @@
         "Proxy": "Proxy"
       }
     },
+    "csoName": {
+      "title": "Organisation des Stationszertifikats",
+      "description": "Wenn gesetzt, lässt der Controller eine Station mit Sicherheitsprofil 3 nur zu, wenn ihr Client-Zertifikat diese Organisation (O) nennt. Leer lassen für keine Prüfung.",
+      "edit": "Organisation bearbeiten",
+      "editTitle": "Organisation des Stationszertifikats bearbeiten",
+      "editDescription": "Ein Controller, der offline ist, erhält die Änderung beim nächsten Start.",
+      "label": "Organisation (O)",
+      "help": "Geben Sie die Organisation genau so ein, wie die Client-Zertifikate der Stationen sie nennen, mit höchstens 64 druckbaren ASCII-Zeichen.",
+      "configured": "Vom CSMS gesetzt",
+      "reported": "Vom Controller gemeldet",
+      "none": "Keine Prüfung",
+      "notReported": "Nicht gemeldet",
+      "differs": "Der Controller meldet eine andere Organisation, als das CSMS gesetzt hat. Er erhält die Einstellung beim nächsten Start erneut, oder speichern Sie sie erneut.",
+      "notConfirmed": "Der Controller hat diese Organisation nicht bestätigt und prüft die Zertifikate der Mitglieder daher nicht gegen sie. Controller-Versionen ohne diese Einstellung lehnen sie ab.",
+      "invalid": "Verwenden Sie höchstens 64 druckbare ASCII-Zeichen.",
+      "accepted": "Der Controller hat die Organisation übernommen",
+      "rejected": "Der Controller hat die Organisation abgelehnt",
+      "unreachable": "Der Controller hat nicht geantwortet",
+      "offline": "Gespeichert. Der Controller erhält sie beim nächsten Start."
+    },
     "held": {
       "title_one": "{{count}} Transaktionsnachricht im Controller zurückgehalten",
       "title_other": "{{count}} Transaktionsnachrichten im Controller zurückgehalten",
@@ -10373,6 +10420,11 @@
       "accepted": "Der Controller hat das Update angenommen.",
       "rejected": "Der Controller hat das Update abgelehnt.",
       "unreachable": "Der Controller ist nicht verbunden."
+    },
+    "extension": {
+      "evtivity": "EVtivity-Modus",
+      "standard": "OCA-Standard",
+      "unknown": "Noch nicht bekannt"
     }
   }
 }

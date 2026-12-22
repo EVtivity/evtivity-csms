@@ -60,6 +60,8 @@ const { legalVersions } = vi.hoisted(() => ({
 }));
 
 vi.mock('@evtivity/database', () => ({
+  // OCPI tariff push after a pricing setting change: roaming off in these tests.
+  isRoamingEnabled: vi.fn().mockResolvedValue(false),
   getCurrentLegalVersions: () => legalVersions.get(),
   isDriverRfidSelfServiceEnabled: vi.fn(() => Promise.resolve(true)),
   clearDriverRfidSelfServiceCache: vi.fn(),
@@ -204,8 +206,11 @@ vi.mock('@evtivity/lib', async (importOriginal) => {
     UI_LANGUAGES: actual.UI_LANGUAGES,
     isMobileAppSettingKey: actual.isMobileAppSettingKey,
     parseMobileAppList: actual.parseMobileAppList,
+    parseMobileAppSetting: actual.parseMobileAppSetting,
     MOBILE_APP_URL_SCHEMES_KEY: actual.MOBILE_APP_URL_SCHEMES_KEY,
     MOBILE_APP_ANDROID_PACKAGES_KEY: actual.MOBILE_APP_ANDROID_PACKAGES_KEY,
+    MOBILE_APP_IOS_APP_IDS_KEY: actual.MOBILE_APP_IOS_APP_IDS_KEY,
+    MOBILE_APP_ANDROID_APP_LINKS_KEY: actual.MOBILE_APP_ANDROID_APP_LINKS_KEY,
     parseAllowedPrivateHosts: actual.parseAllowedPrivateHosts,
     isPrivateUrl: actual.isPrivateUrl,
     isUnroutableAddress: actual.isUnroutableAddress,

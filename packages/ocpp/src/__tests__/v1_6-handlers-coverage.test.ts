@@ -394,6 +394,7 @@ describe('v1_6 StartTransaction handler - session claim branches', () => {
           meterStart: 500,
         }) as unknown,
       }),
+      { requirePersisted: true },
     );
   });
 
@@ -503,6 +504,7 @@ describe('v1_6 StartTransaction handler - session claim branches', () => {
           reservationId: 5,
         }) as unknown,
       }),
+      { requirePersisted: true },
     );
   });
 

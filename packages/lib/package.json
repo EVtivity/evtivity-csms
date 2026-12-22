@@ -20,6 +20,9 @@
     "./local-controller-functions": {
       "import": "./src/local-controller-functions.ts"
     },
+    "./local-controller-cso-name": {
+      "import": "./src/local-controller-cso-name.ts"
+    },
     "./local-controller-update": {
       "import": "./src/local-controller-update.ts"
     },

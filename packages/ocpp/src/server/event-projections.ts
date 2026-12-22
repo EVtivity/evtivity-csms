@@ -167,7 +167,11 @@ import {
 import { TransactionBuffer } from './transaction-buffer.js';
 import { projectionLane, projectionQueueFor, type LaneBound } from './projection-queue.js';
 import { MESSAGE_LOG_MAX_PENDING_PER_LANE } from './message-log.js';
-import { PROJECTION_RETRY_DEFAULTS, runProjectionWithRetry } from './projection-retry.js';
+import {
+  PROJECTION_RETRY_DEFAULTS,
+  runProjectionWithRetry,
+  TRANSACTION_RETRY,
+} from './projection-retry.js';
 import type { ProjectionAttempt } from './projection-retry.js';
 import { SERVER_SHUTDOWN_DISCONNECT_REASON } from './graceful-shutdown.js';
 import { drainOfflineCommandQueue } from './offline-queue-drain.js';
@@ -383,9 +387,11 @@ export function registerProjections(
     options: { retryOnConnectionError?: boolean; maxPendingPerLane?: number } = {},
   ): void {
     const retryOptions =
-      options.retryOnConnectionError === true
-        ? PROJECTION_RETRY_DEFAULTS
-        : { ...PROJECTION_RETRY_DEFAULTS, maxAttempts: 1 };
+      options.retryOnConnectionError !== true
+        ? { ...PROJECTION_RETRY_DEFAULTS, maxAttempts: 1 }
+        : eventType === 'ocpp.TransactionEvent'
+          ? TRANSACTION_RETRY
+          : PROJECTION_RETRY_DEFAULTS;
     eventBus.subscribe(eventType, (event: DomainEvent) => {
       const stationId =
         typeof event.payload.stationId === 'string' ? event.payload.stationId : event.aggregateId;

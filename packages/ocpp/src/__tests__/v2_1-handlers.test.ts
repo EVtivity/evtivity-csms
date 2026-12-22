@@ -927,6 +927,7 @@ describe('TransactionEvent handler', () => {
     });
     expect(publishMock).toHaveBeenCalledWith(
       expect.objectContaining({ eventType: 'ocpp.TransactionEvent' }),
+      { requirePersisted: true },
     );
   });
 

@@ -215,6 +215,7 @@ describe('built-in report generators', () => {
   it('lists every type with its formats, filters and whether the Generate and Schedules tabs offer it', () => {
     const all = ['csv', 'pdf', 'xlsx'];
     const station = { generateFromUi: true, schedulable: true, filters: ['siteId', 'stationId'] };
+    const driverFilters = ['siteId', 'stationId', 'driverId'];
     const list = ['csv', 'xlsx'];
     const invoiceFilters = ['periodBasis', 'status', 'recipientType', 'paymentMethod'];
     const finance = { formats: list, generateFromUi: true, schedulable: true };
@@ -223,9 +224,9 @@ describe('built-in report generators', () => {
       { type: 'utilization', formats: all, ...station },
       { type: 'energy', formats: all, ...station },
       { type: 'stationHealth', formats: all, ...station },
-      { type: 'sessions', formats: all, ...station },
+      { type: 'sessions', formats: all, ...station, filters: driverFilters },
       { type: 'sustainability', formats: all, ...station },
-      { type: 'driverActivity', formats: all, ...station },
+      { type: 'driverActivity', formats: all, ...station, filters: driverFilters },
       { type: 'tariffUsage', formats: all, ...station },
       { type: 'invoices', ...finance, filters: invoiceFilters },
       {
@@ -244,7 +245,7 @@ describe('built-in report generators', () => {
         schedulable: false,
         filters: invoiceFilters,
       },
-      { type: 'nevi', formats: ['xlsx'], ...station, generateFromUi: false },
+      { type: 'nevi', formats: ['xlsx'], ...station, generateFromUi: false, filters: [] },
     ]);
   });
 
@@ -408,6 +409,27 @@ describe('reportFiltersError', () => {
     expect(reportRequiredPermissions('receivedPayments')).toEqual(['payments:read']);
     expect(reportRequiredPermissions('refunds')).toEqual(['payments:read']);
     expect(reportRequiredPermissions('bogus')).toEqual([]);
+  });
+
+  it('needs drivers:read on top for a driver filter, whatever its value', () => {
+    expect(reportRequiredPermissions('sessions', { siteId: 'sit_1' })).toEqual([]);
+    expect(reportRequiredPermissions('sessions', { driverId: 'drv_1' })).toEqual(['drivers:read']);
+    expect(reportRequiredPermissions('sessions', { driverId: 7 })).toEqual(['drivers:read']);
+    expect(reportRequiredPermissions('driverActivity', { driverId: 'drv_1' })).toEqual([
+      'drivers:read',
+    ]);
+    expect(reportRequiredPermissions('revenue', { driverId: 'drv_1' })).toEqual([
+      'payments:read',
+      'drivers:read',
+    ]);
+  });
+
+  it('takes a driver filter only for the reports that list drivers', () => {
+    for (const type of REPORT_TYPES) {
+      const error = reportFiltersError(type, { driverId: 'drv_1', quarter: 1, year: 2026 });
+      if (type === 'sessions' || type === 'driverActivity') expect(error).toBeNull();
+      else expect(error, type).toBe('driverId does not apply to this report');
+    }
   });
 
   it('lists every station data type, and only those, in STATION_DATA_REPORT_TYPES', () => {

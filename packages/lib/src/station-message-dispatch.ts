@@ -131,6 +131,14 @@ export async function clearStationMessage(
 }
 
 /**
+ * The `station_message_pushes` slot that marks an OCPP 2.x station that answered
+ * SetDisplayMessage or ClearDisplayMessage with CALLERROR NotImplemented: no
+ * station message goes to it until its next boot (owner decision 2026-12-19).
+ * The station message service writes and clears it; no display message uses id 0.
+ */
+export const STATION_MESSAGE_NOT_IMPLEMENTED_SLOT = 0;
+
+/**
  * Renders a station-message template and dispatches it as a one-shot OCPP
  * command. Safe to call from any server-side flow (event projections, API
  * handlers, worker jobs). Best-effort: failures are swallowed so the caller
@@ -165,13 +173,19 @@ export async function dispatchOneShotStationMessage(
   let siteLanguage: unknown = null;
   try {
     const rows = await sql`
-      SELECT cs.ocpp_protocol, s.station_message_language
+      SELECT cs.ocpp_protocol, s.station_message_language,
+        EXISTS (
+          SELECT 1 FROM station_message_pushes p
+          WHERE p.station_id = cs.id AND p.ocpp_message_id = ${STATION_MESSAGE_NOT_IMPLEMENTED_SLOT}
+        ) AS display_not_implemented
       FROM charging_stations cs
       LEFT JOIN sites s ON s.id = cs.site_id
       WHERE cs.id = ${args.stationDbId}
     `;
     protocol = (rows[0]?.['ocpp_protocol'] as string | null | undefined) ?? null;
     siteLanguage = rows[0]?.['station_message_language'];
+    // A 2.x station that answered NotImplemented gets nothing until its next boot.
+    if (rows[0]?.['display_not_implemented'] === true && isOcpp2x(protocol)) return false;
   } catch (err) {
     logger.warn(
       { err, stationId: args.stationOcppId, state: args.state },

@@ -31,4 +31,18 @@ describe('PgEventPersistence', () => {
     // The projection gets the real command (the offline queue delivers it).
     expect(JSON.stringify(event.payload)).toContain(url);
   });
+
+  it('fails with the database error, never with the RFID card number of the event', async () => {
+    const cause = Object.assign(new Error('connection refused'), { code: 'ECONNREFUSED' });
+    values.mockRejectedValueOnce(
+      new Error('Failed query: insert into "domain_events" params: 04A1B2C3', { cause }),
+    );
+    const event = {
+      eventType: 'ocpp.TransactionEvent',
+      aggregateType: 'Transaction',
+      aggregateId: 'tx-1',
+      payload: { idToken: '04A1B2C3' },
+    };
+    await expect(new PgEventPersistence().persist(event)).rejects.toBe(cause);
+  });
 });

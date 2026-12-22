@@ -16,47 +16,28 @@ import { PdfReportBuilder } from './pdf-builder.js';
 import { loadPdfBranding } from '../pdf-branding.js';
 import type { UiLanguage } from '@evtivity/lib/languages';
 import type { ReportGeneratorResult } from '../report-registry.js';
-import { stationSiteInScope, type ReportSiteScope } from '../report-scope.js';
+import type { ReportSiteScope } from '../report-scope.js';
 import { csvRows, dateCell, fixedCell, pdfRows } from './report-cells.js';
 import { reportLocale } from './report-locale.js';
-import { reportDay, reportDayBounds, reportFileName } from './report-dates.js';
+import { reportDayBounds, reportFileName } from './report-dates.js';
+import {
+  readStationFilters,
+  sessionFilterConditions,
+  type StationReportFilters,
+} from './station-filters.js';
 
-interface Filters {
-  dateFrom?: string | undefined;
-  dateTo?: string | undefined;
-  siteId?: string | undefined;
-  /** The report's site scope (report-scope.ts). */
-  scope: ReportSiteScope;
+interface Filters extends StationReportFilters {
   /** The company time zone the report days start and end in. */
   timeZone: string;
 }
 
-function parseFilters(
-  raw: Record<string, unknown>,
-  scope: ReportSiteScope,
-  timeZone: string,
-): Filters {
-  return {
-    dateFrom: reportDay(raw['dateFrom']),
-    dateTo: reportDay(raw['dateTo']),
-    siteId: typeof raw['siteId'] === 'string' ? raw['siteId'] : undefined,
-    scope,
-    timeZone,
-  };
-}
-
-/** Conditions on the joined station: the site filter and the report's site scope. */
-function stationConditions(filters: Filters): SQL[] {
-  const conditions: SQL[] = [];
-  if (filters.siteId) conditions.push(eq(chargingSessions.siteId, filters.siteId));
-  const inScope = stationSiteInScope(chargingSessions.siteId, filters.scope);
-  if (inScope != null) conditions.push(inScope);
-  return conditions;
-}
-
-function buildDateConditions(filters: Filters): SQL[] {
+/** The sessions the report covers: its period, filters and site scope. */
+function sessionConditions(filters: Filters): SQL[] {
   // Sessions of conformance test stations are never reported.
-  const conditions: SQL[] = [inOperatorStation(chargingSessions.stationId)];
+  const conditions: SQL[] = [
+    inOperatorStation(chargingSessions.stationId),
+    ...sessionFilterConditions(filters),
+  ];
   const { from, until } = reportDayBounds(filters.dateFrom, filters.dateTo, filters.timeZone);
   if (from != null) conditions.push(gte(chargingSessions.startedAt, from));
   if (until != null) conditions.push(lt(chargingSessions.startedAt, until));
@@ -84,38 +65,19 @@ interface EnergyBySite {
 }
 
 async function queryEnergyByDay(filters: Filters, tz: string): Promise<EnergyByDay[]> {
-  const conditions = buildDateConditions(filters);
-  // Without joining stations + filtering siteId, the per-day breakdown
-  // aggregates energy across ALL sites even when the report is scoped
-  // to one — a cross-site data leak in the report output. Mirror the
-  // siteId filter from queryEnergyByStation below.
-  const baseQuery = db
+  return db
     .select({
       date: sql<string>`date_trunc('day', ${chargingSessions.startedAt} AT TIME ZONE ${tz})::date::text`,
       energyKwh: sql<number>`coalesce(sum(${chargingSessions.energyDeliveredWh}::numeric / 1000), 0)`,
       sessionCount: count(),
     })
-    .from(chargingSessions);
-
-  const atStations = stationConditions(filters);
-  if (atStations.length > 0) {
-    conditions.push(...atStations);
-    return baseQuery
-      .innerJoin(chargingStations, eq(chargingSessions.stationId, chargingStations.id))
-      .where(conditions.length > 0 ? and(...conditions) : undefined)
-      .groupBy(sql`1`)
-      .orderBy(sql`1`);
-  }
-
-  return baseQuery
-    .where(conditions.length > 0 ? and(...conditions) : undefined)
+    .from(chargingSessions)
+    .where(and(...sessionConditions(filters)))
     .groupBy(sql`1`)
     .orderBy(sql`1`);
 }
 
 async function queryEnergyByStation(filters: Filters, noSite: string): Promise<EnergyByStation[]> {
-  const conditions = [...buildDateConditions(filters), ...stationConditions(filters)];
-
   const rows = await db
     .select({
       stationName: sql<string>`coalesce(${chargingStations.stationId}, ${chargingStations.id}::text)`,
@@ -126,7 +88,7 @@ async function queryEnergyByStation(filters: Filters, noSite: string): Promise<E
     .from(chargingSessions)
     .innerJoin(chargingStations, eq(chargingSessions.stationId, chargingStations.id))
     .leftJoin(sites, eq(chargingSessions.siteId, sites.id))
-    .where(conditions.length > 0 ? and(...conditions) : undefined)
+    .where(and(...sessionConditions(filters)))
     .groupBy(chargingStations.id, chargingStations.stationId, sites.name)
     .orderBy(sql`3 desc`);
 
@@ -134,8 +96,6 @@ async function queryEnergyByStation(filters: Filters, noSite: string): Promise<E
 }
 
 async function queryEnergyBySite(filters: Filters, noSite: string): Promise<EnergyBySite[]> {
-  const conditions = [...buildDateConditions(filters), ...stationConditions(filters)];
-
   const rows = await db
     .select({
       siteName: sql<string>`coalesce(${sites.name}, ${noSite})`,
@@ -146,7 +106,7 @@ async function queryEnergyBySite(filters: Filters, noSite: string): Promise<Ener
     .from(chargingSessions)
     .leftJoin(chargingStations, eq(chargingSessions.stationId, chargingStations.id))
     .leftJoin(sites, eq(chargingSessions.siteId, sites.id))
-    .where(conditions.length > 0 ? and(...conditions) : undefined)
+    .where(and(...sessionConditions(filters)))
     .groupBy(sites.id, sites.name)
     .orderBy(sql`2 desc`);
 
@@ -160,7 +120,7 @@ export async function generateEnergyReport(
   siteIds: ReportSiteScope,
 ): Promise<ReportGeneratorResult> {
   const tz = await getSystemTimezone();
-  const filters = parseFilters(rawFilters, siteIds, tz);
+  const filters = { ...readStationFilters(rawFilters, siteIds), timeZone: tz };
   const rl = reportLocale(language, format);
   const { common, columns } = rl.labels;
   const l = rl.labels.energy;

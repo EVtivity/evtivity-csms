@@ -8,6 +8,7 @@ import { TabPanel } from '@/components/ui/tab-panel';
 import { FormField } from '@/components/ui/form-field';
 import { Select } from '@/components/ui/select';
 import { SaveError } from '@/components/ui/field-error';
+import { InfoNote } from '@/components/ui/info-note';
 import { SaveButton } from '@/components/save-button';
 import { SavedMessage } from '@/components/saved-message';
 import { api } from '@/lib/api';
@@ -91,6 +92,13 @@ export function LocalControllerDelegationTab({
             ))}
           </Select>
         </FormField>
+        {controller.extension !== 'evtivity' && (
+          <InfoNote tone="warning">
+            {controller.delegatedPanelId != null
+              ? t('localControllers.delegation.extensionLost')
+              : t('localControllers.delegation.extensionRequired')}
+          </InfoNote>
+        )}
         {save.isError && <SaveError error={save.error} />}
         <div className="flex items-center gap-3">
           <SaveButton

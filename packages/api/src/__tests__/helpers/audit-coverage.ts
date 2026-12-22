@@ -92,6 +92,10 @@ export const AUDIT_COVERAGE: Readonly<Record<string, AuditCoverage>> = {
     audited: 'station',
     service: 'api/src/services/local-controller.service.ts',
   },
+  'PUT /local-controllers/:id/station-certificate-organization': {
+    audited: 'station',
+    service: 'api/src/services/local-controller.service.ts',
+  },
   'POST /local-controllers/:id/firmware-update': {
     audited: 'station',
     service: 'api/src/services/local-controller.service.ts',

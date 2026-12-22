@@ -12,6 +12,7 @@ import {
   reportStatusEnum,
   reportFrequencyEnum,
   chargingStations,
+  drivers,
   reportScheduleAuditLog,
   writeAudit,
 } from '@evtivity/database';
@@ -79,13 +80,15 @@ function withoutDates(filters: Record<string, unknown>): Record<string, unknown>
 
 interface NotFoundBody {
   error: string;
-  code: 'SITE_NOT_FOUND' | 'STATION_NOT_FOUND';
+  code: 'SITE_NOT_FOUND' | 'STATION_NOT_FOUND' | 'DRIVER_NOT_FOUND';
 }
 
 /**
  * The 404 for a site or station filter outside `scope` (null: all sites), or
  * null when the filters fit. A restricted scope never covers an unsited
- * station, and a station filter must name an existing station.
+ * station, and a station filter must name an existing station. A driver filter must name
+ * an existing driver, at any site as in the driver list: the report itself holds only
+ * the driver's sessions in `scope`.
  */
 async function filterScopeError(
   filters: Record<string, unknown>,
@@ -104,6 +107,14 @@ async function filterScopeError(
     if (station == null || !siteInScope(scope, station.siteId)) {
       return { error: 'Station not found', code: 'STATION_NOT_FOUND' };
     }
+  }
+  const driverId = filters['driverId'];
+  if (driverId != null) {
+    const [driver] =
+      typeof driverId === 'string'
+        ? await db.select({ id: drivers.id }).from(drivers).where(eq(drivers.id, driverId))
+        : [];
+    if (driver == null) return { error: 'Driver not found', code: 'DRIVER_NOT_FOUND' };
   }
   return null;
 }
@@ -173,7 +184,7 @@ const reportTypeItem = z
     filters: z
       .array(z.enum(REPORT_UI_FILTERS))
       .describe(
-        'Filters the type takes on top of the report period: siteId and stationId for station reports; periodBasis (issued or billing), status, recipientType, paymentMethod, groupBy (month or period) and refundSource for the finance reports',
+        'Filters the type takes on top of the report period: siteId and stationId for station reports; driverId for the reports that list drivers (sessions, driverActivity), only with drivers:read; periodBasis (issued or billing), status, recipientType, paymentMethod, groupBy (month or period) and refundSource for the finance reports',
       ),
   })
   .loose();
@@ -326,14 +337,15 @@ async function scheduleTypeVisibleTo(request: FastifyRequest): Promise<SQL | und
 
 /**
  * Whether the caller may produce, and so read, reports of the type: the type's own
- * permissions, a role ceiling that reaches the type's data (a Finance Manager gets no
+ * permissions (and drivers:read with a driver filter), a role ceiling that reaches the type's data (a Finance Manager gets no
  * station data report) and, for a finance report, access to every site.
  */
 async function requestMayProduceReport(
   request: FastifyRequest,
   reportType: string,
+  filters: Record<string, unknown> = {},
 ): Promise<boolean> {
-  for (const permission of reportRequiredPermissions(reportType)) {
+  for (const permission of reportRequiredPermissions(reportType, filters)) {
     if (!(await requestHasPermission(request, permission))) return false;
   }
   if (!(await requestMayUseReportType(request, reportType))) return false;
@@ -343,7 +355,7 @@ async function requestMayProduceReport(
 /**
  * Refuses a report the caller may not produce: 403 INSUFFICIENT_PERMISSIONS
  * without the report type's own permissions (revenue: payments:read, driver
- * activity: drivers:read), under a role ceiling without the type's data (the Finance
+ * activity: drivers:read) or, with a driver filter, without drivers:read, under a role ceiling without the type's data (the Finance
  * Manager and a station data report) or, for a finance report, without access to every site, 404
  * SITE_NOT_FOUND for a user with no site (its report would have an empty
  * scope, which would show to nobody but all-site users). Returns true
@@ -353,9 +365,10 @@ async function refuseReport(
   request: FastifyRequest,
   reply: FastifyReply,
   reportType: string,
+  filters: Record<string, unknown>,
   siteIds: readonly string[] | null,
 ): Promise<boolean> {
-  if (!(await requestMayProduceReport(request, reportType))) {
+  if (!(await requestMayProduceReport(request, reportType, filters))) {
     await reply
       .status(403)
       .send({ error: 'Insufficient permissions', code: 'INSUFFICIENT_PERMISSIONS' });
@@ -633,7 +646,7 @@ export function reportRoutes(app: FastifyInstance): void {
         tags: ['Reports'],
         summary: 'Queue a new report for generation',
         description:
-          "The report covers the requesting user's sites (all sites for an all-site user). A site or station filter outside them returns 404. Finance reports (invoices, outstandingInvoices, invoiceRevenue, invoiceTax, invoicePdfs, receivedPayments, refunds) cover company-wide money: they need access to every site (else 403) and refuse site and station filters. invoicePdfs answers 400 VALIDATION_ERROR when the filters select more than 2000 invoices.",
+          "The report covers the requesting user's sites (all sites for an all-site user). A site or station filter outside them returns 404. Finance reports (invoices, outstandingInvoices, invoiceRevenue, invoiceTax, invoicePdfs, receivedPayments, refunds) cover company-wide money: they need access to every site (else 403) and refuse site and station filters. Only sessions and driverActivity take a driverId filter: it needs drivers:read (else 403) and an existing driver (else 404); other types answer 400. invoicePdfs answers 400 VALIDATION_ERROR when the filters select more than 2000 invoices.",
         operationId: 'generateReport',
         security: [{ bearerAuth: [] }],
         body: zodSchema(generateBody),
@@ -643,9 +656,10 @@ export function reportRoutes(app: FastifyInstance): void {
           403: errorWith('The report type needs a permission the caller lacks', [
             ERROR_CODES.INSUFFICIENT_PERMISSIONS,
           ]),
-          404: errorWith('Site or station not found', [
+          404: errorWith('Site, station or driver not found', [
             ERROR_CODES.SITE_NOT_FOUND,
             ERROR_CODES.STATION_NOT_FOUND,
+            ERROR_CODES.DRIVER_NOT_FOUND,
           ]),
         },
       },
@@ -668,7 +682,7 @@ export function reportRoutes(app: FastifyInstance): void {
       // stations at them, and only users with those sites see the report. A
       // site or station filter outside them is refused as not found.
       const siteIds = await getUserSiteIds(user.userId);
-      if (await refuseReport(request, reply, body.reportType, siteIds)) return;
+      if (await refuseReport(request, reply, body.reportType, body.filters ?? {}, siteIds)) return;
       const period = body.reportPeriod ?? 'custom';
       assertReportPeriod(body.reportType, period, body.filters ?? {});
       const filters = await reportFiltersForPeriod(period, body.filters ?? {}, new Date());
@@ -821,7 +835,7 @@ export function reportRoutes(app: FastifyInstance): void {
         tags: ['Reports'],
         summary: 'Create a report schedule',
         description:
-          "The schedule's reports cover the creating user's sites (all sites for an all-site user), narrowed at each run to the creator's current sites. A site or station filter outside them returns 404.",
+          "The schedule's reports cover the creating user's sites (all sites for an all-site user), narrowed at each run to the creator's current sites. A site or station filter outside them returns 404. A driverId filter needs drivers:read (else 403), also of the schedule owner at each run.",
         operationId: 'createReportSchedule',
         security: [{ bearerAuth: [] }],
         body: zodSchema(createScheduleBody),
@@ -831,9 +845,10 @@ export function reportRoutes(app: FastifyInstance): void {
           403: errorWith('The report type needs a permission the caller lacks', [
             ERROR_CODES.INSUFFICIENT_PERMISSIONS,
           ]),
-          404: errorWith('Site or station not found', [
+          404: errorWith('Site, station or driver not found', [
             ERROR_CODES.SITE_NOT_FOUND,
             ERROR_CODES.STATION_NOT_FOUND,
+            ERROR_CODES.DRIVER_NOT_FOUND,
           ]),
         },
       },
@@ -847,7 +862,7 @@ export function reportRoutes(app: FastifyInstance): void {
       // the cron would later run on their behalf. The schedule keeps the
       // creator's sites as its scope.
       const siteIds = await getUserSiteIds(user.userId);
-      if (await refuseReport(request, reply, body.reportType, siteIds)) return;
+      if (await refuseReport(request, reply, body.reportType, body.filters ?? {}, siteIds)) return;
       assertSchedulable(body.reportType);
       const filters = body.filters ?? {};
       const reportPeriod = body.reportPeriod ?? 'custom';
@@ -911,7 +926,7 @@ export function reportRoutes(app: FastifyInstance): void {
         tags: ['Reports'],
         summary: 'Update a report schedule',
         description:
-          "Returns 404 SCHEDULE_NOT_FOUND for a schedule outside the site-restricted user's sites. The schedule's site scope never changes. A site or station filter outside the schedule's and the user's sites returns 404.",
+          "Returns 404 SCHEDULE_NOT_FOUND for a schedule outside the site-restricted user's sites. The schedule's site scope never changes. A site or station filter outside the schedule's and the user's sites returns 404. The caller becomes the owner, so a kept or new driverId filter needs drivers:read (else 403).",
         operationId: 'updateReportSchedule',
         security: [{ bearerAuth: [] }],
         body: zodSchema(updateScheduleBody),
@@ -925,6 +940,7 @@ export function reportRoutes(app: FastifyInstance): void {
             ERROR_CODES.SCHEDULE_NOT_FOUND,
             ERROR_CODES.SITE_NOT_FOUND,
             ERROR_CODES.STATION_NOT_FOUND,
+            ERROR_CODES.DRIVER_NOT_FOUND,
           ]),
         },
       },
@@ -946,20 +962,17 @@ export function reportRoutes(app: FastifyInstance): void {
         return;
       }
 
-      // The caller must be able to produce the report type the schedule keeps.
-      if (await refuseReport(request, reply, body.reportType ?? existing.reportType, null)) {
-        return;
-      }
-
       const storedFilters = (existing.filters as Record<string, unknown> | null) ?? {};
       const mergedType = body.reportType ?? existing.reportType;
-      assertSchedulable(mergedType);
       const mergedPeriod = body.reportPeriod ?? existing.reportPeriod;
       // A move to a relative period drops the fixed dates the schedule kept.
       const switchedToRelative =
         body.reportPeriod != null && body.reportPeriod !== 'custom' && body.filters == null;
       const mergedFilters =
         body.filters ?? (switchedToRelative ? withoutDates(storedFilters) : storedFilters);
+      // The caller must be able to produce the report the schedule keeps, its filters included.
+      if (await refuseReport(request, reply, mergedType, mergedFilters, null)) return;
+      assertSchedulable(mergedType);
       if (body.reportType != null || body.filters != null || body.reportPeriod != null) {
         assertReportPeriod(mergedType, mergedPeriod, mergedFilters);
         assertReportFilters(mergedType, mergedFilters);
@@ -1120,6 +1133,7 @@ export function reportRoutes(app: FastifyInstance): void {
             ERROR_CODES.SCHEDULE_NOT_FOUND,
             ERROR_CODES.SITE_NOT_FOUND,
             ERROR_CODES.STATION_NOT_FOUND,
+            ERROR_CODES.DRIVER_NOT_FOUND,
           ]),
         },
       },
@@ -1146,10 +1160,10 @@ export function reportRoutes(app: FastifyInstance): void {
         return;
       }
 
-      if (await refuseReport(request, reply, schedule.reportType, null)) return;
-
       const storedFilters =
         schedule.filters != null ? (schedule.filters as Record<string, unknown>) : {};
+      if (await refuseReport(request, reply, schedule.reportType, storedFilters, null)) return;
+
       const filters = await reportFiltersForPeriod(
         schedule.reportPeriod,
         storedFilters,

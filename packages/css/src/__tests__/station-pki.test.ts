@@ -246,10 +246,25 @@ describe('station-pki', () => {
     expect(csr.subject).toContain('O=CPO\\, Inc');
 
     const r = await root();
-    const issued = node(await leaf(r, await csr.publicKey.export(ALG, ['verify'])));
+    const issued = node(
+      await leaf(r, await csr.publicKey.export(csr.publicKey.algorithm, ['verify'])),
+    );
     expect(certificateMatchesPrivateKey(issued, privateKeyPem)).toBe(true);
     const unrelated = node(await leaf(r, (await keys()).publicKey));
     expect(certificateMatchesPrivateKey(unrelated, privateKeyPem)).toBe(false);
+  });
+
+  it('creates a P-384 station key, and a P-256 one for ISO 15118-2', async () => {
+    const curve = async (iso15118: boolean): Promise<string | undefined> => {
+      const { privateKeyPem } = await generateKeyPairAndCsr({
+        commonName: 'SN-1',
+        organizationName: 'CPO',
+        iso15118,
+      });
+      return crypto.createPrivateKey(privateKeyPem).asymmetricKeyDetails?.namedCurve;
+    };
+    expect(await curve(false)).toBe('secp384r1');
+    expect(await curve(true)).toBe('prime256v1');
   });
 
   it('verifies a base64 DER ECDSA SHA-256 signature', async () => {

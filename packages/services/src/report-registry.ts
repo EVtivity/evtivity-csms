@@ -19,12 +19,13 @@ export const TABLE_REPORT_FORMATS = [
 
 /**
  * The filters the dashboard offers for a report type (Generate and Schedules tabs), on
- * top of the report period. `siteId` and `stationId` narrow the station reports;
- * the finance reports take the others (`report-generators/finance-filters.ts`).
+ * top of the report period. `siteId` and `stationId` narrow the station reports,
+ * `driverId` those that list drivers; the finance reports take the others (`report-generators/finance-filters.ts`).
  */
 export const REPORT_UI_FILTERS = [
   'siteId',
   'stationId',
+  'driverId',
   'periodBasis',
   'status',
   'recipientType',
@@ -39,6 +40,12 @@ export type ReportUiFilter = (typeof REPORT_UI_FILTERS)[number];
 export const STATION_REPORT_UI_FILTERS = [
   'siteId',
   'stationId',
+] as const satisfies readonly ReportUiFilter[];
+
+/** The filters of the station reports that list drivers. */
+export const DRIVER_REPORT_UI_FILTERS = [
+  ...STATION_REPORT_UI_FILTERS,
+  'driverId',
 ] as const satisfies readonly ReportUiFilter[];
 
 export interface ReportGeneratorResult {

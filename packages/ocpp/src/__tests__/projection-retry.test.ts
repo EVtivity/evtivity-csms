@@ -7,8 +7,12 @@ vi.mock('@evtivity/database', async () => ({
   ...(await vi.importActual<Record<string, unknown>>('../../../database/src/lib/pg-errors.js')),
 }));
 
-const { PROJECTION_RETRY_DEFAULTS, projectionRetryDelayMs, runProjectionWithRetry } =
-  await import('../server/projection-retry.js');
+const {
+  PROJECTION_RETRY_DEFAULTS,
+  projectionRetryDelayMs,
+  runProjectionWithRetry,
+  TRANSACTION_RETRY,
+} = await import('../server/projection-retry.js');
 
 function connectionError(code: string): Error {
   return Object.assign(new Error(`write ${code} localhost:5433`), { code });
@@ -53,6 +57,14 @@ describe('runProjectionWithRetry', () => {
     const work = vi.fn().mockResolvedValue(undefined);
     expect(await run(work)).toBeNull();
     expect(work).toHaveBeenCalledTimes(1);
+  });
+
+  it('TRANSACTION_RETRY: finishes a transaction projection after a 35 s database outage at the shortest backoff', async () => {
+    const start = Date.now();
+    const work = vi.fn(async () => {
+      if (Date.now() - start < 35_000) throw connectionError('57P03');
+    });
+    expect(await run(work, { ...TRANSACTION_RETRY, random: () => 0 })).toBeNull();
   });
 
   it('runs again after a lost connection, after the backoff', async () => {

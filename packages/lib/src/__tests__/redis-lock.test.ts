@@ -1,7 +1,7 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { describe, it, expect, vi } from 'vitest';
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import type { Redis } from 'ioredis';
 import { withLock } from '../redis-lock.js';
 
@@ -108,9 +108,18 @@ describe('withLock', () => {
       } as unknown as Redis;
     }
 
+    // A controlled clock: with real timers a loaded machine delays the first renewal past
+    // the 30 ms lease, and the renewal error case then aborts.
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
     async function signalAfter(redis: Redis, waitMs: number): Promise<AbortSignal> {
       let seen: AbortSignal | undefined;
-      await withLock(
+      const run = withLock(
         redis,
         'k',
         async (signal) => {
@@ -119,6 +128,8 @@ describe('withLock', () => {
         },
         { ttlMs: 30, renewMs: 10 },
       );
+      await vi.advanceTimersByTimeAsync(waitMs);
+      await run;
       if (seen == null) throw new Error('fn did not run');
       return seen;
     }

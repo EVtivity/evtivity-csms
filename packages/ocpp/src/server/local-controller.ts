@@ -17,6 +17,8 @@ import {
   refreshLocalControllerReport,
   sendConfiguredFunctions,
   sendMemberList,
+  sendStationCertificateOrganization,
+  stationCertificateOrganizationToSend,
   type SendCommand,
 } from '@evtivity/services/local-controller-sync';
 
@@ -66,8 +68,10 @@ export async function flagUnregisteredLocalController(
 /**
  * After an Accepted BootNotification on a controller's own connection: read
  * its own variables (URL, ports, functions, the LCCertificate customization),
- * set its functions when they differ from the configured ones (F69), and
- * send its member list. Fail-open (P9): a controller that does not answer
+ * set its functions when they differ from the configured ones (F69), set its
+ * station certificate organization when it differs from the configured one
+ * (A00.FR.404; an older build without the variable gets none), and send its
+ * member list. Fail-open (P9): a controller that does not answer
  * keeps its stored list, admits only that list, and gets both again at its
  * next boot or membership change.
  */
@@ -80,7 +84,8 @@ export async function syncLocalControllerAfterBoot(
 ): Promise<void> {
   if (!(await isLocalControllerEnabled())) return;
   const [row] = await sql`
-    SELECT cs.onboarding_status, lc.configured_functions FROM charging_stations cs
+    SELECT cs.onboarding_status, lc.configured_functions, lc.configured_cso_name
+    FROM charging_stations cs
     JOIN local_controllers lc ON lc.station_id = cs.id
     WHERE cs.id = ${stationUuid} AND cs.kind = 'local_controller'
   `;
@@ -93,6 +98,13 @@ export async function syncLocalControllerAfterBoot(
   );
   if (report != null && reported !== configured) {
     await sendConfiguredFunctions(send, stationUuid, stationOcppId, configured, logger);
+  }
+  const csoName = stationCertificateOrganizationToSend(
+    row['configured_cso_name'] as string | null,
+    report,
+  );
+  if (csoName != null) {
+    await sendStationCertificateOrganization(send, stationUuid, stationOcppId, csoName, logger);
   }
   await sendMemberList(send, stationUuid, logger);
   // A restarted controller may run no zone configuration: the next load management

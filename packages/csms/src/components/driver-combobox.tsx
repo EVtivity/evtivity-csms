@@ -20,6 +20,9 @@ interface DriverComboboxProps {
   invalid?: boolean | undefined;
   /** Shows the picked driver read-only (a viewer who may not change it). */
   disabled?: boolean | undefined;
+  /** The search field text; a filter passes its "All" label. */
+  placeholder?: string | undefined;
+  /** The picked driver; with an empty name the name is read by id. */
   value: { id: string; name: string } | null;
   onSelect: (driver: { id: string; name: string } | null) => void;
 }
@@ -34,6 +37,7 @@ export function DriverCombobox({
   id,
   invalid,
   disabled,
+  placeholder,
   value,
   onSelect,
 }: DriverComboboxProps): React.JSX.Element {
@@ -49,7 +53,7 @@ export function DriverCombobox({
       onChange={(_driverId, driver) => {
         onSelect(driver == null ? null : { id: driver.id, name: driverName(driver) });
       }}
-      placeholder={t('tokens.searchDrivers')}
+      placeholder={placeholder ?? t('tokens.searchDrivers')}
       aria-label={t('tokens.searchDrivers')}
       pickedAriaLabel={id == null ? t('tokens.driver') : null}
       queryKey="drivers"

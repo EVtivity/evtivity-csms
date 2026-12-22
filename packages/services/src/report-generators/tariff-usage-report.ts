@@ -10,19 +10,22 @@ import { loadPdfBranding } from '../pdf-branding.js';
 import type { UiLanguage } from '@evtivity/lib/languages';
 import { csvRows, moneyCell, pdfRows } from './report-cells.js';
 import { reportLocale } from './report-locale.js';
-import { reportDay, reportDayBounds, reportFileName } from './report-dates.js';
+import { reportDayBounds, reportFileName } from './report-dates.js';
+import {
+  readStationFilters,
+  sessionFilterConditions,
+  type StationReportFilters,
+} from './station-filters.js';
 import { columnVisible } from '../report-registry.js';
 import type {
   ReportColumnAccess,
   ReportColumnKind,
   ReportGeneratorResult,
 } from '../report-registry.js';
-import { stationSiteInScope, type ReportSiteScope } from '../report-scope.js';
+import type { ReportSiteScope } from '../report-scope.js';
 
-interface Filters {
-  dateFrom?: string | undefined;
-  dateTo?: string | undefined;
-  scope: ReportSiteScope;
+interface Filters extends StationReportFilters {
+  /** The company time zone the report days start and end in. */
   timeZone: string;
 }
 
@@ -51,11 +54,12 @@ interface RawRow {
 function sessionConditions(filters: Filters): SQL[] {
   const { from, until } = reportDayBounds(filters.dateFrom, filters.dateTo, filters.timeZone);
   // Sessions of conformance test stations are never reported.
-  const conditions: SQL[] = [inOperatorStation(chargingSessions.stationId)];
+  const conditions: SQL[] = [
+    inOperatorStation(chargingSessions.stationId),
+    ...sessionFilterConditions(filters),
+  ];
   if (from != null) conditions.push(gte(chargingSessions.startedAt, from));
   if (until != null) conditions.push(lt(chargingSessions.startedAt, until));
-  const inScope = stationSiteInScope(chargingSessions.siteId, filters.scope);
-  if (inScope != null) conditions.push(inScope);
   return conditions;
 }
 
@@ -102,7 +106,9 @@ export async function queryTariffUsage(filters: Filters): Promise<TariffUsageRow
     split AS (
       SELECT s.id FROM s
       WHERE EXISTS (
-        SELECT 1 FROM jsonb_array_elements(coalesce(s.breakdown -> 'components', '[]'::jsonb)) c
+        SELECT 1 FROM jsonb_array_elements(
+          -- A cost not priced from a tariff stores "components": null.
+          coalesce(nullif(s.breakdown -> 'components', 'null'::jsonb), '[]'::jsonb)) c
         WHERE c ->> 'segment' IS NOT NULL)
     ),
     money AS (
@@ -158,12 +164,7 @@ export async function generateTariffUsageReport(
   access: ReportColumnAccess,
 ): Promise<ReportGeneratorResult> {
   const timeZone = await getSystemTimezone();
-  const filters: Filters = {
-    dateFrom: reportDay(rawFilters['dateFrom']),
-    dateTo: reportDay(rawFilters['dateTo']),
-    scope: siteIds,
-    timeZone,
-  };
+  const filters: Filters = { ...readStationFilters(rawFilters, siteIds), timeZone };
   const rl = reportLocale(language, format);
   const { common, columns } = rl.labels;
   const l = rl.labels.tariffUsage;

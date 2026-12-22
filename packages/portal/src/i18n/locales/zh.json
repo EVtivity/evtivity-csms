@@ -1157,6 +1157,7 @@
     "LOCAL_CONTROLLER_DISABLED": "本地控制器已在设置中关闭",
     "LOCAL_CONTROLLER_STRATEGY_UNSUPPORTED": "本地控制器仅支持平均分配和充电桩优先级",
     "LOCAL_CONTROLLER_VERSION_UNSUPPORTED": "请将本地控制器更新到兼容的版本",
+    "LOCAL_CONTROLLER_EXTENSION_UNSUPPORTED": "功率共享需要以 EVtivity 模式运行的 EVtivity Local Controller",
     "LOCAL_CONTROLLER_CA_NOT_CONFIGURED": "请先在设置中配置本地控制器 CA",
     "LOCAL_LIST_PUSH_IN_PROGRESS": "正在向此充电桩进行另一项推送。请稍后重试。"
   },

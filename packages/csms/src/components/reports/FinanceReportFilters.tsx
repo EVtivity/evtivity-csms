@@ -80,7 +80,12 @@ export function reportFiltersFor(
 }
 
 /** The dashboard filters every report type may take, finance and station filters together. */
-export const DASHBOARD_REPORT_FILTERS: readonly string[] = ['siteId', 'stationId', ...FILTER_KEYS];
+export const DASHBOARD_REPORT_FILTERS: readonly string[] = [
+  'siteId',
+  'stationId',
+  'driverId',
+  ...FILTER_KEYS,
+];
 
 export function FinanceReportFilters({
   idPrefix,

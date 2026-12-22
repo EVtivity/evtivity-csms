@@ -49,23 +49,29 @@ export async function handleStopTransaction(ctx: HandlerContext): Promise<Record
   // before an Ended.
   await projectionQueueFor(ctx.eventBus).settled([ctx.stationId], STATION_SETTLE_TIMEOUT_MS);
 
-  await ctx.eventBus.publish({
-    eventType: 'ocpp.TransactionEvent',
-    aggregateType: 'Transaction',
-    aggregateId: String(request.transactionId),
-    payload: {
-      stationId: ctx.stationId,
-      eventType: 'Ended',
-      triggerReason: request.reason ?? 'Local',
-      seqNo: 0,
-      transactionId: String(request.transactionId),
-      stoppedReason: request.reason,
-      timestamp: request.timestamp,
-      idToken: request.idTag,
-      tokenType: request.idTag != null ? 'ISO14443' : undefined,
-      meterStop: request.meterStop,
+  // Answered only once stored: the station deletes its copy on the answer. A
+  // failed store is a CALLERROR InternalError, and the station sends it again
+  // (2.1 E13.FR.02, 1.6 3.7.1).
+  await ctx.eventBus.publish(
+    {
+      eventType: 'ocpp.TransactionEvent',
+      aggregateType: 'Transaction',
+      aggregateId: String(request.transactionId),
+      payload: {
+        stationId: ctx.stationId,
+        eventType: 'Ended',
+        triggerReason: request.reason ?? 'Local',
+        seqNo: 0,
+        transactionId: String(request.transactionId),
+        stoppedReason: request.reason,
+        timestamp: request.timestamp,
+        idToken: request.idTag,
+        tokenType: request.idTag != null ? 'ISO14443' : undefined,
+        meterStop: request.meterStop,
+      },
     },
-  });
+    { requirePersisted: true },
+  );
 
   const response: Record<string, unknown> = {};
   if (request.idTag != null) {

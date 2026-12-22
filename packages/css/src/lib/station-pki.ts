@@ -171,12 +171,19 @@ export interface GeneratedKeyPairCsr {
   privateKeyPem: string;
 }
 
-/** New EC P-256 key pair and a PKCS#10 certificate signing request for it. */
+/**
+ * New EC key pair and a PKCS#10 certificate signing request for it. P-384 for a station
+ * certificate (OCA Security Advisory 2026-001); ISO 15118-2 requires P-256.
+ */
 export async function generateKeyPairAndCsr(subject: {
   commonName: string;
   organizationName: string;
+  iso15118?: boolean;
 }): Promise<GeneratedKeyPairCsr> {
-  const algorithm = { name: 'ECDSA', namedCurve: 'P-256', hash: 'SHA-256' } as const;
+  const algorithm =
+    subject.iso15118 === true
+      ? ({ name: 'ECDSA', namedCurve: 'P-256', hash: 'SHA-256' } as const)
+      : ({ name: 'ECDSA', namedCurve: 'P-384', hash: 'SHA-384' } as const);
   const keys = (await webcrypto.subtle.generateKey(algorithm, true, [
     'sign',
     'verify',

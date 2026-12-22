@@ -9,6 +9,7 @@ import {
   LOCAL_CONTROLLER_CERTIFICATE_EXPIRING_EVENT,
   notifyLocalControllerOperators,
 } from '@evtivity/services/local-controller-alerts';
+import { watchedLcCertificateExpiry } from '@evtivity/services/local-controller-certificate-expiry';
 import { ALL_TEMPLATES_DIRS } from '@evtivity/services/template-dirs';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -25,9 +26,21 @@ export function lcCertificateAlertStep(msLeft: number): number | null {
   return step;
 }
 
+interface LcCertificateRow {
+  station_id: string;
+  ocpp_id: string;
+  site_id: string | null;
+  dns_name: string;
+  certificate: string | null;
+  valid_to: Date | string;
+  certificate_alert_days: number | null;
+}
+
 /**
  * Alerts once per step when a Local Controller's server certificate
- * (LCCertificate) has 30, 14 and 7 days left (plan 8.3, F11): an error log
+ * (LCCertificate) has 30, 14 and 7 days left (plan 8.3, F11). The expiry is
+ * `watchedLcCertificateExpiry`: the earliest among the newest active
+ * certificate of each key type (EC and RSA, A00.FR.421). Each alert is an error log
  * line, a `localController.certificateExpiring` event for the CSMS, the
  * `localController.CertificateExpiring` email to the operators who manage the
  * controller's site, and the step stored on the controller so the next hourly
@@ -41,29 +54,30 @@ export async function lcCertificateExpiryAlerts(
   templatesDirs: readonly string[] = ALL_TEMPLATES_DIRS,
 ): Promise<number> {
   if (!(await isLocalControllerEnabled())) return 0;
-  const rows = await client<
-    {
-      station_id: string;
-      ocpp_id: string;
-      site_id: string | null;
-      dns_name: string;
-      valid_to: Date | string;
-      certificate_alert_days: number | null;
-    }[]
-  >`
-    SELECT DISTINCT ON (lc.station_id)
-           lc.station_id, cs.station_id AS ocpp_id, cs.site_id, lc.dns_name, sc.valid_to,
-           lc.certificate_alert_days
+  const certificates = await client<LcCertificateRow[]>`
+    SELECT lc.station_id, cs.station_id AS ocpp_id, cs.site_id, lc.dns_name, sc.certificate,
+           sc.valid_to, lc.certificate_alert_days
     FROM local_controllers lc
     JOIN charging_stations cs ON cs.id = lc.station_id
     JOIN station_certificates sc ON sc.station_id = lc.station_id
     WHERE sc.certificate_type = 'LCCertificate' AND sc.status = 'active'
       AND sc.valid_to IS NOT NULL
-    ORDER BY lc.station_id, sc.valid_to DESC
+    ORDER BY lc.station_id
   `;
+  const byController = new Map<string, LcCertificateRow[]>();
+  for (const row of certificates) {
+    const list = byController.get(row.station_id) ?? [];
+    list.push(row);
+    byController.set(row.station_id, list);
+  }
   let alerted = 0;
-  for (const row of rows) {
-    const validTo = new Date(row.valid_to);
+  for (const list of byController.values()) {
+    const [row] = list;
+    if (row == null) continue;
+    const validTo = watchedLcCertificateExpiry(
+      list.map((c) => ({ certificate: c.certificate, validTo: c.valid_to })),
+    );
+    if (validTo == null) continue;
     const step = lcCertificateAlertStep(validTo.getTime() - now.getTime());
     if (step == null) continue;
     if (row.certificate_alert_days != null && row.certificate_alert_days <= step) continue;

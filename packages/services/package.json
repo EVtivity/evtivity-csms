@@ -199,6 +199,9 @@
     "./local-controller-alerts": {
       "import": "./src/local-controller-alerts.ts"
     },
+    "./local-controller-certificate-expiry": {
+      "import": "./src/local-controller-certificate-expiry.ts"
+    },
     "./local-controller-zone": {
       "import": "./src/local-controller-zone.ts"
     },

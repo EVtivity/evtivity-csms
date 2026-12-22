@@ -660,7 +660,11 @@ export {
   stationScreenWelcome,
 } from './station-message-defaults.js';
 export type { StationMessageLanguage } from './station-message-defaults.js';
-export { dispatchOneShotStationMessage, clearStationMessage } from './station-message-dispatch.js';
+export {
+  dispatchOneShotStationMessage,
+  clearStationMessage,
+  STATION_MESSAGE_NOT_IMPLEMENTED_SLOT,
+} from './station-message-dispatch.js';
 export type {
   OneShotStationMessageOptions,
   ClearStationMessageOptions,
@@ -772,12 +776,18 @@ export type {
 export {
   MOBILE_APP_URL_SCHEMES_KEY,
   MOBILE_APP_ANDROID_PACKAGES_KEY,
+  MOBILE_APP_IOS_APP_IDS_KEY,
+  MOBILE_APP_ANDROID_APP_LINKS_KEY,
   isAppUrlScheme,
   isAndroidPackageName,
+  isIosAppId,
+  isSha256CertFingerprint,
   isMobileAppSettingKey,
   parseMobileAppList,
+  parseAndroidAppLinks,
+  parseMobileAppSetting,
 } from './mobile-app.js';
-export type { MobileAppConfig } from './mobile-app.js';
+export type { MobileAppConfig, MobileAppLinkConfig, AndroidAppLink } from './mobile-app.js';
 
 export {
   findTemplateTargetConfiguration,

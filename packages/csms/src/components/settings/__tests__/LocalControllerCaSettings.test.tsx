@@ -54,6 +54,7 @@ const CONFIGURED = {
   validFrom: '2026-12-15T00:00:00.000Z',
   validTo: '2036-12-15T00:00:00.000Z',
   certificate: '-----BEGIN CERTIFICATE-----\nAA==\n-----END CERTIFICATE-----',
+  weakCurve: false,
 };
 const NOT_CONFIGURED = {
   configured: false,
@@ -65,6 +66,7 @@ const NOT_CONFIGURED = {
   validFrom: null,
   validTo: null,
   certificate: null,
+  weakCurve: false,
 };
 
 function setup(): void {
@@ -89,6 +91,13 @@ describe('Local Controller CA card', () => {
     expect(await screen.findByText('settings.localControllerCa.configured')).toBeTruthy();
     expect(screen.getByText(CONFIGURED.subject)).toBeTruthy();
     expect(screen.queryByLabelText('settings.localControllerCa.privateKeyPem')).toBeNull();
+  });
+
+  it.each([true, false])('advises to replace a P-256 CA only (weakCurve %s)', async (weakCurve) => {
+    apiMock.get.mockResolvedValue({ ...CONFIGURED, weakCurve });
+    setup();
+    await screen.findByText('settings.localControllerCa.configured');
+    expect(screen.queryByText('settings.localControllerCa.weakCurve') != null).toBe(weakCurve);
   });
 
   it('generates a CA with the fresh proof', async () => {

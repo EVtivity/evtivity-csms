@@ -231,6 +231,8 @@ export function buildCssConfigDefaults(input: CssConfigDefaultsInput): CssConfig
     t('TxCtrlr.SupportedLimits', 'MaxEnergy,MaxTime,MaxCost', true),
     t('MonitoringCtrlr.Enabled', 'true', false),
     t('SmartChargingCtrlr.Enabled', 'true', false),
+    // Required by OCPP 2.x (2.10.4): a Local Controller places its limit at this level.
+    t('SmartChargingCtrlr.ProfileStackLevel', '5', true),
     t('SmartChargingCtrlr.RateUnit', 'A,W', true),
     t('SmartChargingCtrlr.SupportedAdditionalPurposes', '', true),
     t('SmartChargingCtrlr.SupportsFeature#UseLocalTime', 'false', true),

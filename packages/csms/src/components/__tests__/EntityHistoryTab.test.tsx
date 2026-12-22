@@ -18,7 +18,7 @@ vi.mock('@/lib/timezone', () => ({
   formatDateTime: (d: Date) => d.toISOString(),
 }));
 
-import { EntityHistoryTab } from '../EntityHistoryTab';
+import { actorDisplay, EntityHistoryTab } from '../EntityHistoryTab';
 
 function renderTab(element: React.JSX.Element, url = '/'): void {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -38,6 +38,18 @@ afterEach(() => {
 });
 
 describe('EntityHistoryTab', () => {
+  it('shows a security profile upgrade by its label and any other actor label as stored', () => {
+    const actor = (actorLabel: string): string =>
+      actorDisplay(
+        ((key: string) => key) as never,
+        { actor: 'ocpp', actorLabel } as Parameters<typeof actorDisplay>[1],
+      );
+    expect(actor('security_profile_upgraded')).toBe(
+      'stations.connectionEvents.security_profile_upgraded',
+    );
+    expect(actor('ops@example.com')).toBe('ops@example.com');
+  });
+
   it('lists every row of one entity type', async () => {
     renderTab(<EntityHistoryTab entityType="report_schedule" entityId={null} />);
     await waitFor(() => {

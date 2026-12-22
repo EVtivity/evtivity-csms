@@ -64,6 +64,8 @@ export interface LcOperatorCaInfo {
   validTo: string;
   /** PEM certificate (public), the one stations install as CSMSRootCertificate. */
   certificate: string;
+  /** The key is ECDSA P-256, which OCA advises to replace (advisory 2026-001). */
+  weakCurve: boolean;
 }
 
 interface SigningAlgorithm {
@@ -205,7 +207,8 @@ export function lcOperatorCaBundleProblem(ca: LcOperatorCa): string | null {
 }
 
 /**
- * Generates a CA: an ECDSA P-256 key pair and a self-signed certificate valid
+ * Generates a CA: an ECDSA P-384 key pair (OCA Security Advisory 2026-001 asks
+ * to move away from P-256) and a self-signed certificate valid
  * for 10 years, basicConstraints CA (path length 0: it signs only leaf
  * certificates), keyCertSign, and Name Constraints permitting only DNS names
  * under the controller domain suffix.
@@ -217,7 +220,7 @@ export async function generateLcOperatorCa(
   const suffix = dnsSuffix.toLowerCase();
   const suffixProblem = lcDnsSuffixProblem(suffix);
   if (suffixProblem != null) throw new Error(suffixProblem);
-  const algorithm = { name: 'ECDSA', namedCurve: 'P-256', hash: 'SHA-256' };
+  const algorithm = { name: 'ECDSA', namedCurve: 'P-384', hash: 'SHA-384' };
   const keys = (await webcrypto.subtle.generateKey(algorithm, true, [
     'sign',
     'verify',
@@ -366,6 +369,9 @@ export function describeLcOperatorCa(ca: LcOperatorCa): LcOperatorCaInfo {
     validFrom: cert.notBefore.toISOString(),
     validTo: cert.notAfter.toISOString(),
     certificate: ca.certificate,
+    weakCurve:
+      new crypto.X509Certificate(ca.certificate).publicKey.asymmetricKeyDetails?.namedCurve ===
+      'prime256v1',
   };
 }
 

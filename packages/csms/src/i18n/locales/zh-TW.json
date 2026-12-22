@@ -1452,7 +1452,18 @@
     "securityEventsHidden": "充電樁安全事件僅向擁有安全事件權限的使用者顯示。此日誌列出連線事件。",
     "noSecurityLogs": "沒有安全事件記錄",
     "eventType": "事件",
-    "eventTypePlaceholder": "例如：TamperDetectionActivated",
+    "eventTypePlaceholder": "例如：充電樁已啟動",
+    "connectionEvents": {
+      "auth_failed": "身分驗證失敗",
+      "password_changed": "密碼已變更",
+      "credentials_rotated": "憑證已輪換",
+      "security_profile_change_sent": "安全設定檔變更已傳送",
+      "security_profile_upgraded": "安全設定檔已升級",
+      "simulator_self_healed": "模擬器標記已清除",
+      "simulator_conflict": "模擬器衝突",
+      "connected": "已連線",
+      "disconnected": "已中斷連線"
+    },
     "securityLogSource": "來源",
     "securityLogSourceConnection": "驗證 / 連線",
     "securityLogSourceSecurity": "OCPP 安全",
@@ -3951,7 +3962,7 @@
     "companyCountryNone": "未設定",
     "companyCountryUnknown": "已儲存的國家「{{value}}」不是已知國家。請從清單中選擇國家。",
     "companyPortalUrl": "駕駛員入口網站網址",
-    "companyPortalUrlHint": "用於 QR 碼、付款返回頁面以及登入頁面連結的駕駛員入口網站位址。請輸入不含查詢或片段的 https 位址，例如 https://portal.example.com（正式環境中僅 localhost 可使用 http）。如果入口網站只在此位址運作，也請將其來源加入 CORS_ORIGIN。通行金鑰、含有一次性代碼的電子郵件連結（重設密碼、帳戶啟用、電子郵件驗證、邀請、收款設定）以及付款終端機收據連結仍使用部署的 PORTAL_URL。此欄位為空時，所有連結都使用 PORTAL_URL。",
+    "companyPortalUrlHint": "用於 QR 碼、付款返回頁面以及登入頁面連結的駕駛員入口網站位址。請輸入不含查詢或片段的 https 位址，例如 https://portal.example.com（正式環境中僅 localhost 可使用 http）。如果入口網站只在此位址運作，也請將其來源加入 CORS_ORIGIN。通行金鑰、含有一次性代碼的電子郵件連結（重設密碼、帳戶啟用、電子郵件驗證、邀請、收款設定）以及付款終端機收據連結仍使用部署的 PORTAL_URL。此欄位為空時，所有連結都使用 PORTAL_URL。請輸入入口網站的基礎位址，而不是 /login 等頁面。同一位址也用作行動應用程式的通用連結（Universal Link）和應用程式連結（App Link）：如果手機已安裝該應用程式且該應用程式已針對此網域驗證，則開啟應用程式，否則開啟網頁入口網站。這需要公開網域上的 https、/.well-known/ 下的兩個檔案（部署設定 mobile.app.iosAppIds 和 mobile.app.androidAppLinks），以及每個品牌應用程式建置中列出的該網域。區域網路中的 http 位址一律在瀏覽器中開啟。",
     "companyPortalUrlInvalid": "請輸入 http 或 https 位址（例如 https://portal.example.com），不含查詢或片段，或將此欄位留空。",
     "companyPortalUrlProofHint": "將位址改為其他主機需要重新確認，因為駕駛員連結和充電樁 QR 碼隨後會指向該位址。",
     "companyLogo": "標誌",
@@ -4991,7 +5002,7 @@
       "notConfigured": "未設定",
       "generate": "產生 CA",
       "upload": "上傳 CA",
-      "generateDescription": "建立一個新的 ECDSA P-256 CA，有效期 10 年。其私密金鑰加密保存在 CSMS 中，永不顯示。",
+      "generateDescription": "建立一個新的 ECDSA P-384 CA，有效期 10 年。其私密金鑰加密保存在 CSMS 中，永不顯示。",
       "uploadDescription": "保存您自己的 CA 憑證及其私密金鑰。憑證必須是可簽發憑證的 CA，且至少還有 90 天有效期。金鑰加密保存，永不顯示。",
       "replaceWarning": "這將取代已保存的 CA。請先在充電樁上安裝新的 CA 憑證，然後更換每個控制器的憑證。舊 CA 簽發的憑證在到期前仍然有效。",
       "subject": "主體",
@@ -5004,6 +5015,7 @@
       "privateKeyPem": "私密金鑰 (PEM)",
       "privateKeyHelp": "未加密的 PEM 金鑰：ECDSA P-256、P-384、P-521 或至少 2048 位元的 RSA。",
       "proofHint": "請確認您的身分以變更 CA。",
+      "weakCurve": "此 CA 使用 ECDSA P-256 金鑰。Open Charge Alliance 建議改用 P-384。請在方便時產生新的 CA：更換控制器憑證之前，充電樁必須先信任新的 CA。",
       "trustHint": "充電樁必須信任此 CA 才能接受控制器憑證：在控制器頁面使用「在成員上安裝 CA」將其安裝為 CSMS 根憑證，或在充電樁上安裝。",
       "saved": "本地控制器 CA 已保存。",
       "dnsSuffix": "控制器網域後綴",
@@ -5907,6 +5919,7 @@
     "LOCAL_CONTROLLER_DISABLED": "本地控制器已在設定中關閉",
     "LOCAL_CONTROLLER_STRATEGY_UNSUPPORTED": "本地控制器僅支援平均分配與充電樁優先順序",
     "LOCAL_CONTROLLER_VERSION_UNSUPPORTED": "請將本地控制器更新至相容的版本",
+    "LOCAL_CONTROLLER_EXTENSION_UNSUPPORTED": "功率共享需要以 EVtivity 模式執行的 EVtivity Local Controller",
     "LOCAL_CONTROLLER_CA_NOT_CONFIGURED": "請先在設定中設定本地控制器 CA",
     "LOCAL_LIST_PUSH_IN_PROGRESS": "正在向此充電樁進行另一項推送。請稍後重試。"
   },
@@ -5958,6 +5971,7 @@
     "dateRange": "日期範圍",
     "site": "充電站",
     "station": "充電樁",
+    "driver": "駕駛員",
     "generate": "生成報告",
     "download": "下載",
     "deleteReport": "刪除報告",
@@ -10171,6 +10185,13 @@
     }
   },
   "localControllers": {
+    "password": {
+      "title": "CSMS 密碼",
+      "description": "控制器登入此 CSMS 時使用的密碼（安全設定檔 2）。",
+      "confirm": "這會為 {{name}} 建立新密碼並傳送至控制器。控制器接受新密碼後，舊密碼立即失效，其啟動檔中的密碼也同樣失效。",
+      "changed": "控制器已接受新密碼。",
+      "offline": "控制器必須在線上才能接收新密碼。"
+    },
     "title": "本地控制器",
     "subtitle": "轉發充電樁通訊的充電站閘道，在 CSMS 無法存取時保持充電站運作。",
     "create": "註冊本地控制器",
@@ -10202,7 +10223,8 @@
       "lastMessage": "最後訊息",
       "stationUrl": "充電樁連線位址",
       "functions": "功能",
-      "connection": "自身連線"
+      "connection": "自身連線",
+      "extension": "擴充"
     },
     "new": {
       "title": "註冊本地控制器",
@@ -10217,6 +10239,7 @@
       "passwordHelp": "控制器啟動檔案中的調試密碼，16 到 40 個字元。",
       "passwordInvalid": "請使用 16 到 40 個字母、數字及 * - _ = : + | @ .",
       "profile3Help": "在控制器連線之前，在其充電樁頁面上安裝其用戶端憑證。",
+      "modeHelp": "要使用功率共享和滯留訊息報告，EVtivity Local Controller 必須以 EVtivity 模式執行（在其引導檔案中設定 mode: \"evtivity\"）。遵循 OCA 本地控制器說明的其他廠商本地控制器可以連線，但功能較少。",
       "submit": "註冊本地控制器"
     },
     "detail": {
@@ -10240,7 +10263,9 @@
       "acceptedAt": "上次接受於 {{time}}",
       "accepted": "控制器已接受成員清單。",
       "rejected": "控制器拒絕了成員清單。",
-      "unreachable": "無法連線控制器。它連線後會收到該清單。"
+      "unreachable": "無法連線控制器。它連線後會收到該清單。",
+      "notApplicable": "此控制器未執行 EVtivity 擴充。它自行維護允許接入的充電樁清單。CSMS 仍會檢查透過它連線的每個充電樁自己的密碼或憑證。",
+      "not_applicable": "此控制器未執行 EVtivity 擴充，因此未傳送成員清單。"
     },
     "certificate": {
       "title": "伺服器憑證",
@@ -10292,7 +10317,9 @@
       "description": "由控制器管理其充電樁的配電盤。CSMS 隨後為該配電盤向控制器傳送一個功率預算。",
       "panel": "委派配電盤",
       "help": "配電盤下的每個充電樁都必須是成員，且充電站必須使用平均分配或充電樁優先順序。",
-      "none": "無委派配電盤"
+      "none": "無委派配電盤",
+      "extensionRequired": "只有以 EVtivity 模式執行的 EVtivity Local Controller 才能接管委派的配電盤。",
+      "extensionLost": "此控制器目前未回報 EVtivity 擴充。在它回報目前的區域狀態之前，CSMS 以委派配電盤的全部容量計算。"
     },
     "station": {
       "join": "透過本地控制器連線",
@@ -10338,6 +10365,26 @@
         "Proxy": "代理"
       }
     },
+    "csoName": {
+      "title": "充電樁憑證組織",
+      "description": "設定後，控制器僅在安全設定檔 3 充電樁的用戶端憑證指明此組織 (O) 時才接納該充電樁。留空則不檢查。",
+      "edit": "編輯組織",
+      "editTitle": "編輯充電樁憑證組織",
+      "editDescription": "離線的控制器會在下次啟動時收到變更。",
+      "label": "組織 (O)",
+      "help": "請完全依照充電樁用戶端憑證中的寫法輸入組織，最多 64 個可列印 ASCII 字元。",
+      "configured": "由 CSMS 設定",
+      "reported": "控制器回報",
+      "none": "不檢查",
+      "notReported": "未回報",
+      "differs": "控制器回報的組織與 CSMS 設定的不同。它會在下次啟動時再次收到該設定，或請再次儲存。",
+      "notConfirmed": "控制器尚未確認此組織，因此不會據此檢查成員憑證。不支援此設定的控制器版本會拒絕它。",
+      "invalid": "最多使用 64 個可列印 ASCII 字元。",
+      "accepted": "控制器已接受該組織",
+      "rejected": "控制器拒絕了該組織",
+      "unreachable": "控制器未回應",
+      "offline": "已儲存。控制器會在下次啟動時收到。"
+    },
     "held": {
       "title_one": "控制器暫存了 {{count}} 則交易訊息",
       "title_other": "控制器暫存了 {{count}} 則交易訊息",
@@ -10368,6 +10415,11 @@
       "accepted": "控制器已接受更新。",
       "rejected": "控制器拒絕了更新。",
       "unreachable": "控制器未連線。"
+    },
+    "extension": {
+      "evtivity": "EVtivity 模式",
+      "standard": "OCA 標準",
+      "unknown": "尚未知道"
     }
   }
 }

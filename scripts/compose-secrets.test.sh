@@ -361,6 +361,14 @@ out="$(start "$work/s1/grants/redis" REDIS_CSS_PASSWORD=css-dev-password)"
 check "start.sh warns on a published password" yes "$([[ "$out" == *"password of css is a published"* ]] && echo yes || echo no)"
 check "start.sh starts with a published password" yes "$(started "$out")"
 check "start.sh warning holds no value" no "$([[ "$out" == *css-dev-password* ]] && echo yes || echo no)"
+# A restart keeps /tmp: the file of the last start, owned by redis, is replaced by
+# a new one, never reopened (the hard link keeps its inode from being reused).
+out="$(docker run --rm --network none -v "$ROOT/docker/redis:/usr/local/etc/redis:ro" \
+  -v "$work/s1/grants/redis:/run/evtivity-secrets:ro" --entrypoint sh "$redis_image" \
+  -c 'acl=/tmp/users.acl; echo old > $acl; chown redis:redis $acl; ln $acl /tmp/old
+    timeout 3 sh /usr/local/etc/redis/start.sh > /dev/null 2>&1
+    [ "$(cat /tmp/old)" = old ] && grep -q "^user api " $acl && stat -c %U $acl' 2>&1)" || true
+check "start.sh replaces the ACL file of the last start" redis "$out"
 
 # --- docker-compose.yml ----------------------------------------------------------
 
@@ -376,7 +384,8 @@ render() { # <output> [VAR=value...]
 render "$work/config.json"
 check "docker compose config renders with no .env" 0 $?
 render "$work/config-env.json" JWT_SECRET=env-jwt-value-0123456789abcdef0123456789 \
-  SETTINGS_ENCRYPTION_KEY=env-settings-value-0123456789abcdef01 REDIS_OCPP_PASSWORD=env-ocpp-password
+  SETTINGS_ENCRYPTION_KEY=env-settings-value-0123456789abcdef01 REDIS_OCPP_PASSWORD=env-ocpp-password \
+  SMTP_HOST=smtp.example.com
 
 node - "$ROOT" "$work/config.json" "$work/config-env.json" <<'EOF'
 const fs = require('node:fs');
@@ -534,6 +543,10 @@ check(
 check('.env Redis password reaches secrets-setup', withEnv.services['secrets-setup'].environment.REDIS_OCPP_PASSWORD === 'env-ocpp-password');
 check('.env Redis password reaches ocpp', withEnv.services.ocpp.environment.COMPOSE_REDIS_PASSWORD === 'env-ocpp-password');
 check('.env Redis password reaches redis', withEnv.services.redis.environment.REDIS_OCPP_PASSWORD === 'env-ocpp-password');
+for (const svc of ['api', 'ocpp', 'worker']) {
+  check(`${svc} sends mail to Mailpit by default`, config.services[svc].environment.SMTP_HOST === 'mailpit');
+  check(`.env SMTP_HOST reaches ${svc}`, withEnv.services[svc].environment.SMTP_HOST === 'smtp.example.com');
+}
 
 console.log(`compose config: ${passes} passed, ${failures} failed`);
 process.exit(failures === 0 ? 0 : 1);

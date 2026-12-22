@@ -8,7 +8,7 @@ import { domainEvents } from './schema/events.js';
 
 export class PgEventPersistence implements EventPersistence {
   async persist(event: DomainEvent): Promise<void> {
-    await db.insert(domainEvents).values({
+    const row = {
       eventType: event.eventType,
       aggregateType: event.aggregateType,
       aggregateId: event.aggregateId,
@@ -18,6 +18,13 @@ export class PgEventPersistence implements EventPersistence {
       payload: maskUrlPasswords(event.payload),
       metadata: event.metadata ?? null,
       occurredAt: event.occurredAt ?? new Date(),
-    });
+    };
+    try {
+      await db.insert(domainEvents).values(row);
+    } catch (err: unknown) {
+      // Drizzle's error text lists the query parameters: the event with its RFID card number,
+      // which the callers log. The database error underneath says what failed.
+      throw err instanceof Error && err.cause instanceof Error ? err.cause : err;
+    }
   }
 }

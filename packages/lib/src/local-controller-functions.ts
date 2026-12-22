@@ -15,6 +15,13 @@ export const LOCAL_CONTROLLER_FUNCTIONS = [
 export type LocalControllerFunction = (typeof LOCAL_CONTROLLER_FUNCTIONS)[number];
 
 /**
+ * The functions the CSMS assumes for a controller that reports no
+ * `LocalController.Functions` value (OCA "Local Controllers in OCPP 2.x"
+ * v1.0, LC.014).
+ */
+export const ASSUMED_LOCAL_CONTROLLER_FUNCTIONS: LocalControllerFunction = 'Proxy';
+
+/**
  * The functions a newly registered controller gets (F69): the smallest set
  * that answers members while the CSMS is unreachable (the local list and the
  * authorization cache), never Proxy.

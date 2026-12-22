@@ -35,6 +35,12 @@ import {
   reportFiltersFor,
   type FinanceFilterValues,
 } from '@/components/reports/FinanceReportFilters';
+import {
+  STATION_FILTER_KEYS,
+  StationReportFilters,
+  readStationFilterValues,
+  type StationFilterValues,
+} from '@/components/reports/StationReportFilters';
 import { ReportPeriodField } from '@/components/reports/ReportPeriodField';
 import type { ReportPeriod } from '@evtivity/lib/report-period';
 import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
@@ -92,6 +98,7 @@ export function SchedulesTab(): React.JSX.Element {
   const [dateTo, setDateTo] = useState('');
   const [reportPeriod, setReportPeriod] = useState<ReportPeriod>('custom');
   const [financeFilters, setFinanceFilters] = useState<FinanceFilterValues>({});
+  const [stationFilters, setStationFilters] = useState<StationFilterValues>({});
   const [hasSubmitted, setHasSubmitted] = useState(false);
 
   const {
@@ -198,6 +205,7 @@ export function SchedulesTab(): React.JSX.Element {
     setDateTo('');
     setReportPeriod('custom');
     setFinanceFilters({});
+    setStationFilters({});
     setHasSubmitted(false);
     createMutation.reset();
     updateMutation.reset();
@@ -228,6 +236,7 @@ export function SchedulesTab(): React.JSX.Element {
     setDateTo(schedule.filters?.['dateTo'] ?? '');
     setReportPeriod(schedule.reportPeriod);
     setFinanceFilters(readFinanceFilterValues(schedule.filters));
+    setStationFilters(readStationFilterValues(schedule.filters));
     setDialogOpen(true);
   }
 
@@ -248,12 +257,12 @@ export function SchedulesTab(): React.JSX.Element {
     e.preventDefault();
     setHasSubmitted(true);
     if (Object.keys(scheduleErrors).length > 0 || selectedType === '') return;
-    // An edit keeps the schedule's other filters; only Custom sends dates.
+    // An edit keeps the schedule's filters the form does not show; only Custom sends dates.
+    const shown: readonly string[] = ['dateFrom', 'dateTo', ...STATION_FILTER_KEYS];
     const base: Record<string, string> = Object.fromEntries(
-      Object.entries(editingSchedule?.filters ?? {}).filter(
-        ([key]) => key !== 'dateFrom' && key !== 'dateTo',
-      ),
+      Object.entries(editingSchedule?.filters ?? {}).filter(([key]) => !shown.includes(key)),
     );
+    Object.assign(base, stationFilters);
     if (reportPeriod === 'custom') {
       if (dateFrom) base['dateFrom'] = dateFrom;
       if (dateTo) base['dateTo'] = dateTo;
@@ -532,6 +541,13 @@ export function SchedulesTab(): React.JSX.Element {
                 typeFilters={typeFilters}
                 values={financeFilters}
                 onChange={setFinanceFilters}
+              />
+
+              <StationReportFilters
+                idPrefix="schedule"
+                typeFilters={typeFilters}
+                values={stationFilters}
+                onChange={setStationFilters}
               />
 
               <ReportPeriodField

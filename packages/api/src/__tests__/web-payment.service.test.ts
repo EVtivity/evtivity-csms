@@ -553,6 +553,16 @@ describe('validateQrCodeUrl', () => {
     });
   });
 
+  it('accepts the code on the browser-only portal path the mobile app opens (/web/qr/...)', async () => {
+    dbResults = [[config], [{ id: 'evs_1' }]];
+    const totp = totpV1(params, NOW);
+    expect(await validateQrCodeUrl(url(`/web/qr/CS-1/1/${totp}/v1`), NOW)).toEqual({
+      valid: true,
+      stationId: 'CS-1',
+      evseId: 1,
+    });
+  });
+
   it('gives the hold the start of the scanned code interval, the same for a repeated scan', async () => {
     const totp = totpV1(params, NOW);
     const intervalStart = Math.floor(NOW / 1000 / 30) * 30 * 1000;

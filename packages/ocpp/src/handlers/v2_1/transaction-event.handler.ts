@@ -101,57 +101,69 @@ export async function handleTransactionEvent(
       ? await raiseCeilingAtCostLimit(ctx, transactionId)
       : false;
 
-  await ctx.eventBus.publish({
-    eventType: 'ocpp.TransactionEvent',
-    aggregateType: 'Transaction',
-    aggregateId: request.transactionInfo.transactionId,
-    payload: {
-      stationId: ctx.stationId,
-      stationDbId: ctx.stationDbId,
-      eventType: request.eventType,
-      triggerReason: request.triggerReason,
-      seqNo: request.seqNo,
-      transactionId: request.transactionInfo.transactionId,
-      chargingState: request.transactionInfo.chargingState,
-      stoppedReason: request.transactionInfo.stoppedReason,
-      timestamp: request.timestamp,
-      idToken: request.idToken?.idToken,
-      tokenType: request.idToken?.type,
-      ...(vehicleId != null ? { vehicleId } : {}),
-      evseId: request.evse?.id ?? 0,
-      connectorId: request.evse?.connectorId,
-      reservationId: request.reservationId,
-      // F01.FR.25, F02.FR.01: the first event after a RequestStartTransaction
-      // carries its remoteStartId (a cable-first transaction the driver
-      // started from the portal links to its remote start by it).
-      ...(request.transactionInfo.remoteStartId != null
-        ? { remoteStartId: request.transactionInfo.remoteStartId }
-        : {}),
-      ...(meterStopWh != null ? { meterStop: meterStopWh } : {}),
-      // Queued while offline (E04.FR.03): history that never sets the live
-      // connector status.
-      ...(request.offline === true ? { offline: true } : {}),
-      ...(request.numberOfPhasesUsed != null
-        ? { numberOfPhasesUsed: request.numberOfPhasesUsed }
-        : {}),
-      ...(request.eventType === 'Ended' && cost?.calculated === true
-        ? { finalCostCents: cost.totalCostCents }
-        : {}),
-      ...(accountCeilingRaised ? { accountCeilingRaised: true } : {}),
-      // Local cost calculation (I08.FR.22, I11.FR.07, I12): the tariff the
-      // station applies and the cost it calculated, recorded on the session
-      // and compared with the CSMS cost (station-cost.ts).
-      ...(request.transactionInfo.tariffId != null
-        ? { stationTariffId: request.transactionInfo.tariffId }
-        : {}),
-      ...(request.costDetails != null ? { costDetails: request.costDetails } : {}),
-      // 2.1: the EV battery preconditioning status, reported to bus depot
-      // systems (features/vdv-463.md).
-      ...(request.preconditioningStatus != null
-        ? { preconditioningStatus: request.preconditioningStatus }
-        : {}),
+  // Answered only once stored: the station deletes its copy on the answer. A
+  // failed store is a CALLERROR InternalError, and the station sends it again
+  // (2.1 E13.FR.02, 1.6 3.7.1).
+  await ctx.eventBus.publish(
+    {
+      eventType: 'ocpp.TransactionEvent',
+      aggregateType: 'Transaction',
+      aggregateId: request.transactionInfo.transactionId,
+      payload: {
+        stationId: ctx.stationId,
+        stationDbId: ctx.stationDbId,
+        eventType: request.eventType,
+        triggerReason: request.triggerReason,
+        seqNo: request.seqNo,
+        transactionId: request.transactionInfo.transactionId,
+        chargingState: request.transactionInfo.chargingState,
+        stoppedReason: request.transactionInfo.stoppedReason,
+        timestamp: request.timestamp,
+        idToken: request.idToken?.idToken,
+        tokenType: request.idToken?.type,
+        ...(vehicleId != null ? { vehicleId } : {}),
+        evseId: request.evse?.id ?? 0,
+        connectorId: request.evse?.connectorId,
+        reservationId: request.reservationId,
+        // F01.FR.25, F02.FR.01: the first event after a RequestStartTransaction
+        // carries its remoteStartId (a cable-first transaction the driver
+        // started from the portal links to its remote start by it).
+        ...(request.transactionInfo.remoteStartId != null
+          ? { remoteStartId: request.transactionInfo.remoteStartId }
+          : {}),
+        // The reading at the start is stored with the event: the readings go out
+        // as their own event, which a database outage may lose.
+        // Rounded down, never above the reading itself (that looks like a new meter).
+        ...(request.eventType === 'Started' && register != null
+          ? { meterStart: Math.floor(register) }
+          : {}),
+        ...(meterStopWh != null ? { meterStop: meterStopWh } : {}),
+        // Queued while offline (E04.FR.03): history that never sets the live
+        // connector status.
+        ...(request.offline === true ? { offline: true } : {}),
+        ...(request.numberOfPhasesUsed != null
+          ? { numberOfPhasesUsed: request.numberOfPhasesUsed }
+          : {}),
+        ...(request.eventType === 'Ended' && cost?.calculated === true
+          ? { finalCostCents: cost.totalCostCents }
+          : {}),
+        ...(accountCeilingRaised ? { accountCeilingRaised: true } : {}),
+        // Local cost calculation (I08.FR.22, I11.FR.07, I12): the tariff the
+        // station applies and the cost it calculated, recorded on the session
+        // and compared with the CSMS cost (station-cost.ts).
+        ...(request.transactionInfo.tariffId != null
+          ? { stationTariffId: request.transactionInfo.tariffId }
+          : {}),
+        ...(request.costDetails != null ? { costDetails: request.costDetails } : {}),
+        // 2.1: the EV battery preconditioning status, reported to bus depot
+        // systems (features/vdv-463.md).
+        ...(request.preconditioningStatus != null
+          ? { preconditioningStatus: request.preconditioningStatus }
+          : {}),
+      },
     },
-  });
+    { requirePersisted: true },
+  );
 
   if (request.meterValue != null && request.meterValue.length > 0) {
     await ctx.eventBus.publish({

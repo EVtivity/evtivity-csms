@@ -1453,7 +1453,18 @@
     "securityEventsHidden": "Los eventos de seguridad de la estación solo se muestran a usuarios con el permiso Eventos de seguridad. Este registro muestra los eventos de conexión.",
     "noSecurityLogs": "No hay eventos de seguridad registrados",
     "eventType": "Evento",
-    "eventTypePlaceholder": "p. ej., TamperDetectionActivated",
+    "eventTypePlaceholder": "p. ej., Estación Iniciada",
+    "connectionEvents": {
+      "auth_failed": "Autenticación Fallida",
+      "password_changed": "Contraseña Cambiada",
+      "credentials_rotated": "Credenciales Rotadas",
+      "security_profile_change_sent": "Cambio del Perfil de Seguridad Enviado",
+      "security_profile_upgraded": "Perfil de Seguridad Actualizado",
+      "simulator_self_healed": "Marca de Simulador Eliminada",
+      "simulator_conflict": "Conflicto de Simulador",
+      "connected": "Conectada",
+      "disconnected": "Desconectada"
+    },
     "securityLogSource": "Fuente",
     "securityLogSourceConnection": "Auth / Conexión",
     "securityLogSourceSecurity": "Seguridad OCPP",
@@ -3953,7 +3964,7 @@
     "companyCountryNone": "Sin definir",
     "companyCountryUnknown": "El país guardado \"{{value}}\" no es un país conocido. Elija el país de la lista.",
     "companyPortalUrl": "URL del Portal de Conductores",
-    "companyPortalUrlHint": "La dirección del portal del conductor para los códigos QR, las páginas de retorno de pagos y el enlace de la página de inicio de sesión. Introduzca una dirección https sin consulta ni fragmento, como https://portal.example.com (http solo para localhost en producción). Si el portal solo funciona en esta dirección, añada también su origen a CORS_ORIGIN. Las llaves de acceso, los enlaces enviados por correo con un código de un solo uso (restablecer contraseña, activación de cuenta, verificación de correo, invitaciones, configuración de pagos) y los enlaces de recibo de los terminales de pago siguen usando la PORTAL_URL de la instalación. Mientras este campo esté vacío, todos los enlaces usan PORTAL_URL.",
+    "companyPortalUrlHint": "La dirección del portal del conductor para los códigos QR, las páginas de retorno de pagos y el enlace de la página de inicio de sesión. Introduzca una dirección https sin consulta ni fragmento, como https://portal.example.com (http solo para localhost en producción). Si el portal solo funciona en esta dirección, añada también su origen a CORS_ORIGIN. Las llaves de acceso, los enlaces enviados por correo con un código de un solo uso (restablecer contraseña, activación de cuenta, verificación de correo, invitaciones, configuración de pagos) y los enlaces de recibo de los terminales de pago siguen usando la PORTAL_URL de la instalación. Mientras este campo esté vacío, todos los enlaces usan PORTAL_URL. Introduzca la dirección base del portal, no una página como /login. La misma dirección funciona como Universal Link y App Link para su aplicación móvil: el teléfono abre la aplicación cuando está instalada y verificada para este dominio y, si no, el portal web. Para ello se necesitan https en un dominio público, los dos archivos en /.well-known/ (ajustes de despliegue mobile.app.iosAppIds y mobile.app.androidAppLinks) y el dominio en cada compilación de la aplicación de su marca. Una dirección http de su red local siempre abre el navegador.",
     "companyPortalUrlInvalid": "Introduzca una dirección http o https como https://portal.example.com, sin consulta ni fragmento, o deje el campo vacío.",
     "companyPortalUrlProofHint": "Cambiar la dirección a otro host requiere una nueva confirmación, porque los enlaces para conductores y los códigos QR de las estaciones apuntarán allí.",
     "companyLogo": "Logotipo",
@@ -4993,7 +5004,7 @@
       "notConfigured": "No configurada",
       "generate": "Generar CA",
       "upload": "Subir CA",
-      "generateDescription": "Crea una nueva CA ECDSA P-256 válida durante 10 años. Su clave privada permanece cifrada en el CSMS y nunca se muestra.",
+      "generateDescription": "Crea una nueva CA ECDSA P-384 válida durante 10 años. Su clave privada permanece cifrada en el CSMS y nunca se muestra.",
       "uploadDescription": "Guarda su propio certificado de CA y su clave privada. El certificado debe ser una CA que pueda firmar certificados y seguir válido al menos 90 días más. La clave se guarda cifrada y nunca se muestra.",
       "replaceWarning": "Esto reemplaza la CA guardada. Instale el nuevo certificado de CA en sus estaciones y después reemplace el certificado de cada controlador. Los certificados firmados por la CA anterior siguen válidos hasta que caduquen.",
       "subject": "Sujeto",
@@ -5006,6 +5017,7 @@
       "privateKeyPem": "Clave privada (PEM)",
       "privateKeyHelp": "Una clave PEM sin cifrar: ECDSA P-256, P-384, P-521 o RSA de al menos 2048 bits.",
       "proofHint": "Confirme su identidad para cambiar la CA.",
+      "weakCurve": "Esta CA usa una clave ECDSA P-256. La Open Charge Alliance recomienda pasar a P-384. Genera una CA nueva cuando puedas: las estaciones deben confiar en ella antes de sustituir los certificados de los controladores.",
       "trustHint": "Las estaciones deben confiar en esta CA para aceptar un certificado de controlador: instálela como certificado raíz del CSMS con Instalar CA en miembros en la página del controlador, o en la estación.",
       "saved": "CA de controladores locales guardada.",
       "dnsSuffix": "Sufijo de dominio de controladores",
@@ -5909,6 +5921,7 @@
     "LOCAL_CONTROLLER_DISABLED": "Los controladores locales están desactivados en Configuración",
     "LOCAL_CONTROLLER_STRATEGY_UNSUPPORTED": "Los controladores locales solo admiten reparto equitativo y prioridad de estación",
     "LOCAL_CONTROLLER_VERSION_UNSUPPORTED": "Actualice el controlador local a una versión compatible",
+    "LOCAL_CONTROLLER_EXTENSION_UNSUPPORTED": "El reparto de potencia necesita el EVtivity Local Controller en modo EVtivity",
     "LOCAL_CONTROLLER_CA_NOT_CONFIGURED": "Configure primero la CA de controladores locales en Configuración",
     "LOCAL_LIST_PUSH_IN_PROGRESS": "Hay otro envío a esta estación en curso. Inténtelo de nuevo en un momento."
   },
@@ -5960,6 +5973,7 @@
     "dateRange": "Rango de fechas",
     "site": "Sitio",
     "station": "Estación",
+    "driver": "Conductor",
     "generate": "Generar informe",
     "download": "Descargar",
     "deleteReport": "Eliminar informe",
@@ -10176,6 +10190,13 @@
     }
   },
   "localControllers": {
+    "password": {
+      "title": "Contraseña del CSMS",
+      "description": "La contraseña con la que el controlador inicia sesión en este CSMS (perfil de seguridad 2).",
+      "confirm": "Esto crea una contraseña nueva para {{name}} y la envía al controlador. La contraseña anterior deja de funcionar cuando el controlador acepta la nueva, también la de su archivo de arranque.",
+      "changed": "El controlador aceptó su nueva contraseña.",
+      "offline": "El controlador debe estar en línea para recibir una contraseña nueva."
+    },
     "title": "Controladores locales",
     "subtitle": "Pasarelas de sitio que retransmiten sus estaciones y mantienen un sitio en marcha cuando el CSMS no está disponible.",
     "create": "Registrar controlador local",
@@ -10207,7 +10228,8 @@
       "lastMessage": "Último mensaje",
       "stationUrl": "URL para estaciones",
       "functions": "Funciones",
-      "connection": "Conexión propia"
+      "connection": "Conexión propia",
+      "extension": "Extensión"
     },
     "new": {
       "title": "Registrar controlador local",
@@ -10222,6 +10244,7 @@
       "passwordHelp": "La contraseña de puesta en marcha del archivo de arranque del controlador, de 16 a 40 caracteres.",
       "passwordInvalid": "Use de 16 a 40 letras, dígitos y * - _ = : + | @ .",
       "profile3Help": "Instale el certificado de cliente del controlador en su página de estación antes de que se conecte.",
+      "modeHelp": "Para usar el reparto de potencia y los informes de mensajes retenidos, ejecute el EVtivity Local Controller en modo EVtivity (mode: \"evtivity\" en su archivo de arranque). Los controladores locales de otros fabricantes que siguen la nota de OCA sobre controladores locales se conectan con menos funciones.",
       "submit": "Registrar controlador local"
     },
     "detail": {
@@ -10245,7 +10268,9 @@
       "acceptedAt": "Última aceptación {{time}}",
       "accepted": "El controlador aceptó la lista de miembros.",
       "rejected": "El controlador rechazó la lista de miembros.",
-      "unreachable": "No se pudo contactar con el controlador. Recibirá la lista cuando se conecte."
+      "unreachable": "No se pudo contactar con el controlador. Recibirá la lista cuando se conecte.",
+      "notApplicable": "Este controlador no ejecuta la extensión de EVtivity. Mantiene su propia lista de las estaciones que admite. El CSMS sigue comprobando la contraseña o el certificado propio de cada estación que se conecta a través de él.",
+      "not_applicable": "Este controlador no ejecuta la extensión de EVtivity, así que no se envió ninguna lista de miembros."
     },
     "certificate": {
       "title": "Certificado de servidor",
@@ -10297,7 +10322,9 @@
       "description": "El panel cuyas estaciones gestiona el controlador. El CSMS envía entonces al controlador un presupuesto para ese panel.",
       "panel": "Panel delegado",
       "help": "Todas las estaciones bajo el panel deben ser miembros, y el sitio debe usar reparto equitativo o prioridad de estación.",
-      "none": "Ningún panel delegado"
+      "none": "Ningún panel delegado",
+      "extensionRequired": "Solo un EVtivity Local Controller en modo EVtivity puede recibir un panel delegado.",
+      "extensionLost": "Este controlador no informa ahora la extensión de EVtivity. Hasta que informe un estado de zona actual, el CSMS cuenta el panel delegado con su capacidad completa."
     },
     "station": {
       "join": "Conectar a través del controlador local",
@@ -10343,6 +10370,26 @@
         "Proxy": "Proxy"
       }
     },
+    "csoName": {
+      "title": "Organización del certificado de estación",
+      "description": "Si se establece, el controlador admite una estación con perfil de seguridad 3 solo cuando su certificado de cliente nombra esta organización (O). Déjelo vacío para no comprobarlo.",
+      "edit": "Editar organización",
+      "editTitle": "Editar la organización del certificado de estación",
+      "editDescription": "Un controlador sin conexión recibe el cambio en su próximo arranque.",
+      "label": "Organización (O)",
+      "help": "Introduzca la organización exactamente como la nombran los certificados de cliente de las estaciones, con un máximo de 64 caracteres ASCII imprimibles.",
+      "configured": "Establecida por el CSMS",
+      "reported": "Informada por el controlador",
+      "none": "Sin comprobación",
+      "notReported": "No informada",
+      "differs": "El controlador informa una organización distinta de la que estableció el CSMS. Recibe el ajuste de nuevo en su próximo arranque, o guárdelo de nuevo.",
+      "notConfirmed": "El controlador no ha confirmado esta organización, por lo que no comprueba los certificados de los miembros con ella. Las versiones del controlador sin este ajuste lo rechazan.",
+      "invalid": "Use como máximo 64 caracteres ASCII imprimibles.",
+      "accepted": "El controlador aceptó la organización",
+      "rejected": "El controlador rechazó la organización",
+      "unreachable": "El controlador no respondió",
+      "offline": "Guardado. El controlador la recibe en su próximo arranque."
+    },
     "held": {
       "title_one": "{{count}} mensaje de transacción retenido en el controlador",
       "title_other": "{{count}} mensajes de transacción retenidos en el controlador",
@@ -10373,6 +10420,11 @@
       "accepted": "El controlador aceptó la actualización.",
       "rejected": "El controlador rechazó la actualización.",
       "unreachable": "El controlador no está conectado."
+    },
+    "extension": {
+      "evtivity": "Modo EVtivity",
+      "standard": "Estándar OCA",
+      "unknown": "Aún no se sabe"
     }
   }
 }

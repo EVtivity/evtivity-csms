@@ -25,6 +25,7 @@ const ROOTS = [
   'errors.LOCAL_CONTROLLER_DISABLED',
   'errors.LOCAL_CONTROLLER_STRATEGY_UNSUPPORTED',
   'errors.LOCAL_CONTROLLER_VERSION_UNSUPPORTED',
+  'errors.LOCAL_CONTROLLER_EXTENSION_UNSUPPORTED',
   'errors.LOCAL_CONTROLLER_CA_NOT_CONFIGURED',
   'settings.localControllerCa',
 ];
@@ -122,7 +123,7 @@ describe('Local controller wording', () => {
 
   it('writes Spanish labels in sentence case', () => {
     // A label: no sentence punctuation. Every word after the first starts lowercase unless it is
-    // an acronym or protocol name (CSMS, CA, OCPP, DNS, PEM, URL).
+    // an acronym or protocol name (CSMS, CA, OCPP, DNS, PEM, URL) or the product name EVtivity.
     // Error texts are sentences that may name a menu (Configuración), so they are skipped.
     for (const [key, text] of wordingLeaves(es)) {
       if (key.startsWith('errors.') || /[.:;?!]/.test(text)) continue;
@@ -132,6 +133,7 @@ describe('Local controller wording', () => {
         .slice(1);
       for (const word of words) {
         if (/^[A-Z0-9]{2,}\b/.test(word) || /^\(?[A-Z0-9]{2,}\)?$/.test(word)) continue;
+        if (word === 'EVtivity') continue;
         expect(word, `es ${key}: ${text}`).not.toMatch(/^[A-ZÁÉÍÓÚÑ]/);
       }
     }

@@ -190,6 +190,7 @@ describe('OCPP 1.6 StartTransaction handler', () => {
             stationId: 'CS-001',
           }) as unknown,
         }),
+        { requirePersisted: true },
       );
     });
 
@@ -202,7 +203,9 @@ describe('OCPP 1.6 StartTransaction handler', () => {
       expect(response.transactionId).toBe(42);
       // The resend lookup and the UPDATE claim run; no sequence call needed.
       expect(executeFn).toHaveBeenCalledTimes(2);
-      expect(publishMock).toHaveBeenCalledWith(expect.objectContaining({ aggregateId: '42' }));
+      expect(publishMock).toHaveBeenCalledWith(expect.objectContaining({ aggregateId: '42' }), {
+        requirePersisted: true,
+      });
     });
 
     it('claims only a waiting remote start on the EVSE of the reported connector', async () => {
@@ -241,7 +244,9 @@ describe('OCPP 1.6 StartTransaction handler', () => {
       const lookup = executeFn.mock.calls[0]?.[0] as { raw: string; values: unknown[] };
       expect(lookup.raw).toContain("te.event_type = 'started'");
       expect(lookup.values).toEqual(['sta_1', '2026-02-15T10:00:00Z', '1', 'TAG-RESEND', '1000']);
-      expect(publishMock).toHaveBeenCalledWith(expect.objectContaining({ aggregateId: '55' }));
+      expect(publishMock).toHaveBeenCalledWith(expect.objectContaining({ aggregateId: '55' }), {
+        requirePersisted: true,
+      });
     });
 
     it('does not count the resent transaction as a concurrent one', async () => {
@@ -370,6 +375,7 @@ describe('OCPP 1.6 StartTransaction handler', () => {
         expect.objectContaining({
           payload: expect.objectContaining({ reservationId: 7 }) as unknown,
         }),
+        { requirePersisted: true },
       );
     });
   });
@@ -438,6 +444,7 @@ describe('OCPP 1.6 StartTransaction handler', () => {
         expect.objectContaining({
           payload: expect.objectContaining({ eventType: 'Started', startRefusal: 'no_credit' }),
         }),
+        { requirePersisted: true },
       );
     });
   });

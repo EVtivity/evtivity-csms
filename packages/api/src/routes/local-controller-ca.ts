@@ -63,6 +63,9 @@ const caStatus = z
       .string()
       .nullable()
       .describe('PEM certificate (public): the one stations install as CSMSRootCertificate'),
+    weakCurve: z
+      .boolean()
+      .describe('The CA key is ECDSA P-256, which the Open Charge Alliance advises to replace'),
   })
   .loose();
 
@@ -101,6 +104,7 @@ const NOT_CONFIGURED: z.infer<typeof caStatus> = {
   validFrom: null,
   validTo: null,
   certificate: null,
+  weakCurve: false,
 };
 
 function statusOf(ca: LcOperatorCa): z.infer<typeof caStatus> {
@@ -256,7 +260,7 @@ export function localControllerCaRoutes(app: FastifyInstance): void {
         tags: ['Settings'],
         summary: 'Generate a Local Controller CA',
         description:
-          'Creates an ECDSA P-256 key pair and a self-signed CA certificate valid for 10 years with a Name Constraints extension permitting only DNS names under the controller domain suffix, stores them encrypted and replaces any stored CA. Every existing controller then waits for one manual signature. Takes a fresh proof from a signed-in session; an API key is refused.',
+          'Creates an ECDSA P-384 key pair and a self-signed CA certificate valid for 10 years with a Name Constraints extension permitting only DNS names under the controller domain suffix, stores them encrypted and replaces any stored CA. Every existing controller then waits for one manual signature. Takes a fresh proof from a signed-in session; an API key is refused.',
         operationId: 'generateLocalControllerCa',
         security: [{ bearerAuth: [] }],
         body: zodSchema(generateBody),

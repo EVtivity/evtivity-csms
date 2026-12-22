@@ -184,29 +184,35 @@ export async function handleStartTransaction(
     decision.reason === CARD_CHARGE_SCOPE_REASON ||
     decision.reason === USAGE_LIMIT_REASON;
 
-  await ctx.eventBus.publish({
-    eventType: 'ocpp.TransactionEvent',
-    aggregateType: 'Transaction',
-    aggregateId: String(transactionId),
-    payload: {
-      stationId: ctx.stationId,
-      eventType: 'Started',
-      triggerReason: 'Authorized',
-      seqNo: 0,
-      transactionId: String(transactionId),
-      timestamp: request.timestamp,
-      idToken: request.idTag,
-      tokenType: 'ISO14443',
-      evseId: request.connectorId,
-      connectorId: request.connectorId,
-      meterStart: request.meterStart,
-      reservationId: request.reservationId,
-      ...(vehicleId != null ? { vehicleId } : {}),
-      // A start refused for no credit, a fleet card outside its charge scope
-      // or a reached usage limit: the gate waits for the station to end it.
-      ...(startRefused ? { startRefusal: 'no_credit' } : {}),
+  // Answered only once stored: the station deletes its copy on the answer. A
+  // failed store is a CALLERROR InternalError, and the station sends it again
+  // (2.1 E13.FR.02, 1.6 3.7.1).
+  await ctx.eventBus.publish(
+    {
+      eventType: 'ocpp.TransactionEvent',
+      aggregateType: 'Transaction',
+      aggregateId: String(transactionId),
+      payload: {
+        stationId: ctx.stationId,
+        eventType: 'Started',
+        triggerReason: 'Authorized',
+        seqNo: 0,
+        transactionId: String(transactionId),
+        timestamp: request.timestamp,
+        idToken: request.idTag,
+        tokenType: 'ISO14443',
+        evseId: request.connectorId,
+        connectorId: request.connectorId,
+        meterStart: request.meterStart,
+        reservationId: request.reservationId,
+        ...(vehicleId != null ? { vehicleId } : {}),
+        // A start refused for no credit, a fleet card outside its charge scope
+        // or a reached usage limit: the gate waits for the station to end it.
+        ...(startRefused ? { startRefusal: 'no_credit' } : {}),
+      },
     },
-  });
+    { requirePersisted: true },
+  );
 
   // A refused idTag in a StartTransaction a Local Controller answered for its
   // member while the CSMS was unreachable: the controller drops this late reply,

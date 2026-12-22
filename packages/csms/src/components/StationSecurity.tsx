@@ -8,10 +8,11 @@ import { Info, RotateCcw } from 'lucide-react';
 import { CancelButton } from '@/components/cancel-button';
 import { SaveButton } from '@/components/save-button';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
+import { Combobox } from '@/components/ui/combobox';
 import { PasswordInput } from '@/components/ui/password-input';
 import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
+import { Tooltip } from '@/components/ui/tooltip';
 import { Badge } from '@/components/ui/badge';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { useToast } from '@/components/ui/toast';
@@ -34,6 +35,12 @@ import { api } from '@/lib/api';
 import { useHasPermission } from '@/lib/auth';
 import { formatDateTime } from '@/lib/timezone';
 import { SECURITY_SEVERITIES } from '@evtivity/lib/security-severity';
+import {
+  CONNECTION_EVENTS,
+  resolveSecurityEvent,
+  securityEventLabel,
+  securityEventOptions,
+} from '@/lib/security-event-labels';
 import { SEVERITY_VARIANT } from '@/lib/severity';
 import { getErrorMessage } from '@/lib/error-message';
 import {
@@ -79,18 +86,6 @@ interface SecurityLog {
 }
 
 const PROFILE_LABELS = ['stations.sp0', 'stations.sp1', 'stations.sp2', 'stations.sp3'] as const;
-
-const CONNECTION_EVENT_OPTIONS = [
-  'auth_failed',
-  'password_changed',
-  'credentials_rotated',
-  'security_profile_change_sent',
-  'security_profile_upgraded',
-  'simulator_self_healed',
-  'simulator_conflict',
-  'connected',
-  'disconnected',
-] as const;
 
 function getProfileDescLabel(
   profile: number,
@@ -155,6 +150,22 @@ export function StationSecurity({
   // OCPP security event rows need securityEvents:read; without it the API
   // returns the connection rows only, so the source and severity filters hide.
   const canReadSecurityEvents = useHasPermission('securityEvents:read');
+  // The API filters by the exact stored name, so the filter text (a label or a
+  // name) resolves to it here. The rows already loaded add the vendor names.
+  const loggedEvents = queryClient
+    .getQueriesData<{ data: SecurityLog[] }>({
+      queryKey: ['stations', stationDbId, 'security-logs'],
+    })
+    .flatMap(([, page]) => page?.data ?? [])
+    .filter((log) => log.source === 'security')
+    .map((log) => log.event);
+  const eventOptions = securityEventOptions(
+    t,
+    ocppProtocol,
+    { connection: logsSource !== 'security', security: canReadSecurityEvents },
+    loggedEvents,
+  );
+  const eventFilter = resolveSecurityEvent(eventOptions, logsEvent);
 
   const {
     data: logsResponse,
@@ -169,7 +180,7 @@ export function StationSecurity({
       logsPage,
       logsLimit,
       logsSource,
-      logsEvent,
+      eventFilter,
       logsSeverity,
       logsFrom,
       logsTo,
@@ -180,7 +191,7 @@ export function StationSecurity({
         limit: String(logsLimit),
       });
       if (logsSource !== '') params.set('source', logsSource);
-      if (logsEvent !== '') params.set('event', logsEvent);
+      if (eventFilter !== '') params.set('event', eventFilter);
       if (logsSeverity !== '') params.set('severity', logsSeverity);
       if (logsFrom !== '') params.set('from', new Date(logsFrom).toISOString());
       if (logsTo !== '') params.set('to', new Date(logsTo).toISOString());
@@ -679,20 +690,20 @@ export function StationSecurity({
                 }}
               >
                 <option value="">{t('common.all')}</option>
-                {CONNECTION_EVENT_OPTIONS.map((evt) => (
+                {CONNECTION_EVENTS.map((evt) => (
                   <option key={evt} value={evt}>
-                    {evt}
+                    {securityEventLabel(t, evt)}
                   </option>
                 ))}
               </Select>
             ) : (
-              <Input
+              <Combobox
                 id="security-logs-event"
-                type="text"
                 placeholder={t('stations.eventTypePlaceholder')}
                 value={logsEvent}
-                onChange={(e) => {
-                  setLogsEvent(e.target.value);
+                options={eventOptions.map((option) => option.text)}
+                onChange={(next) => {
+                  setLogsEvent(next);
                   setLogsPage(1);
                 }}
               />
@@ -796,7 +807,11 @@ export function StationSecurity({
                           </Badge>
                         </TableCell>
                         <TableCell>
-                          <Badge variant="outline">{log.event}</Badge>
+                          <Tooltip content={log.event}>
+                            <Badge variant="outline" className="normal-case">
+                              {securityEventLabel(t, log.event)}
+                            </Badge>
+                          </Tooltip>
                         </TableCell>
                         <TableCell>
                           {log.severity != null ? (

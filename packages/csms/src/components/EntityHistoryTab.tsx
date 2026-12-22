@@ -21,6 +21,7 @@ import { Badge } from '@/components/ui/badge';
 import { Tooltip } from '@/components/ui/tooltip';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import { auditActionLabel, auditActorLabel } from '@/lib/audit-labels';
+import { isConnectionEvent, securityEventLabel } from '@/lib/security-event-labels';
 import { AuditEntryDialog } from '@/components/audit/AuditEntryDialog';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
 import { useListSort, type ListSort } from '@/hooks/use-list-sort';
@@ -58,7 +59,12 @@ export interface AuditEntry {
 /** The actor's name when known, else its kind (User, Driver, API key, System), never an id. */
 export function actorDisplay(t: TFunction, row: AuditEntry): string {
   if (row.actorName != null && row.actorName !== '') return row.actorName;
-  if (row.actorLabel != null && row.actorLabel !== '') return row.actorLabel;
+  if (row.actorLabel != null && row.actorLabel !== '') {
+    // A completed security profile change is logged under its connection event name.
+    return isConnectionEvent(row.actorLabel)
+      ? securityEventLabel(t, row.actorLabel)
+      : row.actorLabel;
+  }
   if (row.actorUserId != null) return t('audit.actorKindUser');
   if (row.actorDriverId != null) return auditActorLabel(t, 'driver');
   if (row.actorApiKeyId != null) return auditActorLabel(t, 'api_key');

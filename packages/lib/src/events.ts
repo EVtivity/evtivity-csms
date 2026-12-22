@@ -19,8 +19,18 @@ export interface EventPersistence {
   persist(event: DomainEvent): Promise<void>;
 }
 
+export interface PublishOptions {
+  /**
+   * Rejects when the event could not be stored, and then calls no handler: for
+   * an event whose sender deletes its copy once it is answered (a station's
+   * transaction message). Without it a failed store is logged and the handlers
+   * run. The caller must await the publish.
+   */
+  requirePersisted?: boolean;
+}
+
 export interface EventBus {
-  publish(event: DomainEvent): Promise<void>;
+  publish(event: DomainEvent, options?: PublishOptions): Promise<void>;
   subscribe(eventType: string, handler: EventHandler): void;
   /**
    * Waits for events published so far (and events their handlers publish) to
@@ -64,7 +74,7 @@ export class InMemoryEventBus implements EventBus {
     this.handlers.set(eventType, existing);
   }
 
-  async publish(event: DomainEvent): Promise<void> {
+  async publish(event: DomainEvent, options?: PublishOptions): Promise<void> {
     const eventWithTime = {
       ...event,
       occurredAt: event.occurredAt ?? new Date(),
@@ -73,12 +83,14 @@ export class InMemoryEventBus implements EventBus {
     // One tracked promise covers persistence and handler dispatch, so
     // `drain()` sees the event from publish until its last handler settles.
     // The caller waits only for persistence; handlers run in the background.
-    let persisted: () => void = () => undefined;
-    const persistDone = new Promise<void>((resolve) => {
+    let persisted: (failure?: { err: unknown }) => void = () => undefined;
+    const persistDone = new Promise<{ err: unknown } | undefined>((resolve) => {
       persisted = resolve;
     });
-    void this.inFlight.track(this.process(eventWithTime, persisted));
-    await persistDone;
+    const requirePersisted = options?.requirePersisted === true;
+    void this.inFlight.track(this.process(eventWithTime, persisted, requirePersisted));
+    const failure = await persistDone;
+    if (failure != null) throw failure.err;
   }
 
   drain(timeoutMs: number): Promise<boolean> {
@@ -89,10 +101,14 @@ export class InMemoryEventBus implements EventBus {
     return this.inFlight.track(work);
   }
 
-  private async process(event: DomainEvent, persisted: () => void): Promise<void> {
+  private async process(
+    event: DomainEvent,
+    persisted: (failure?: { err: unknown }) => void,
+    requirePersisted: boolean,
+  ): Promise<void> {
     try {
       if (this.persistence != null && !this.persistDenylist.has(event.eventType)) {
-        // Fail-open: domain-event persistence is an audit trail, not the source
+        // Fail-open by default: domain-event persistence is an audit trail, not the source
         // of truth (projections update the domain tables). Callers fire publish
         // with `void`, so a rejection here is an unhandledRejection that kills
         // the whole process -- a transient DB connect timeout during a
@@ -100,6 +116,14 @@ export class InMemoryEventBus implements EventBus {
         try {
           await this.persistence.persist(event);
         } catch (err) {
+          if (requirePersisted) {
+            this.logger.warn(
+              { eventType: event.eventType, aggregateId: event.aggregateId, err },
+              'Domain event not stored; refused',
+            );
+            persisted({ err });
+            return;
+          }
           this.logger.warn(
             { eventType: event.eventType, aggregateId: event.aggregateId, err },
             'Domain event persistence failed; continuing with handler dispatch',

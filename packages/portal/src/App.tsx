@@ -185,6 +185,12 @@ export function App(): React.JSX.Element {
                 <Route path="/qr/*" element={<QrLanding />} />
                 <Route path="/charge/:stationId/:evseId" element={<ChargerLanding />} />
                 <Route path="/charge/:stationId" element={<ChargerStationLanding />} />
+                {/* The same pages on the browser-only path: the mobile app's link files list
+                    /qr/ and /charge/ only, so a browser opened by the app on /web/ keeps the
+                    page instead of handing it back to the app. */}
+                <Route path="/web/qr/*" element={<QrLanding />} />
+                <Route path="/web/charge/:stationId/:evseId" element={<ChargerLanding />} />
+                <Route path="/web/charge/:stationId" element={<ChargerStationLanding />} />
                 <Route path="/charge/:stationId/:evseId/checkout" element={<GuestCheckout />} />
                 <Route path="/guest-session/:sessionToken" element={<GuestSession />} />
                 <Route path="/location/:siteId" element={<LocationDetail />} />

@@ -14,6 +14,7 @@ import {
 import { createLogger } from '@evtivity/lib';
 import { isUiLanguage, type UiLanguage } from '@evtivity/lib/languages';
 import {
+  DRIVER_REPORT_UI_FILTERS,
   ReportGeneratorRegistry,
   STATION_REPORT_UI_FILTERS,
   TABLE_REPORT_FORMATS,
@@ -150,15 +151,15 @@ export const reportGenerators = new ReportGeneratorRegistry();
 // drivers:read and tariff usage (the pricing setup) pricing:read on top of reports:*.
 // A role whose ceiling holds no station data (the Finance Manager) gets none of these
 // (STATION_DATA_REPORT_TYPES, reportTypeWithinCeilings in @evtivity/lib).
-for (const [type, generate, requiredPermissions] of [
-  ['revenue', generateRevenueReport, ['payments:read']],
-  ['utilization', generateUtilizationReport, []],
-  ['energy', generateEnergyReport, []],
-  ['stationHealth', generateStationHealthReport, []],
-  ['sessions', generateSessionsReport, []],
-  ['sustainability', generateSustainabilityReport, []],
-  ['driverActivity', generateDriverActivityReport, ['drivers:read']],
-  ['tariffUsage', generateTariffUsageReport, ['pricing:read']],
+for (const [type, generate, requiredPermissions, uiFilters] of [
+  ['revenue', generateRevenueReport, ['payments:read'], STATION_REPORT_UI_FILTERS],
+  ['utilization', generateUtilizationReport, [], STATION_REPORT_UI_FILTERS],
+  ['energy', generateEnergyReport, [], STATION_REPORT_UI_FILTERS],
+  ['stationHealth', generateStationHealthReport, [], STATION_REPORT_UI_FILTERS],
+  ['sessions', generateSessionsReport, [], DRIVER_REPORT_UI_FILTERS],
+  ['sustainability', generateSustainabilityReport, [], STATION_REPORT_UI_FILTERS],
+  ['driverActivity', generateDriverActivityReport, ['drivers:read'], DRIVER_REPORT_UI_FILTERS],
+  ['tariffUsage', generateTariffUsageReport, ['pricing:read'], STATION_REPORT_UI_FILTERS],
 ] as const) {
   reportGenerators.register({
     type,
@@ -166,7 +167,7 @@ for (const [type, generate, requiredPermissions] of [
     formats: TABLE_REPORT_FORMATS,
     generateFromUi: true,
     requiredPermissions,
-    uiFilters: STATION_REPORT_UI_FILTERS,
+    uiFilters,
   });
 }
 
@@ -220,9 +221,17 @@ reportGenerators.register({
   volumeError: invoicePdfsVolumeError,
 });
 
-/** The permissions a report type needs on top of reports:* (none for an unknown type). */
-export function reportRequiredPermissions(reportType: string): readonly string[] {
-  return reportGenerators.get(reportType)?.requiredPermissions ?? [];
+/**
+ * The permissions a report needs on top of reports:*: its type's own (none for an
+ * unknown type), and drivers:read with a driver filter, which picks one driver's sessions
+ * out. Every check of a requester or a schedule owner passes the filters of the report.
+ */
+export function reportRequiredPermissions(
+  reportType: string,
+  filters: Record<string, unknown> = {},
+): readonly string[] {
+  const ofType = reportGenerators.get(reportType)?.requiredPermissions ?? [];
+  return filters['driverId'] == null ? ofType : [...new Set([...ofType, 'drivers:read'])];
 }
 reportGenerators.register({
   type: 'nevi',
@@ -235,7 +244,8 @@ reportGenerators.register({
   // The EV-ChART template is fixed (no column can be left out) and holds the
   // payment method and the station cost tabs: payments:read.
   requiredPermissions: ['payments:read'],
-  uiFilters: STATION_REPORT_UI_FILTERS,
+  // The filing covers every station of the requester's sites.
+  uiFilters: [],
 });
 
 /** Whether a report type holds company-wide money, so only all-site requesters may run it. */
@@ -294,7 +304,12 @@ export function reportFiltersError(
   ) {
     return 'dateFrom and dateTo must be YYYY-MM-DD days, dateFrom on or before dateTo';
   }
-  return reportGenerators.get(reportType)?.validateFilters?.(filters) ?? null;
+  const descriptor = reportGenerators.get(reportType);
+  // Never run wider than asked for: only the reports that list drivers take a driver.
+  if (filters['driverId'] != null && descriptor?.uiFilters?.includes('driverId') !== true) {
+    return 'driverId does not apply to this report';
+  }
+  return descriptor?.validateFilters?.(filters) ?? null;
 }
 
 /**

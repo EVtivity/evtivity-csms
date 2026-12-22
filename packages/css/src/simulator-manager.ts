@@ -446,6 +446,7 @@ export class SimulatorManager {
               bootStatus: existing.getBootStatus(),
               healAttempts: this.healAttempts.get(stationId) ?? 0,
               offline: existing.isOffline(),
+              connected: existing.isConnected,
             });
           if (!stuck) continue;
           healedThisTick++;

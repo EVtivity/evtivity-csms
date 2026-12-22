@@ -70,6 +70,7 @@ vi.mock('@evtivity/database', () => ({
   reports: {},
   reportSchedules: {},
   chargingStations: {},
+  drivers: {},
   reportScheduleAuditLog: { _name: 'reportScheduleAuditLog' },
   writeAudit: mockWriteAudit,
   reportStatusEnum: {
@@ -108,8 +109,12 @@ vi.mock('@evtivity/services/report.service', () => ({
       ? 'Filters must include a valid quarter (1-4) and year'
       : null,
   ),
-  reportRequiredPermissions: vi.fn((type: string) =>
-    type === 'revenue' ? ['payments:read'] : type === 'driverActivity' ? ['drivers:read'] : [],
+  reportRequiredPermissions: vi.fn((type: string, filters: Record<string, unknown> = {}) =>
+    type === 'revenue'
+      ? ['payments:read']
+      : type === 'driverActivity' || filters['driverId'] != null
+        ? ['drivers:read']
+        : [],
   ),
   listReportTypes: vi.fn(() => [
     { type: 'nevi', formats: ['xlsx'], generateFromUi: false, schedulable: true, filters: [] },
@@ -528,6 +533,25 @@ describe('Report routes', () => {
         payload: { name: 'R', reportType: 'energy', format: 'csv' },
       });
       expect(energy.statusCode).toBe(200);
+    });
+
+    it('refuses a driver filter without drivers:read on generate and schedule create', async () => {
+      mockHasPermission.mockImplementation((_request, permission) =>
+        Promise.resolve(permission !== 'drivers:read'),
+      );
+      vi.mocked(queueReport).mockClear();
+      const payload = { name: 'R', reportType: 'sessions', format: 'csv', frequency: 'daily' };
+      for (const url of ['/reports/generate', '/report-schedules']) {
+        const res = await app.inject({
+          method: 'POST',
+          url,
+          headers: { authorization: `Bearer ${token}` },
+          payload: { ...payload, filters: { driverId: 'drv_1' } },
+        });
+        expect(res.statusCode, url).toBe(403);
+        expect(res.json()).toMatchObject({ code: 'INSUFFICIENT_PERMISSIONS' });
+      }
+      expect(queueReport).not.toHaveBeenCalled();
     });
 
     it('lists only the report types the caller may produce', async () => {

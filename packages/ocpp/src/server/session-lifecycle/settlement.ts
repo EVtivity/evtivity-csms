@@ -279,7 +279,7 @@ export async function settleTransactionEnded(
   if (eventType === 'Ended') {
     // Settlement on session end
     const sessionRows = await sql`
-      SELECT cs.id, cs.final_cost_cents, cs.station_id AS station_uuid,
+      SELECT cs.id, cs.status, cs.final_cost_cents, cs.tariff_id, cs.station_id AS station_uuid,
              UPPER(cs.currency) AS currency,
              cs2.station_id AS station_ocpp_id, cs2.site_id
       FROM charging_sessions cs
@@ -288,6 +288,22 @@ export async function settleTransactionEnded(
     `;
     const session = sessionRows[0];
     if (session == null) return null;
+    // The projection of the end gave up, before or after it completed the
+    // session: without a final cost the settlement would release the hold the
+    // session's bill still needs.
+    const unpriced =
+      session.status === 'completed' &&
+      session.tariff_id != null &&
+      session.final_cost_cents == null;
+    if (session.status === 'active' || unpriced) {
+      logger.error(
+        { sessionId: session.id, stationId, transactionId },
+        unpriced
+          ? 'Session completed without its final cost; payment hold kept, bill it by hand'
+          : 'Ended event not projected; session left open and unsettled',
+      );
+      return null;
+    }
 
     // Prepaid debit, or capture/cancel of the driver's hold, through the
     // provider the payment is pinned to. Guest holds are left to the

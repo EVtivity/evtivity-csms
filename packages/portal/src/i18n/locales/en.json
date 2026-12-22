@@ -1157,6 +1157,7 @@
     "LOCAL_CONTROLLER_DISABLED": "Local controllers are turned off in Settings",
     "LOCAL_CONTROLLER_STRATEGY_UNSUPPORTED": "Local controllers support Equal Share and station priority only",
     "LOCAL_CONTROLLER_VERSION_UNSUPPORTED": "Update the local controller to a compatible version",
+    "LOCAL_CONTROLLER_EXTENSION_UNSUPPORTED": "Power sharing needs the EVtivity Local Controller in EVtivity mode",
     "LOCAL_CONTROLLER_CA_NOT_CONFIGURED": "Set up the Local Controller CA in Settings first",
     "LOCAL_LIST_PUSH_IN_PROGRESS": "Another push to this station is in progress. Try again in a moment."
   },

@@ -95,6 +95,32 @@ describe('InMemoryEventBus', () => {
     expect(handler).toHaveBeenCalledOnce();
   });
 
+  it('requirePersisted: rejects, runs no handler and still drains when the store fails', async () => {
+    const persistence: EventPersistence = {
+      persist: vi.fn().mockRejectedValue(new Error('CONNECT_TIMEOUT')),
+    };
+    const bus = new InMemoryEventBus(logger, persistence);
+    const handler = vi.fn().mockResolvedValue(undefined);
+    bus.subscribe('test.event', handler);
+
+    await expect(bus.publish(makeEvent(), { requirePersisted: true })).rejects.toThrow(
+      'CONNECT_TIMEOUT',
+    );
+    expect(await bus.drain(1000)).toBe(true);
+    expect(handler).not.toHaveBeenCalled();
+  });
+
+  it('requirePersisted: stores first, then runs the handlers', async () => {
+    const persistence: EventPersistence = { persist: vi.fn().mockResolvedValue(undefined) };
+    const bus = new InMemoryEventBus(logger, persistence);
+    const handler = vi.fn().mockResolvedValue(undefined);
+    bus.subscribe('test.event', handler);
+
+    await bus.publish(makeEvent(), { requirePersisted: true });
+    await bus.drain(1000);
+    expect(persistence.persist).toHaveBeenCalledBefore(handler);
+  });
+
   it('skips persistence for denylisted event types but still dispatches handlers', async () => {
     const persistence: EventPersistence = {
       persist: vi.fn().mockResolvedValue(undefined),

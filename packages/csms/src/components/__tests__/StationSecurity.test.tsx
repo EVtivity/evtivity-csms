@@ -256,6 +256,67 @@ describe('StationSecurity', () => {
     expect(screen.queryByTestId('json-detail')).toBeNull();
   });
 
+  it('shows event labels, and filters by a label, an OCPP name and a vendor name', async () => {
+    const row = (id: string, source: string, event: string): Record<string, unknown> => ({
+      id: `${source}:${id}`,
+      source,
+      event,
+      severity: null,
+      remoteAddress: null,
+      metadata: null,
+      createdAt: '2026-10-15T10:00:00Z',
+    });
+    getMock.mockResolvedValue({
+      data: [
+        row('1', 'security', 'StartupOfTheDevice'),
+        row('2', 'connection', 'security_profile_upgraded'),
+        row('3', 'security', 'DoorSensorOpen'),
+      ],
+      total: 3,
+    });
+    renderSecurity();
+
+    // The stored name stays on the badge for the station manual.
+    const badge = await screen.findByText('simulate.securityEvents.StartupOfTheDevice');
+    fireEvent.mouseEnter(badge.parentElement as HTMLElement);
+    expect(screen.getByRole('tooltip').textContent).toBe('StartupOfTheDevice');
+    fireEvent.mouseLeave(badge.parentElement as HTMLElement);
+    expect(screen.getByText('stations.connectionEvents.security_profile_upgraded')).toBeTruthy();
+    expect(screen.getByText('Door Sensor Open')).toBeTruthy();
+
+    const filter = screen.getByLabelText('stations.eventType');
+    const sent = async (text: string, event: string): Promise<void> => {
+      fireEvent.change(filter, { target: { value: text } });
+      await waitFor(() => {
+        const url = getMock.mock.calls.at(-1)?.[0] ?? '';
+        expect(new URLSearchParams(url.split('?')[1]).get('event')).toBe(event);
+      });
+    };
+    await sent('stations.connectionEvents.security_profile_upgraded', 'security_profile_upgraded');
+    await sent('startupofthedevice', 'StartupOfTheDevice');
+    await sent('Door Sensor Open', 'DoorSensorOpen');
+
+    // Typing part of a label suggests the event with both names.
+    fireEvent.change(filter, { target: { value: 'ResetOr' } });
+    fireEvent.click(
+      screen.getByRole('option', {
+        name: 'simulate.securityEvents.ResetOrReboot · ResetOrReboot',
+      }),
+    );
+    await sent((filter as HTMLInputElement).value, 'ResetOrReboot');
+  });
+
+  it('labels the connection events of the source filter', () => {
+    renderSecurity();
+    fireEvent.change(screen.getByLabelText('stations.securityLogSource'), {
+      target: { value: 'connection' },
+    });
+    const select = screen.getByLabelText<HTMLSelectElement>('stations.eventType');
+    expect(Array.from(select.options).map((option) => option.text)).toContain(
+      'stations.connectionEvents.auth_failed',
+    );
+  });
+
   function logRow(n: number): Record<string, unknown> {
     return {
       id: `connection:${String(n)}`,

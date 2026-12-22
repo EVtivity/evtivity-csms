@@ -26,15 +26,26 @@ export interface StuckCheckState {
   healAttempts: number;
   // True when chaos goOffline deliberately parked the station offline.
   offline: boolean;
+  // True while the station's WebSocket to the CSMS is open.
+  connected: boolean;
 }
 
 // A station is stuck (and worth restarting) only when it is not ready, has been
 // so past the grace period, is not deliberately offline (chaos goOffline), is
 // not deliberately held at Pending/Rejected boot (a restart cannot change an
-// onboarding decision), and has not already exhausted its restart budget.
+// onboarding decision), is not reconnecting after a connection loss, and has
+// not already exhausted its restart budget.
+//
+// Reconnecting: a station that booted Accepted and lost its socket (a CSMS
+// outage or restart) is retried by its own client, and it keeps its
+// transactions and its offline queue meanwhile. A restart would drop both:
+// the queued TransactionEvents were lost and the transaction later ended with
+// seqNo 1 (seen after a 3-minute OCPP outage). Only a
+// connected station that booted but never finished its sweep is jammed.
 export function isStationStuck(s: StuckCheckState): boolean {
   if (s.ready) return false;
   if (s.offline) return false;
+  if (!s.connected && s.bootStatus === 'Accepted') return false;
   if (s.notReadyMs <= STUCK_GRACE_MS) return false;
   if (s.bootStatus === 'Pending' || s.bootStatus === 'Rejected') return false;
   if (s.healAttempts >= MAX_HEAL_ATTEMPTS) return false;
