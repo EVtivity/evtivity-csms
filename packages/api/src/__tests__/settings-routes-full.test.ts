@@ -172,6 +172,7 @@ vi.mock('drizzle-orm', () => ({
 vi.mock('@evtivity/lib', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@evtivity/lib')>();
   return {
+    DEFAULT_SMTP_PORT: 587,
     OCTT_PENDING_RESTORE_SETTING_KEY: actual.OCTT_PENDING_RESTORE_SETTING_KEY,
     WEBHOOK_SIGNING_SECRET_KEY: actual.WEBHOOK_SIGNING_SECRET_KEY,
     isChargerPlateColorKey: actual.isChargerPlateColorKey,

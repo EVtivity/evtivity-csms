@@ -384,8 +384,7 @@ render() { # <output> [VAR=value...]
 render "$work/config.json"
 check "docker compose config renders with no .env" 0 $?
 render "$work/config-env.json" JWT_SECRET=env-jwt-value-0123456789abcdef0123456789 \
-  SETTINGS_ENCRYPTION_KEY=env-settings-value-0123456789abcdef01 REDIS_OCPP_PASSWORD=env-ocpp-password \
-  SMTP_HOST=smtp.example.com
+  SETTINGS_ENCRYPTION_KEY=env-settings-value-0123456789abcdef01 REDIS_OCPP_PASSWORD=env-ocpp-password
 
 node - "$ROOT" "$work/config.json" "$work/config-env.json" <<'EOF'
 const fs = require('node:fs');
@@ -541,8 +540,7 @@ check('.env Redis password reaches secrets-setup', withEnv.services['secrets-set
 check('.env Redis password reaches ocpp', withEnv.services.ocpp.environment.COMPOSE_REDIS_PASSWORD === 'env-ocpp-password');
 check('.env Redis password reaches redis', withEnv.services.redis.environment.REDIS_OCPP_PASSWORD === 'env-ocpp-password');
 for (const svc of ['api', 'ocpp', 'worker']) {
-  check(`${svc} sends mail to Mailpit by default`, config.services[svc].environment.SMTP_HOST === 'mailpit');
-  check(`.env SMTP_HOST reaches ${svc}`, withEnv.services[svc].environment.SMTP_HOST === 'smtp.example.com');
+  check(`${svc} takes its mail server from the settings only`, !('SMTP_HOST' in config.services[svc].environment));
 }
 
 console.log(`compose config: ${passes} passed, ${failures} failed`);

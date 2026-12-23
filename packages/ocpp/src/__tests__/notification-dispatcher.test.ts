@@ -35,9 +35,13 @@ vi.mock('@evtivity/database', async () => ({
   clearSessionsAtOnceCache: () => {
     mockClearSessionsAtOnceCache();
   },
+  clearLocalControllerSettingCache: () => {
+    mockClearLocalControllerSettingCache();
+  },
   getWebhookAllowedPrivateHosts: () => mockGetWebhookAllowedPrivateHosts(),
 }));
 const mockClearLocalContractCaCache = vi.fn();
+const mockClearLocalControllerSettingCache = vi.fn();
 const mockClearOemTrustCache = vi.fn();
 
 vi.mock('../services/pki/contract-certificate-validation.js', () => ({
@@ -853,6 +857,24 @@ describe('subscribeOcppEventSettingsInvalidation', () => {
     expect(mockClearSessionsAtOnceCache).not.toHaveBeenCalled();
     handler!(JSON.stringify({ kind: 'sessions_at_once' }));
     expect(mockClearSessionsAtOnceCache).toHaveBeenCalledTimes(1);
+  });
+
+  it('clears the Local Controllers switch on a local_controller message', async () => {
+    let handler: ((p: string) => void) | null = null;
+    const pubsub = {
+      publish: vi.fn(),
+      subscribe: vi.fn((_channel: string, h: (p: string) => void) => {
+        handler = h;
+        return Promise.resolve({ unsubscribe: vi.fn().mockResolvedValue(undefined) });
+      }),
+      close: vi.fn(),
+    };
+    await notificationDispatcherModule.subscribeOcppEventSettingsInvalidation(pubsub);
+    mockClearLocalControllerSettingCache.mockClear();
+    handler!(JSON.stringify({ kind: 'sim_settings' }));
+    expect(mockClearLocalControllerSettingCache).not.toHaveBeenCalled();
+    handler!(JSON.stringify({ kind: 'local_controller' }));
+    expect(mockClearLocalControllerSettingCache).toHaveBeenCalledTimes(1);
   });
 });
 

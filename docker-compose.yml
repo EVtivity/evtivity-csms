@@ -148,7 +148,7 @@ services:
       [
         'sh',
         '-c',
-        'cd packages/database && npm run migrate && npm run seed:admin && npm run seed:driver',
+        'cd packages/database && npm run migrate && npm run seed:admin && npm run seed:driver && npm run seed:mail-server',
       ]
     volumes:
       - ./docker/compose-secrets:/usr/local/etc/evtivity-secrets:ro
@@ -173,6 +173,8 @@ services:
       INITIAL_DRIVER_PASSWORD: ${INITIAL_DRIVER_PASSWORD:-driver123}
       # The demo seed stores simulated battery and solar telemetry only where the API and worker compute it.
       ENERGY_ASSETS_ALLOW_SIMULATED: ${ENERGY_ASSETS_ALLOW_SIMULATED:-true}
+      # Earlier versions read the mail server here: an update moves it to the settings page once.
+      SMTP_HOST: ${SMTP_HOST:-}
     depends_on:
       secrets-setup:
         condition: service_completed_successfully
@@ -240,7 +242,6 @@ services:
       FLEET_INVITATION_USER_HOURLY_LIMIT: ${FLEET_INVITATION_USER_HOURLY_LIMIT:-20}
       FLEET_INVITATION_FLEET_DAILY_LIMIT: ${FLEET_INVITATION_FLEET_DAILY_LIMIT:-100}
       METRICS_PORT: 9091
-      SMTP_HOST: ${SMTP_HOST:-mailpit}
       SEED_DEMO: ${SEED_DEMO:-false}
     healthcheck:
       test:
@@ -322,7 +323,6 @@ services:
       OCPP_TLS_PORT: 8443
       <<: *served-hosts
       LOG_LEVEL: info
-      SMTP_HOST: ${SMTP_HOST:-mailpit}
     healthcheck:
       test:
         [
@@ -584,7 +584,6 @@ services:
       WORKER_METRICS_PORT: ${WORKER_METRICS_PORT:-}
       LOG_LEVEL: info
       NODE_ENV: development
-      SMTP_HOST: ${SMTP_HOST:-mailpit}
     depends_on:
       secrets-setup:
         condition: service_completed_successfully

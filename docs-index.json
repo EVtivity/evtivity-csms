@@ -275,9 +275,19 @@
     "description": "Set up the Local Controller CA and its domain suffix, sign controller server certificates automatically or by hand, and install the CA on member stations."
   },
   {
+    "path": "/docs/csms/local-controller-evtivity-mode",
+    "title": "EVtivity Mode",
+    "description": "Run the EVtivity Local Controller with the EVtivity CSMS, from the CSMS setup and the bootstrap file to the member stations and power sharing."
+  },
+  {
     "path": "/docs/csms/local-controller-firmware",
     "title": "Local Controller Firmware",
     "description": "Serve station firmware from a Local Controller in a firmware campaign, and update or restart the controller itself."
+  },
+  {
+    "path": "/docs/csms/local-controller-gateway",
+    "title": "Prepare the Gateway",
+    "description": "Create the folders, the passphrase, the key files and the first server certificate the EVtivity Local Controller needs on its gateway."
   },
   {
     "path": "/docs/csms/local-controller-hardware",
@@ -318,6 +328,11 @@
     "path": "/docs/csms/local-controller-site-security",
     "title": "Local Controller Site Security",
     "description": "\"Protect a Local Controller at the site: the network, the open ports, remote access, the cabinet and what to do when a gateway is stolen.\""
+  },
+  {
+    "path": "/docs/csms/local-controller-try",
+    "title": "Try It Without a Charger",
+    "description": "Test the EVtivity Local Controller in both modes on one machine, with the CSMS from the Quick Start and simulated stations."
   },
   {
     "path": "/docs/csms/local-controller-universal-mode",

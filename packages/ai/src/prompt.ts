@@ -60,7 +60,7 @@ export function escapeUntrustedFences(text: string): string {
   return text
     .normalize('NFKC')
     .replace(INVISIBLE, '')
-    .replace(/<(\s*\/?\s*untrusted)/gi, '&lt;$1');
+    .replace(/<(\s*(?:\/\s*)?untrusted)/gi, '&lt;$1');
 }
 
 /**

@@ -90,7 +90,7 @@
     "maintenance.defaultMessageTemplate": "This site is temporarily unavailable for maintenance. {{reason}}",
     "notifications.webhookAllowedPrivateHosts": [],
     "notifications.webhookSigningSecret": "",
-    "smtp.host": "localhost",
+    "smtp.host": "mailpit",
     "smtp.port": 1025,
     "smtp.username": "",
     "smtp.password": "",

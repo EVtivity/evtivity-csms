@@ -51,11 +51,6 @@ function envOptional(key: string): string | null {
   return value != null && value !== '' ? value : null;
 }
 
-function envHasValue(key: string): boolean {
-  const value = process.env[key];
-  return value != null && value !== '';
-}
-
 const INTEGRATION_SETTING_KEYS = [
   DEPLOYMENT_VALUES_SETTING_KEY,
   'payments.provider',
@@ -319,9 +314,7 @@ const systemInfoResponse = z
         adyenConfigured: z
           .boolean()
           .describe('Whether the Adyen API key is configured in settings'),
-        smtpConfigured: z
-          .boolean()
-          .describe('Whether an SMTP host is configured (settings or SMTP_HOST override)'),
+        smtpConfigured: z.boolean().describe('Whether an SMTP host is configured in the settings'),
         twilioConfigured: z
           .boolean()
           .describe('Whether the Twilio account SID is configured in settings'),
@@ -499,7 +492,7 @@ export function systemRoutes(app: FastifyInstance): void {
           ),
           stripeConfigured: settingHasValue(integration, 'stripe.secretKeyEnc'),
           adyenConfigured: settingHasValue(integration, 'adyen.apiKeyEnc'),
-          smtpConfigured: envHasValue('SMTP_HOST') || settingHasValue(integration, 'smtp.host'),
+          smtpConfigured: settingHasValue(integration, 'smtp.host'),
           twilioConfigured: settingHasValue(integration, 'twilio.accountSid'),
           s3Configured: settingHasValue(integration, 's3.bucket'),
           recaptchaConfigured: settingHasValue(integration, 'security.recaptcha.secretKeyEnc'),

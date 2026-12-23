@@ -51,6 +51,8 @@ interface Station extends StationAiInsightsState {
   /** A boot reported a serial number: read-only. */
   serialNumberReported?: boolean | undefined;
   firmwareVersion: string | null;
+  /** The Local Controller the station connects through. */
+  localControllerId?: string | null;
   unitCount?: number | undefined;
   usesUnits?: boolean | undefined;
   iccid: string | null;
@@ -521,7 +523,11 @@ export function StationInfoTab({
                   </span>
                 }
               >
-                {OCPP_BASE_URL !== '' ? (
+                {station.localControllerId != null ? (
+                  <span className="text-muted-foreground">
+                    {t('stations.ocppUrlViaController')}
+                  </span>
+                ) : OCPP_BASE_URL !== '' ? (
                   <CopyableId id={`${OCPP_BASE_URL}/${station.stationId}`} />
                 ) : (
                   <span className="text-muted-foreground">

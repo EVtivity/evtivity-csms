@@ -527,6 +527,30 @@ describe('changeSecurityProfile', () => {
         });
       });
 
+      it('names the missing CA certificate when the station refuses to switch to TLS', async () => {
+        setStation({ ocppProtocol: 'ocpp2.0.1', securityProfile: 1, ocppEndpointUrl: ENDPOINT });
+        configState.OCPP_STATION_TLS_URL = 'wss://ocpp.example.com';
+        stationReplies('1');
+        const replies = sendMock.getMockImplementation();
+        sendMock.mockImplementation((id: string, action: string, payload: unknown) =>
+          action === 'SetVariables'
+            ? Promise.resolve({
+                commandId: 'c',
+                response: { setVariableResult: [{ attributeStatus: 'Rejected' }] },
+              })
+            : replies?.(id, action, payload),
+        );
+
+        await expect(
+          changeSecurityProfile('sta_1', 2, undefined, ctx, { ocppInterface: 'Wired0' }),
+        ).rejects.toMatchObject({
+          code: 'STATION_SECURITY_CHANGE_REJECTED',
+          message: expect.stringContaining(
+            'the CA certificate that signed the server certificate: install it',
+          ) as string,
+        });
+      });
+
       it('keeps the old state when the station refuses the password before the upgrade', async () => {
         setStation({
           ocppProtocol: 'ocpp2.0.1',

@@ -154,6 +154,17 @@ describe('shared adapter helpers', () => {
     expect(escapeUntrustedFences('Grüße, 你好')).toBe('Grüße, 你好');
   });
 
+  it('escapes a fence behind any run of spaces in linear time (code scanning 117)', () => {
+    const spaces = ' '.repeat(100_000);
+    for (const fence of [`<${spaces}untrusted>`, `<${spaces}/${spaces}untrusted>`]) {
+      expect(escapeUntrustedFences(fence).startsWith('&lt; ')).toBe(true);
+    }
+    // A pattern that backtracks over the spaces takes many seconds here.
+    const started = performance.now();
+    expect(escapeUntrustedFences(`<${spaces}`)).toBe(`<${spaces}`);
+    expect(performance.now() - started).toBeLessThan(1000);
+  });
+
   it('keeps a station security event techInfo that closes the fence inside the tool result', () => {
     // Station-reported free text (OCPP techInfo, up to 255 characters).
     const row = {

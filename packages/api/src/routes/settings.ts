@@ -175,6 +175,7 @@ import {
   validateDataPlanSetting,
   normalizeMeasurandList,
   UPDATE_CHECK_SETTING_KEY,
+  DEFAULT_SMTP_PORT,
 } from '@evtivity/lib';
 import { LOCAL_CONTROLLER_SETTING_KEY } from '@evtivity/lib/local-controller';
 import { getPubSub } from '@evtivity/lib/pubsub-instance';
@@ -301,9 +302,9 @@ function announceStationUnitsSwitch(): void {
     });
 }
 
-// The Local Controllers switch: every API process drops its cached value at
-// once (cache_invalidate kind local_controller); the OCPP server and the worker
-// take it within the 60 s TTL.
+// The Local Controllers switch: every API and OCPP process drops its cached value
+// at once (cache_invalidate kind local_controller); the worker takes it within the
+// 60 s TTL.
 function announceLocalControllerSwitch(): void {
   clearLocalControllerSettingCache();
   void getPubSub()
@@ -673,9 +674,6 @@ const mailServerSettingError = {
   error: 'Mail server settings are written through /v1/settings/smtp',
   code: 'VALIDATION_ERROR',
 };
-
-/** The port the email senders use when no `smtp.port` row is stored. */
-const DEFAULT_SMTP_PORT = 587;
 
 const invalidWebhookAllowedHostsError = {
   error: `${WEBHOOK_ALLOWED_PRIVATE_HOSTS_KEY} must be an array of at most ${String(MAX_ALLOWED_PRIVATE_HOSTS)} hostnames or IP addresses without scheme or port`,
@@ -2666,7 +2664,7 @@ export function settingsRoutes(app: FastifyInstance): void {
       // change them (security review OO-1, case 709; the case 280 rule).
       const destinationChanged =
         (typeof storedHost === 'string' ? storedHost.trim().toLowerCase() : '') !==
-          body.host.toLowerCase() || Number(storedPort ?? DEFAULT_SMTP_PORT) !== body.port;
+          body.host.toLowerCase() || Number(storedPort || DEFAULT_SMTP_PORT) !== body.port;
       if (destinationChanged && isApiKeyRequest(request)) {
         await reply.status(403).send({
           error: 'The mail server host and port change only from a signed-in session',

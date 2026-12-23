@@ -175,6 +175,8 @@ describe('DateRangeControl', () => {
       expect(end.getAttribute('data-min')).toBe('2026-06-01');
       expect(end.getAttribute('data-max')).toBe('2026-06-30');
       expect(screen.getByTestId('date-range-control').className).toContain('sm:w-auto');
+      // A fixed day width: an automatic one ran out of a half-width chart card.
+      expect(screen.getByTestId('date-range-control').innerHTML).toContain('sm:w-36');
     });
 
     it('links the two calendars in the fields layout too', () => {

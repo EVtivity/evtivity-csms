@@ -568,7 +568,7 @@ async function seed(): Promise<void> {
     'ftp.username': 'evtivity',
     'ftp.passwordEnc': 'evtivity',
     'ftp.path': '/logs',
-    'smtp.host': 'localhost',
+    'smtp.host': 'mailpit',
     'smtp.port': 1025,
     'smtp.username': '',
     'smtp.passwordEnc': '',

@@ -20,6 +20,7 @@
     "seed": "node --env-file-if-exists=../../.env --import=tsx/esm src/seed.ts",
     "seed:admin": "node --import=tsx/esm src/seed-admin.ts",
     "seed:driver": "node --import=tsx/esm src/seed-driver.ts",
+    "seed:mail-server": "node --import=tsx/esm src/seed-mail-server.ts",
     "seed:dev": "node --env-file-if-exists=../../.env --import=tsx/esm src/seed-dev-stations.ts",
     "seed:ai-insights": "node --env-file-if-exists=../../.env --import=tsx/esm src/seed-ai-insights-run.ts",
     "seed:member-invoices": "node --env-file-if-exists=../../.env --import=tsx/esm src/seed-member-invoices-run.ts",

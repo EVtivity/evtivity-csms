@@ -36,6 +36,7 @@ import {
 } from '@evtivity/lib';
 import {
   clearAutochargeCache,
+  clearLocalControllerSettingCache,
   clearSimSettingsCache,
   clearStationMessageSettingsCache,
 } from '@evtivity/database';
@@ -140,6 +141,10 @@ export async function subscribeOcppEventSettingsInvalidation(
       if (msg.kind === 'sessions_at_once') {
         // The ConcurrentTx step of the authorize pipeline reads it.
         clearSessionsAtOnceCache();
+      }
+      if (msg.kind === 'local_controller') {
+        // The sign-in of a controller reads it: a switch to on lets it connect at once.
+        clearLocalControllerSettingCache();
       }
       if (msg.kind === 'sim_settings') {
         // The low signal monitor sync after a boot reads them.

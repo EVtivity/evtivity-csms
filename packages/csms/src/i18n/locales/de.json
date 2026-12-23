@@ -1536,6 +1536,7 @@
     "hoursOfOperation": "Öffnungszeiten",
     "ocppUrl": "OCPP-URL",
     "ocppUrlHelp": "Konfigurieren Sie diese URL in den Netzwerkeinstellungen Ihrer Station als OCPP-Backend-URL oder Central-System-URL. Die Stations-ID in der URL muss mit der hier registrierten Stations-ID übereinstimmen. Für TLS (Sicherheitsprofil 3) verwenden Sie Port 8443 mit wss:// stattdessen.",
+    "ocppUrlViaController": "Diese Station verbindet sich über ihren lokalen Controller. Die Stations-URL steht auf der Seite des Controllers.",
     "ocppUrlNotConfigured": "Nicht konfiguriert",
     "ocppUrlCopied": "Kopiert",
     "localAuthList": "Lokale Authentifizierungsliste",
@@ -5755,7 +5756,7 @@
     "SECURITY_PROFILE_DOWNGRADE": "Eine verbundene Station kann nicht auf ein niedrigeres Sicherheitsprofil gesetzt werden",
     "STATION_TLS_URL_NOT_CONFIGURED": "Die öffentliche TLS-Adresse für Stationen (OCPP_STATION_TLS_URL) ist nicht konfiguriert",
     "STATION_ENDPOINT_URL_UNKNOWN": "Die Adresse, über die sich diese Station verbindet, ist noch nicht bekannt. Sie wird bei der nächsten Verbindung der Station gespeichert.",
-    "STATION_SECURITY_CHANGE_REJECTED": "Die Station hat die Sicherheitsänderung nicht angenommen; die aktuellen Einstellungen bleiben unverändert",
+    "STATION_SECURITY_CHANGE_REJECTED": "Die Station hat die Sicherheitsänderung nicht angenommen; die aktuellen Einstellungen bleiben unverändert. Für den Wechsel zu TLS installieren Sie zuerst das CA-Zertifikat des Servers auf der Station",
     "STATION_CREDENTIALS_ROUTE_REQUIRED": "Passwoerter von Ladestationen werden mit POST /v1/stations/:id/credentials geaendert, nicht mit einem allgemeinen OCPP-Befehl",
     "WEB_PAYMENTS_NOT_SUPPORTED": "Die Ladestation unterstützt keine dynamischen QR-Codes",
     "PORTAL_ALREADY_ACTIVE": "Fahrer hat bereits Zugang zum Portal",
@@ -10300,7 +10301,7 @@
         "action": "CA auf Mitgliedern installieren",
         "title": "Local-Controller-CA installieren",
         "description": "Sendet das Zertifikat der Local-Controller-CA an jede verbundene Mitgliedsstation als CSMS-Stammzertifikat, damit die Ladestationen dem Serverzertifikat des Controllers vertrauen. Offline-Mitglieder werden übersprungen.",
-        "result": "CA-Zertifikat auf {{accepted}} Mitgliedern installiert, von {{rejected}} abgelehnt, nicht erreicht: {{unreachable}}."
+        "result": "Mitglieder mit dem neuen CA-Zertifikat: {{accepted}}. Abgelehnt: {{rejected}}. Nicht erreicht: {{unreachable}}."
       },
       "heldAfterRename": "Der DNS-Name oder die Local-Controller-CA wurde geändert: Die nächste Zertifikatsanforderung wartet, bis Sie sie einmal mit Zertifikat signieren signieren; danach wird wieder automatisch signiert."
     },

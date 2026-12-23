@@ -134,7 +134,6 @@ describe('System routes', () => {
     mockFleetHealth.mockResolvedValue({ instances: [] });
     mockActivePaymentProvider.mockReset();
     mockActivePaymentProvider.mockResolvedValue(null);
-    vi.stubEnv('SMTP_HOST', undefined);
     vi.stubEnv('BIND_IP', undefined);
   });
 
@@ -279,7 +278,7 @@ describe('System routes', () => {
     expect(body.secrets.settingsEncryptionConfigured).toBe(true);
   });
 
-  it('honors the SMTP_HOST env override when the setting is absent', async () => {
+  it('reports email as not configured without a host in the settings', async () => {
     vi.stubEnv('SMTP_HOST', 'mailpit');
     setupDbResults([]);
     const response = await app.inject({
@@ -289,7 +288,7 @@ describe('System routes', () => {
     });
     expect(response.statusCode).toBe(200);
     const body = response.json();
-    expect(body.secrets.smtpConfigured).toBe(true);
+    expect(body.secrets.smtpConfigured).toBe(false);
   });
 
   it('reports a selected provider that is not usable as not configured', async () => {

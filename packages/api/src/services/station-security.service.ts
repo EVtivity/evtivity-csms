@@ -104,9 +104,9 @@ function commandError(action: string, result: CommandResult): AppError {
   );
 }
 
-function rejected(action: string, status: string | undefined): AppError {
+function rejected(action: string, status: string | undefined, hint = ''): AppError {
   return new AppError(
-    `The station did not accept ${action} (${status ?? 'no status'})`,
+    `The station did not accept ${action} (${status ?? 'no status'})${hint}`,
     502,
     'STATION_SECURITY_CHANGE_REJECTED',
   );
@@ -125,6 +125,7 @@ async function setVariable(
   variable: string,
   value: string,
   accept: string[] = ['Accepted'],
+  rejectionHint = '',
 ): Promise<void> {
   const result = await sendOcppCommandAndWait(station.stationId, 'SetVariables', {
     setVariableData: [
@@ -134,7 +135,14 @@ async function setVariable(
   if (result.error != null) throw commandError(`${component}.${variable}`, result);
   const status = setVariableStatus(result.response);
   if (status == null || !accept.includes(status))
-    throw rejected(`${component}.${variable}`, status);
+    throw rejected(`${component}.${variable}`, status, rejectionHint);
+}
+
+/** The usual cause when a station refuses to switch to a TLS network profile (A05.FR.02-03). */
+function missingCertificateHint(securityProfile: number): string {
+  if (securityProfile < 2) return '';
+  const station = securityProfile === 3 ? ' and a station certificate' : '';
+  return `. For TLS the station needs the CA certificate that signed the server certificate${station}: install it, then try again`;
 }
 
 async function logConnectionEvent(
@@ -517,13 +525,14 @@ async function applyNetworkProfile(
   if (status !== 'Accepted') throw rejected('SetNetworkProfile', status);
 
   // Rejected here when the station lacks a CSMS root certificate (profiles 2-3)
-  // or a station certificate (profile 3), A05.FR.02-03.
+  // or a station certificate (profile 3), A05.FR.02-03: the message says so.
   await setVariable(
     station,
     'OCPPCommCtrlr',
     'NetworkConfigurationPriority',
     [String(newSlot), ...slots].join(','),
     ['Accepted', 'RebootRequired'],
+    missingCertificateHint(Number(connectionData['securityProfile'])),
   );
   await reset(station, 'OnIdle');
 }

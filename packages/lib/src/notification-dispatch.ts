@@ -421,7 +421,7 @@ export async function getNotificationSettings(sql: postgres.Sql): Promise<Notifi
   }
 
   let smtp: SmtpConfig | null = null;
-  const smtpHost = process.env['SMTP_HOST'] ?? (map.get('smtp.host') as string | undefined);
+  const smtpHost = map.get('smtp.host') as string | undefined;
   const smtpUsername = map.get('smtp.username') as string | undefined;
   if (smtpHost != null && smtpHost !== '') {
     const encryptionKey = getEncryptionKey();
@@ -438,7 +438,8 @@ export async function getNotificationSettings(sql: postgres.Sql): Promise<Notifi
     }
     smtp = {
       host: smtpHost,
-      port: Number(map.get('smtp.port') ?? 587),
+      // A new install stores blank placeholders, so an empty port is not set either.
+      port: Number(map.get('smtp.port') || DEFAULT_SMTP_PORT),
       username: smtpUsername ?? '',
       password,
       from: (map.get('smtp.from') as string | undefined) ?? '',
@@ -755,6 +756,9 @@ export function emailTextFromHtml(html: string): string {
     ],
   }).trim();
 }
+
+/** The port the email senders use while no `smtp.port` is set. */
+export const DEFAULT_SMTP_PORT = 587;
 
 /**
  * The nodemailer transport options of every SMTP send, the test route's

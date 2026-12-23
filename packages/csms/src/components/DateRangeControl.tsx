@@ -126,7 +126,9 @@ function DateRangeRow(props: DateRangeControlProps): React.JSX.Element {
   // peak-usage, utilization) saw diffDays < 1 in parseDateRange and silently
   // fell back to a 7-day window, so the picker and the rendered data disagreed.
   const { fromMax, toMin } = bounds(displayFrom, displayTo, props.minDate, props.maxDate);
-  const inputClass = fullWidth ? 'min-w-0 flex-1' : 'min-w-0 flex-1 sm:w-auto sm:flex-none';
+  // A fixed width from sm: an automatic one follows the text field's default of 20 characters, so
+  // the two days ran out of a half-width chart card.
+  const inputClass = fullWidth ? 'min-w-0 flex-1' : 'min-w-0 flex-1 sm:w-36 sm:flex-none';
 
   return (
     <div

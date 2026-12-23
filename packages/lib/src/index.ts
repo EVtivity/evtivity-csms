@@ -510,6 +510,7 @@ export {
   webhookSignature,
   WEBHOOK_SIGNING_SECRET_KEY,
   smtpTransportOptions,
+  DEFAULT_SMTP_PORT,
 } from './notification-dispatch.js';
 export type {
   SmtpConfig,

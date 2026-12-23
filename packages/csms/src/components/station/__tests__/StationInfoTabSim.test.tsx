@@ -267,6 +267,14 @@ describe('StationInfoTab ICCID and IMSI', () => {
     }
   });
 
+  it('points a Local Controller member to the controller instead of the CSMS address', () => {
+    renderTab(false, { ...STATION, localControllerId: 'lc1' });
+    expect(screen.getByText('stations.ocppUrlViaController')).toBeTruthy();
+    cleanup();
+    renderTab(false);
+    expect(screen.queryByText('stations.ocppUrlViaController')).toBeNull();
+  });
+
   it('reloads the SIM lists after a changed ICCID', async () => {
     renderTab(true);
     const invalidate = vi.spyOn(client, 'invalidateQueries');

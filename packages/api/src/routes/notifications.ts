@@ -29,6 +29,7 @@ import {
   compileAllowedTemplate,
   decryptString,
   smtpTransportOptions,
+  DEFAULT_SMTP_PORT,
   EMAIL_BODY_TEMPLATE,
   EMAIL_LAYOUT_TEMPLATE,
   formatLocalizedVariables,
@@ -1671,9 +1672,7 @@ export function notificationRoutes(app: FastifyInstance): void {
       }
 
       if (channel === 'email') {
-        // SMTP_HOST replaces the dashboard host, as in getNotificationSettings (lib).
-        const host =
-          process.env['SMTP_HOST'] ?? (settingsMap.get('smtp.host') as string | undefined);
+        const host = settingsMap.get('smtp.host') as string | undefined;
         if (host == null || host === '') {
           await reply
             .status(400)
@@ -1700,7 +1699,7 @@ export function notificationRoutes(app: FastifyInstance): void {
         const transport = nodemailer.createTransport(
           smtpTransportOptions({
             host,
-            port: Number(settingsMap.get('smtp.port') ?? 587),
+            port: Number(settingsMap.get('smtp.port') || DEFAULT_SMTP_PORT),
             username: (settingsMap.get('smtp.username') as string | undefined) ?? '',
             password,
           }),

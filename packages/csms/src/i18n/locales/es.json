@@ -1536,6 +1536,7 @@
     "hoursOfOperation": "Horario de operación",
     "ocppUrl": "URL OCPP",
     "ocppUrlHelp": "Configure esta URL en la configuración de red de su estación de carga como URL del backend OCPP o URL del sistema central. El ID de estación en la URL debe coincidir con el ID registrado aquí. Para TLS (Perfil de Seguridad 3), use el puerto 8443 con wss:// en su lugar.",
+    "ocppUrlViaController": "Esta estación se conecta a través de su controlador local. La URL de la estación está en la página del controlador.",
     "ocppUrlNotConfigured": "No configurado",
     "ocppUrlCopied": "Copiado",
     "localAuthList": "Lista de Auth Local",
@@ -5755,7 +5756,7 @@
     "SECURITY_PROFILE_DOWNGRADE": "Una estación conectada no puede pasar a un perfil de seguridad inferior",
     "STATION_TLS_URL_NOT_CONFIGURED": "La dirección TLS pública para estaciones (OCPP_STATION_TLS_URL) no está configurada",
     "STATION_ENDPOINT_URL_UNKNOWN": "Aún no se conoce la dirección con la que se conecta esta estación. Se registra en la próxima conexión de la estación.",
-    "STATION_SECURITY_CHANGE_REJECTED": "La estación no aceptó el cambio de seguridad; su configuración actual no cambió",
+    "STATION_SECURITY_CHANGE_REJECTED": "La estación no aceptó el cambio de seguridad; su configuración actual no cambió. Para pasarla a TLS, instale primero el certificado de CA del servidor en la estación",
     "STATION_CREDENTIALS_ROUTE_REQUIRED": "Las contraseñas de la estación se cambian con POST /v1/stations/:id/credentials, no con un comando OCPP genérico",
     "WEB_PAYMENTS_NOT_SUPPORTED": "La estación no admite códigos QR dinámicos",
     "PORTAL_ALREADY_ACTIVE": "El conductor ya tiene acceso al portal",
@@ -10300,7 +10301,7 @@
         "action": "Instalar CA en miembros",
         "title": "Instalar la CA de controladores locales",
         "description": "Envía el certificado de la CA de controladores locales a cada estación miembro conectada como su certificado raíz del CSMS, para que las estaciones confíen en el certificado de servidor del controlador. Los miembros sin conexión se omiten.",
-        "result": "Certificado de CA instalado en {{accepted}} miembros, rechazado por {{rejected}}, no alcanzados: {{unreachable}}."
+        "result": "Miembros con el nuevo certificado de CA: {{accepted}}. Rechazado: {{rejected}}. No alcanzados: {{unreachable}}."
       },
       "heldAfterRename": "El nombre DNS o la CA de controladores locales cambió: la próxima solicitud de certificado espera a que la firme una vez con Firmar certificado; después la firma vuelve a ser automática."
     },

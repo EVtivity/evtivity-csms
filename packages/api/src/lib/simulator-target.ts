@@ -26,7 +26,7 @@ export async function refuseSimulatorTarget(
     return false;
   }
   await reply.status(400).send({
-    error: 'The simulator target must be a ws or wss URL of the OCPP server',
+    error: `The simulator target must be a ws or wss URL of the OCPP server: ${simulatorServerUrls().filter(Boolean).join(', ')}`,
     code: 'VALIDATION_ERROR',
     details: { targetUrl: 'not the OCPP server' },
   });

@@ -194,6 +194,29 @@ describe('notification-dispatch (coverage: record/push/pubsub/system)', () => {
   // -----------------------------------------------------------------------
 
   describe('clearNotificationSettingsCache', () => {
+    it('reads the mail server from the settings only, on port 587 while the port is blank', async () => {
+      const { getNotificationSettings, clearNotificationSettingsCache } =
+        notificationDispatchModule;
+      vi.stubEnv('SMTP_HOST', 'relay.example.com');
+      try {
+        clearNotificationSettingsCache();
+        setupSqlResults([
+          { key: 'smtp.host', value: 'smtp.example.com' },
+          { key: 'smtp.port', value: '' },
+        ]);
+        expect((await getNotificationSettings(sql as never)).smtp).toMatchObject({
+          host: 'smtp.example.com',
+          port: 587,
+        });
+        clearNotificationSettingsCache();
+        setupSqlResults([{ key: 'smtp.host', value: '' }]);
+        expect((await getNotificationSettings(sql as never)).smtp).toBeNull();
+      } finally {
+        vi.unstubAllEnvs();
+        clearNotificationSettingsCache();
+      }
+    });
+
     it('forces the next getNotificationSettings to re-read from the database', async () => {
       const { getNotificationSettings, clearNotificationSettingsCache } =
         notificationDispatchModule;
