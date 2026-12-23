@@ -143,14 +143,11 @@ describe('dev live mode', () => {
     expect(isBuildInput('')).toBe(true);
   });
 
-  it('ships the script in the backend dev images', () => {
-    for (const pkg of ['api', 'worker', 'ocpp']) {
-      const dockerfile = readFileSync(
-        new URL(`../../../${pkg}/Dockerfile.dev`, import.meta.url),
-        'utf8',
-      );
-      expect(dockerfile).toContain('COPY scripts/dev-live.mjs scripts/dev-live.mjs');
-      expect(dockerfile).toContain('COPY scripts/lib/ scripts/lib/');
-    }
+  it('ships the script in the shared backend dev image', () => {
+    const dockerfile = readFileSync(
+      new URL('../../../../docker/backend.Dockerfile.dev', import.meta.url),
+      'utf8',
+    );
+    expect(dockerfile).toMatch(/^COPY scripts\/ scripts\/$/m);
   });
 });

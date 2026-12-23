@@ -1,14 +1,18 @@
+# The development image of every backend service of docker-compose.yml: migrate, api, ocpp, worker,
+# simulator, ocpi and the OCPI simulators. Each service builds this file under its own image name and
+# starts its own command, so Docker installs the packages and compiles the shared code once for all
+# of them. Published images: packages/<service>/Dockerfile.
 FROM node:26.15.0-trixie-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818
 # A registry connection reset (ECONNRESET) failed whole release builds; retry longer.
 ENV npm_config_fetch_retries=5 \
     npm_config_fetch_retry_mintimeout=20000 \
     npm_config_fetch_retry_maxtimeout=120000
 
-# Noto Sans CJK for Chinese invoice and report PDFs, as in the
-# production image (packages/api/Dockerfile).
+# Noto Sans CJK for Chinese invoice and report PDFs, as in the production images
+# (packages/api/Dockerfile), and OpenSSL for the test certificates.
 RUN echo 'path-exclude=/usr/share/fonts/opentype/noto/NotoSerifCJK-*' > /etc/dpkg/dpkg.cfg.d/exclude-noto-serif-cjk \
     && apt-get update \
-    && apt-get install -y --no-install-recommends fonts-noto-cjk \
+    && apt-get install -y --no-install-recommends fonts-noto-cjk openssl \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
@@ -49,20 +53,22 @@ COPY packages/payment-terminals/ packages/payment-terminals/
 COPY packages/services/ packages/services/
 COPY packages/sim-providers/ packages/sim-providers/
 COPY packages/ai/ packages/ai/
-COPY packages/api/ packages/api/
 COPY packages/v2g-exi/ packages/v2g-exi/
 COPY packages/ocpp/ packages/ocpp/
-# The OCPP integration tests import the simulator's ISO 15118 test EV (types from its source).
 COPY packages/css/ packages/css/
-# The database package tests import scripts/lib (the migration file helpers).
+COPY packages/octt/ packages/octt/
+COPY packages/api/ packages/api/
+COPY packages/worker/ packages/worker/
+COPY packages/ocpi/ packages/ocpi/
+COPY packages/ocpi-simulator/ packages/ocpi-simulator/
+# The lib and database tests, which tsc checks too, import these helpers.
 COPY scripts/lib/ scripts/lib/
-# The lib tests import the dependency manifests helper of the production images.
 COPY scripts/docker-dependency-manifests.mjs scripts/docker-dependency-manifests.d.mts scripts/
-# Live mode (mounted sources): node scripts/dev-live.mjs <entry> <dist packages>.
-COPY scripts/dev-live.mjs scripts/dev-live.mjs
 COPY scripts/tsc.mjs scripts/tsc.mjs
-RUN node scripts/tsc.mjs -b --force packages/lib packages/database packages/payments packages/ocpp
+RUN node scripts/tsc.mjs -b --force packages/lib packages/database packages/payments packages/v2g-exi packages/ocpp packages/css packages/octt
 
-EXPOSE 7102
-
-CMD ["node", "--import", "tsx", "packages/api/src/index.ts"]
+# Migration and seed scripts, and live mode (mounted sources): node scripts/dev-live.mjs.
+COPY scripts/ scripts/
+# The OCPP server and the simulator share one test CA. Keeps the committed development certificates
+# where the checkout has them.
+RUN bash scripts/generate-test-certs.sh packages/css/test-certs

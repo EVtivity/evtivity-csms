@@ -1,0 +1,20 @@
+# Build context of docker/backend.Dockerfile.dev (BuildKit reads this file instead of the root
+# .dockerignore). The same rules, except that the committed development test certificates stay: the
+# host seed puts their CA and the SP3 client certificates into the database, so the simulator and
+# the OCPP server must load the same files. The production images never get them.
+**/node_modules
+**/dist
+**/*.tsbuildinfo
+.git
+**/.env
+**/.env.*
+**/seed.config.json
+*.log
+coverage
+.DS_Store
+# The e-invoice validator fetch is for the test suite only, never in an image.
+scripts/einvoice-validators.*
+# Playwright session state and reports of local test runs.
+**/e2e/.auth
+**/test-results
+**/playwright-report

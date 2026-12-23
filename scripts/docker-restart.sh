@@ -8,23 +8,8 @@ set -euo pipefail
 
 CSMS_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 
-VALID_SERVICES="api ocpp ocpi csms css portal migrate ocpi-simulator ocpi-cpo-sim worker"
-
-get_compose_service() {
-  case "$1" in
-    api)            echo "api" ;;
-    ocpp)           echo "ocpp" ;;
-    ocpi)           echo "ocpi" ;;
-    csms)           echo "csms" ;;
-    css)            echo "simulator" ;;
-    portal)         echo "portal" ;;
-    migrate)        echo "migrate" ;;
-    ocpi-simulator) echo "ocpi-simulator" ;;
-    ocpi-cpo-sim)   echo "ocpi-cpo-sim" ;;
-    worker)         echo "worker" ;;
-    *)              return 1 ;;
-  esac
-}
+COMPOSE=(docker compose -f "$CSMS_DIR/docker-compose.yml")
+VALID_SERVICES="migrate api ocpp worker simulator csms portal ocpi ocpi-simulator ocpi-cpo-sim"
 
 usage() {
   echo "Usage: $0 <service> [service...]"
@@ -34,7 +19,7 @@ usage() {
   echo "Services: ${VALID_SERVICES}"
   echo ""
   echo "Examples:"
-  echo "  $0 css                  # Rebuild and restart the simulator"
+  echo "  $0 simulator            # Rebuild and restart the simulator (css works too)"
   echo "  $0 api ocpp             # Rebuild and restart API and OCPP"
   echo "  $0 all                  # Rebuild and restart everything"
   exit 1
@@ -44,29 +29,26 @@ if [ $# -eq 0 ]; then
   usage
 fi
 
-SERVICES=""
+SERVICES=()
 for arg in "$@"; do
   if [ "$arg" = "all" ]; then
-    SERVICES="$VALID_SERVICES"
+    read -ra SERVICES <<< "$VALID_SERVICES"
     break
   fi
-  if ! get_compose_service "$arg" > /dev/null 2>&1; then
+  # The simulator package is packages/css.
+  [ "$arg" != "css" ] || arg=simulator
+  if [[ " $VALID_SERVICES " != *" $arg "* ]]; then
     echo "Error: unknown service '$arg'"
     echo "Valid services: ${VALID_SERVICES}"
     exit 1
   fi
-  SERVICES="${SERVICES:+$SERVICES }$arg"
-done
-
-COMPOSE_SERVICES=""
-for svc in $SERVICES; do
-  COMPOSE_SERVICES="${COMPOSE_SERVICES:+$COMPOSE_SERVICES }$(get_compose_service "$svc")"
+  SERVICES+=("$arg")
 done
 
 # Keep the notification test sink on when the stack runs the tools profile, as
 # docker-build.sh sets it (docker-compose.yml leaves it off otherwise). A value
 # in .env wins, as Compose reads it when the shell does not set the variable.
-if docker compose -f "${CSMS_DIR}/docker-compose.yml" ps --status running --services 2> /dev/null |
+if "${COMPOSE[@]}" ps --status running --services 2> /dev/null |
   grep -qx notify-sink; then
   if ! grep -qs '^NOTIFICATIONS_ALLOW_TEST_SINK=' "${CSMS_DIR}/.env"; then
     export NOTIFICATIONS_ALLOW_TEST_SINK="${NOTIFICATIONS_ALLOW_TEST_SINK:-true}"
@@ -79,17 +61,17 @@ fi
 # A running Redis keeps the ACL it loaded at start: load the current
 # docker/redis/acl-rules.conf, so the restarted services get the grants of
 # this version.
-if docker compose -f "${CSMS_DIR}/docker-compose.yml" ps --status running --services 2> /dev/null |
+if "${COMPOSE[@]}" ps --status running --services 2> /dev/null |
   grep -qx redis; then
-  docker compose -f "${CSMS_DIR}/docker-compose.yml" exec -T redis sh /usr/local/etc/redis/start.sh --reload
+  "${COMPOSE[@]}" exec -T redis sh /usr/local/etc/redis/start.sh --reload
 fi
 
-echo "Building: ${COMPOSE_SERVICES}"
-docker compose -f "${CSMS_DIR}/docker-compose.yml" build $COMPOSE_SERVICES
+echo "Building: ${SERVICES[*]}"
+"${COMPOSE[@]}" build "${SERVICES[@]}"
 
 echo ""
-echo "Restarting: ${COMPOSE_SERVICES}"
-docker compose -f "${CSMS_DIR}/docker-compose.yml" up -d --no-deps $COMPOSE_SERVICES
+echo "Restarting: ${SERVICES[*]}"
+"${COMPOSE[@]}" up -d --no-deps "${SERVICES[@]}"
 
 echo ""
 echo "Done."

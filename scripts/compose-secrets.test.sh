@@ -6,7 +6,7 @@
 #   refuses a missing or corrupted file;
 # - docker-compose.yml renders with no .env, every service that needs a secret
 #   starts through load.sh after secrets-setup with the volume read-only, no
-#   published value remains, and each command equals its Dockerfile CMD.
+#   published value remains, and each one sets its own command.
 # Needs Node, Docker Compose v2 and a POSIX sh. Usage: bash scripts/compose-secrets.test.sh
 set -euo pipefail
 
@@ -404,14 +404,14 @@ const check = (name, ok) => {
 };
 
 const LOAD = ['/bin/sh', '/usr/local/etc/evtivity-secrets/load.sh'];
-// service -> [Dockerfile, secrets, Redis user]
+// service -> [secrets, Redis user]
 const consumers = {
-  migrate: ['packages/database/Dockerfile.dev', ['SETTINGS_ENCRYPTION_KEY'], null],
-  api: ['packages/api/Dockerfile.dev', ['JWT_SECRET', 'SETTINGS_ENCRYPTION_KEY'], 'api'],
-  ocpp: ['packages/ocpp/Dockerfile.dev', ['SETTINGS_ENCRYPTION_KEY'], 'ocpp'],
-  ocpi: ['packages/ocpi/Dockerfile.dev', ['SETTINGS_ENCRYPTION_KEY'], 'ocpi'],
-  worker: ['packages/worker/Dockerfile.dev', ['SETTINGS_ENCRYPTION_KEY'], 'worker'],
-  simulator: ['packages/css/Dockerfile.dev', [], 'css'],
+  migrate: [['SETTINGS_ENCRYPTION_KEY'], null],
+  api: [['JWT_SECRET', 'SETTINGS_ENCRYPTION_KEY'], 'api'],
+  ocpp: [['SETTINGS_ENCRYPTION_KEY'], 'ocpp'],
+  ocpi: [['SETTINGS_ENCRYPTION_KEY'], 'ocpi'],
+  worker: [['SETTINGS_ENCRYPTION_KEY'], 'worker'],
+  simulator: [[], 'css'],
 };
 const waitsForSetup = (def) =>
   def.depends_on?.['secrets-setup']?.condition === 'service_completed_successfully';
@@ -432,17 +432,14 @@ const { GRANTS } = require(path.join(root, 'docker/compose-secrets/setup.mjs'));
 // Compose prints a literal $ as $$ in its rendered output.
 const unescape = (args) => args.map((a) => a.replaceAll('$$', '$'));
 
-for (const [svc, [dockerfile, secrets, redisUser]] of Object.entries(consumers)) {
+for (const [svc, [secrets, redisUser]] of Object.entries(consumers)) {
   const def = config.services[svc];
   check(`${svc} exists`, def !== undefined);
   if (!def) continue;
   check(`${svc} starts through load.sh`, JSON.stringify(def.entrypoint) === JSON.stringify(LOAD));
-  const cmdLine = fs
-    .readFileSync(path.join(root, dockerfile), 'utf8')
-    .split('\n')
-    .find((l) => l.startsWith('CMD '));
-  const cmd = JSON.parse(cmdLine.slice(4));
-  check(`${svc} command equals the ${dockerfile} CMD`, JSON.stringify(unescape(def.command)) === JSON.stringify(cmd));
+  // One Dockerfile for every backend service: Docker installs and compiles once.
+  check(`${svc} builds the shared backend image`, def.build?.dockerfile === 'docker/backend.Dockerfile.dev');
+  check(`${svc} starts a command of its own`, Array.isArray(def.command) && def.command.length > 0);
   check(`${svc} waits for secrets-setup`, waitsForSetup(def));
   check(`${svc} mounts only its own grants directory, read-only`, mountsOnlyGrant(def, svc));
   // Its grant is exactly what it reads: no secret outside its list.

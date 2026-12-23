@@ -32,11 +32,10 @@ COPY packages/lib/ packages/lib/
 COPY packages/load-rules/ packages/load-rules/
 COPY packages/ocpp-protocol/ packages/ocpp-protocol/
 COPY tsconfig.base.json ./
-COPY scripts/tsc.mjs scripts/tsc.mjs
-COPY scripts/lib/typescript-native.mjs scripts/lib/typescript-native.mjs
 
 ARG VITE_PORTAL_AUTO_LOGIN=""
-RUN VITE_PORTAL_AUTO_LOGIN=$VITE_PORTAL_AUTO_LOGIN npm run build --workspace=packages/portal
+# No type check here: CI and the published image build run it, and it needs much memory.
+RUN cd packages/portal && VITE_PORTAL_AUTO_LOGIN=$VITE_PORTAL_AUTO_LOGIN npx vite build
 
 FROM nginx:alpine
 

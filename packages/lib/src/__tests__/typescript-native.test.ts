@@ -27,11 +27,14 @@ const packageDirs = readdirSync(join(root, 'packages')).filter((name) =>
   existsSync(join(root, 'packages', name, 'package.json')),
 );
 const manifests = ['package.json', ...packageDirs.map((name) => `packages/${name}/package.json`)];
-const dockerfiles = packageDirs.flatMap((name) =>
-  ['Dockerfile', 'Dockerfile.dev']
-    .map((file) => `packages/${name}/${file}`)
-    .filter((rel) => existsSync(join(root, rel))),
-);
+const dockerfiles = [
+  'docker/backend.Dockerfile.dev',
+  ...packageDirs.flatMap((name) =>
+    ['Dockerfile', 'Dockerfile.dev']
+      .map((file) => `packages/${name}/${file}`)
+      .filter((rel) => existsSync(join(root, rel))),
+  ),
+];
 const workflows = readdirSync(join(root, '.github', 'workflows'))
   .filter((file) => file.endsWith('.yml'))
   .map((file) => `.github/workflows/${file}`);

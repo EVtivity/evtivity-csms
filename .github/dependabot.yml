@@ -6,6 +6,7 @@ updates:
   - package-ecosystem: docker
     target-branch: next
     directories:
+      - /docker
       - /packages/api
       - /packages/csms
       - /packages/css

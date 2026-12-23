@@ -76,24 +76,23 @@ Remove or comment out these lines to disable auto-login.
 
 ### Code quality
 
-| Command                    | Description                                           |
-| -------------------------- | ----------------------------------------------------- |
-| `npm run typecheck`        | TypeScript type checking                              |
-| `npm run lint`             | ESLint                                                |
-| `npm run format`           | Prettier format                                       |
-| `npm run format:check`     | Prettier check                                        |
-| `npm test`                 | Run all unit tests                                    |
-| `npm run test:integration` | Run API integration tests (requires running database) |
-| `npm run build:prod`       | Build all backend services with esbuild               |
+| Command                | Description                             |
+| ---------------------- | --------------------------------------- |
+| `npm run typecheck`    | TypeScript type checking                |
+| `npm run lint`         | ESLint                                  |
+| `npm run format`       | Prettier format                         |
+| `npm run format:check` | Prettier check                          |
+| `npm test`             | Run all unit tests                      |
+| `npm run build:prod`   | Build all backend services with esbuild |
 
 ### Monitoring
 
-| Service    | URL                   | Credentials             |
-| ---------- | --------------------- | ----------------------- |
-| Grafana    | http://localhost:7107 | admin / admin           |
-| Prometheus | http://localhost:9090 | --                      |
-| Mailpit    | http://localhost:7108 | --                      |
-| pgAdmin    | http://localhost:7109 | admin@admin.com / admin |
+| Service    | URL                   | Credentials                |
+| ---------- | --------------------- | -------------------------- |
+| Grafana    | http://localhost:7107 | admin / admin              |
+| Prometheus | http://localhost:9090 | --                         |
+| Mailpit    | http://localhost:7108 | --                         |
+| pgAdmin    | http://localhost:7109 | admin@evtivity.com / admin |
 
 ---
 

@@ -9,8 +9,8 @@
 #                   settings (scripts/docker-build.sh, right after a wipe)
 #   --dev-stations  also run seed:dev (1 dev site and 5 dev stations)
 #
-# The image leaves out seed.config.json and packages/css/test-certs/
-# (.dockerignore), so both are mounted read-only when they exist.
+# The image leaves out seed.config.json (docker/backend.Dockerfile.dev.dockerignore), so it is
+# mounted read-only when it exists. The test certificates of the checkout are mounted too.
 set -euo pipefail
 
 unset DOCKER_HOST DOCKER_TLS_VERIFY DOCKER_CERT_PATH MINIKUBE_ACTIVE_DOCKERD

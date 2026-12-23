@@ -16,11 +16,17 @@ x-served-hosts: &served-hosts
 # The Node services start through docker/compose-secrets/load.sh: it takes
 # each secret from .env or the shell when set there, else from the file the
 # secrets-setup service generated, and refuses to start when neither exists.
-# Their `command` repeats the image CMD (Compose drops the CMD when it sets an
-# entrypoint; scripts/compose-secrets.test.sh compares the two).
+# Each service sets its own `command`: the shared image has none
+# (scripts/compose-secrets.test.sh checks it).
 x-load-secrets: &load-secrets
   - /bin/sh
   - /usr/local/etc/evtivity-secrets/load.sh
+
+# One development image for every backend service: Docker installs the packages and compiles the
+# shared code once, then each service starts its own command.
+x-backend-build: &backend-build
+  context: .
+  dockerfile: docker/backend.Dockerfile.dev
 
 services:
   # Creates the secrets on the first start (JWT secret, settings key, Redis
@@ -136,9 +142,7 @@ services:
       retries: 5
 
   migrate:
-    build:
-      context: .
-      dockerfile: packages/database/Dockerfile.dev
+    build: *backend-build
     entrypoint: *load-secrets
     command:
       [
@@ -176,9 +180,7 @@ services:
         condition: service_healthy
 
   api:
-    build:
-      context: .
-      dockerfile: packages/api/Dockerfile.dev
+    build: *backend-build
     entrypoint: *load-secrets
     command: ['node', '--import', 'tsx', 'packages/api/src/index.ts']
     volumes:
@@ -261,9 +263,7 @@ services:
         condition: service_healthy
 
   ocpp:
-    build:
-      context: .
-      dockerfile: packages/ocpp/Dockerfile.dev
+    build: *backend-build
     entrypoint: *load-secrets
     command:
       [
@@ -394,9 +394,7 @@ services:
         condition: service_healthy
 
   simulator:
-    build:
-      context: .
-      dockerfile: packages/css/Dockerfile.dev
+    build: *backend-build
     entrypoint: *load-secrets
     command: ['node', '--import', 'tsx', 'packages/css/src/index.ts']
     volumes:
@@ -440,9 +438,7 @@ services:
         condition: service_healthy
 
   ocpi:
-    build:
-      context: .
-      dockerfile: packages/ocpi/Dockerfile.dev
+    build: *backend-build
     entrypoint: *load-secrets
     command: ['node', '--import', 'tsx', 'packages/ocpi/src/index.ts']
     volumes:
@@ -497,9 +493,8 @@ services:
       - ocpi
 
   ocpi-simulator:
-    build:
-      context: .
-      dockerfile: packages/ocpi-simulator/Dockerfile.dev
+    build: *backend-build
+    command: ['node', '--import', 'tsx', 'packages/ocpi-simulator/src/index.ts']
     restart: unless-stopped
     mem_limit: 1g
     cpus: 0.5
@@ -520,9 +515,8 @@ services:
       - ocpi
 
   ocpi-cpo-sim:
-    build:
-      context: .
-      dockerfile: packages/ocpi-simulator/Dockerfile.dev
+    build: *backend-build
+    command: ['node', '--import', 'tsx', 'packages/ocpi-simulator/src/index.ts']
     restart: unless-stopped
     mem_limit: 1g
     cpus: 0.5
@@ -546,9 +540,7 @@ services:
       - ocpi
 
   worker:
-    build:
-      context: .
-      dockerfile: packages/worker/Dockerfile.dev
+    build: *backend-build
     entrypoint: *load-secrets
     command: ['node', '--import', 'tsx', 'packages/worker/src/index.ts']
     volumes:

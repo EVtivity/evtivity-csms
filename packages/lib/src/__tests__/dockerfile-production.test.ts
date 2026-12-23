@@ -27,6 +27,7 @@ function dockerfile(pkg: string): string {
  * images and the Compose helper services.
  */
 const OTHER_NODE_IMAGE_FILES = [
+  'docker/backend.Dockerfile.dev',
   ...readdirSync(join(ROOT, 'packages'))
     .filter((pkg) => existsSync(join(ROOT, 'packages', pkg, 'Dockerfile.dev')))
     .map((pkg) => join('packages', pkg, 'Dockerfile.dev')),
@@ -134,6 +135,16 @@ describe('production Dockerfiles', () => {
     ]) {
       expect(ignored).toContain(pattern);
     }
+  });
+
+  it('gives the shared backend dev image the root rules, test certificates aside', () => {
+    const rules = (file: string): string[] =>
+      readFileSync(join(ROOT, file), 'utf8')
+        .split('\n')
+        .filter((line) => line !== '' && !line.startsWith('#'));
+    expect(rules('docker/backend.Dockerfile.dev.dockerignore')).toEqual(
+      rules('.dockerignore').filter((line) => line !== 'packages/css/test-certs/'),
+    );
   });
 
   it('dockerignore excludes Playwright storage state and reports', () => {
