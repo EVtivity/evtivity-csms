@@ -53,7 +53,12 @@ describe('shipped migration hashes', () => {
     expect(SHIPPED['v0.1.54']).toEqual({
       '0494_release_0_1_54': expect.any(String),
     });
-    expect(Object.values(SHIPPED).flatMap((files) => Object.keys(files))).toHaveLength(249);
+    // The history up to v0.1.54 never changes. The next test covers later releases: a journal
+    // entry of a released version that is not recorded fails there.
+    const upTo54 = Object.entries(SHIPPED).filter(
+      ([version]) => version.localeCompare('v0.1.54', 'en', { numeric: true }) <= 0,
+    );
+    expect(upTo54.flatMap(([, files]) => Object.keys(files))).toHaveLength(249);
   });
 
   it('leaves only the files of the release being built unrecorded', () => {

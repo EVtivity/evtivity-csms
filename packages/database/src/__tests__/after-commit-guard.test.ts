@@ -20,6 +20,7 @@ const OWN_CLIENT_ALLOWED = new Set([
   'database/src/sync-admin-permissions.ts',
   'database/src/seed-admin.ts',
   'database/src/seed-driver.ts',
+  'database/src/seed-mail-server.ts',
   'css/src/index.ts',
   'octt/src/cs-executor.ts',
 ]);
