@@ -1,6 +1,6 @@
 {
   "name": "@evtivity/octt",
-  "version": "0.1.55-beta.2",
+  "version": "0.1.55",
   "type": "module",
   "private": true,
   "exports": {
